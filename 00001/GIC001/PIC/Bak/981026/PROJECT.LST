@@ -1,0 +1,2093 @@
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE  1
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00001 
+                    00002 ;Date: 26-Sep-1998 20:00 Rev. A
+                    00003 ;----- Project 'GIC Project 001' -----
+                    00004 ; Grab pin 39 of GIC
+                    00005 ; F=8MHz
+                    00006 ; Notes:
+                    00007 
+  006D3D32          00008 _ClkIn          equ     .7159090         ; Input Clock Frequency is 4 Mhz
+  00002580          00009 _BaudRate       set     .9600            ; Baud Rate (bits per second) is
+                    00010 ; .2400 is maximum for .3580000Hz resonator
+                    00011 
+                    00012         TITLE   "Project 'GIC001'"
+                    00013         LIST P=16F84
+                    00014 
+                    00015         INCLUDE "PicReg.equ"
+                    00074                 list
+                    00016         INCLUDE "Ram.asm"
+                    00001 ;PIC 16F84
+                    00002 ;0C..4F - register file
+                    00003 
+                    00004 ; Variables
+  0000000C          00005 RAMportA                EQU     0Ch     ; Memory register for PortA
+  0000000D          00006 RAMportB                EQU     0Dh     ; Memory register for PortA
+  0000000E          00007 RAMportTemp             EQU     0Eh     ; temp register for WREG, used by Delay5ms,
+                    00008 
+                    00009 ; Used
+  0000000F          00010 Dly_temp                EQU     0fh
+  00000010          00011 Offset1:                EQU     10h
+  00000011          00012 temp1                   EQU     11h
+                    00013 
+                    00014 ; Used by Delay
+  00000012          00015 DelayValue              EQU     12h     ; delay value
+                    00016 
+  00000013          00017 Count                   EQU     13h
+                    00018 
+                    00019                 CBLOCK  0x14
+  00000014          00020                         TxReg                   ; Transmit Data Holding/Shift Reg
+  00000015          00021                         RxReg                   ; Rcv Data Holding Reg
+  00000016          00022                         RxTemp
+  00000017          00023                         SerialStatus            ; Txmt & Rev Status/Control Reg
+  00000018          00024                         BitCount
+  00000019          00025                         ExtraBitCount           ; Parity & Stop Bit Count
+  0000001A          00026                         SaveWReg                ; temp hold reg of WREG on INT
+  0000001B          00027                         SaveStatus              ; temp hold reg of STATUS Reg on INT
+                    00028                 ENDC
+                    00029 
+  00000020          00030 DataBuff:               EQU     20h
+                    00031 
+                    00017         INCLUDE "Pins.asm"
+                    00001 ;----------------- Pins descriptions --------------
+                    00002 
+                    00003 ;Port_A
+  00000001          00004 GIC             EQU     1
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE  2
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00005 
+  00000006          00006 _SerialPortTX   EQU     Port_B
+  00000000          00007 _TX             EQU     0       ; serial output transmit signal
+                    00008 
+  00000013          00009 _Init_A         EQU     B'00010011'     ; RX-in (a4)
+                    00010 
+                    00011 ;Port_B
+  00000006          00012 _LED_Data       EQU     Port_B  ; in/out (RB7..RB4 equal DB7..DB4 for LCD)
+                    00013 
+  00000006          00014 Port9           EQU     Port_B
+  00000001          00015 _Speaker        EQU     1       ; out (Speaker)
+  00000002          00016 _GreenLEDon     EQU     2       ; out (Green LED indicator)
+  00000007          00017 _RedLEDon       EQU     7       ; out (Red LED indicator)
+  00000003          00018 _InfraRedData   EQU     3
+                    00019 
+  00000008          00020 _Init_B0        EQU     B'00001000'     ; for Out
+                    00021 
+                    00022 ;**************************************************************************************************
+                    00023 ;                       Pin Assignements
+                    00024 ;**************************************************************************************************
+                    00025 #define RX_MASK 0x10            ; RX pin is connected to RA4, ie. bit 4
+                    00026 #define RX_Pin  Port_A,4        ; RX Pin : RA4
+                    00027 #define RX      RxTemp,4
+                    00028 
+                    00029 #define _txmtProgress   SerialStatus,0
+                    00030 #define _txmtEnable     SerialStatus,1
+                    00031 
+                    00032 #define _rcvProgress    SerialStatus,2
+                    00033 #define _rcvOver        SerialStatus,3
+                    00034 #define _ParityErr      SerialStatus,4
+                    00035 #define _FrameErr       SerialStatus,5
+                    00036 
+                    00037 #define _parityBit      SerialStatus,7
+                    00038 
+                    00039 
+                    00018         INCLUDE "Const.asm"
+                    00001 ;PIC 16F84
+                    00002 
+                    00019 
+  00000000          00020 _ResetVector    set     00h
+  00000004          00021 _IntVector      set     04h
+                    00022 
+  00000001          00023 TRUE    equ     1
+  00000000          00024 FALSE   equ     0
+                    00025 
+  00000000          00026 DEBUG_MODE      set     FALSE
+0000                00027         ORG     _ResetVector
+0000 2805           00028         GOTO    Start
+0004                00029         ORG     _IntVector
+0004 2B1D           00030         goto    Interrupt
+                    00031 
+                    00032 ;--------------------- Main program ---------------------------------
+0005                00033 Start:
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE  3
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00034 ;--------- Debug -------------------
+                    00035 ; if (DEBUG_MODE)
+0005 22B5           00036         CALL    PowerOnInit
+0006 232D           00037         CALL    InitSerialPort
+0007                00038 MainCycle:
+0007 204A           00039         CALL    GetData
+0008 226E           00040         CALL    SendData
+                    00041 ;       CALL    FindBegin
+0009 2807           00042         GOTO    MainCycle
+                    00043 
+                    00044 ;-------------------------------------------------
+000A                00045 FindBegin:
+000A                00046 FindBegin1:
+000A 1C85           00047         BTFSS   Port_A,GIC
+000B 280A           00048         GOTO    FindBegin1
+                    00049 
+000C 1C85           00050         BTFSS   Port_A,GIC
+000D 280A           00051         GOTO    FindBegin1
+000E 1C85           00052         BTFSS   Port_A,GIC
+000F 280A           00053         GOTO    FindBegin1
+0010 1C85           00054         BTFSS   Port_A,GIC
+0011 280A           00055         GOTO    FindBegin1
+0012 1C85           00056         BTFSS   Port_A,GIC
+0013 280A           00057         GOTO    FindBegin1
+0014 1C85           00058         BTFSS   Port_A,GIC
+0015 280A           00059         GOTO    FindBegin1
+                    00060 
+0016 1C85           00061         BTFSS   Port_A,GIC
+0017 280A           00062         GOTO    FindBegin1
+0018 1C85           00063         BTFSS   Port_A,GIC
+0019 280A           00064         GOTO    FindBegin1
+001A 1C85           00065         BTFSS   Port_A,GIC
+001B 280A           00066         GOTO    FindBegin1
+001C 1C85           00067         BTFSS   Port_A,GIC
+001D 280A           00068         GOTO    FindBegin1
+001E 1C85           00069         BTFSS   Port_A,GIC
+001F 280A           00070         GOTO    FindBegin1
+                    00071 
+0020 1C85           00072         BTFSS   Port_A,GIC
+0021 280A           00073         GOTO    FindBegin1
+0022 1C85           00074         BTFSS   Port_A,GIC
+0023 280A           00075         GOTO    FindBegin1
+0024 1C85           00076         BTFSS   Port_A,GIC
+0025 280A           00077         GOTO    FindBegin1
+0026 1C85           00078         BTFSS   Port_A,GIC
+0027 280A           00079         GOTO    FindBegin1
+0028 1C85           00080         BTFSS   Port_A,GIC
+0029 280A           00081         GOTO    FindBegin1
+                    00082 
+002A 1C85           00083         BTFSS   Port_A,GIC
+002B 280A           00084         GOTO    FindBegin1
+002C 1C85           00085         BTFSS   Port_A,GIC
+002D 280A           00086         GOTO    FindBegin1
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE  4
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+002E 1C85           00087         BTFSS   Port_A,GIC
+002F 280A           00088         GOTO    FindBegin1
+0030 1C85           00089         BTFSS   Port_A,GIC
+0031 280A           00090         GOTO    FindBegin1
+0032 1C85           00091         BTFSS   Port_A,GIC
+0033 280A           00092         GOTO    FindBegin1
+                    00093 
+0034 1885           00094         BTFSC   Port_A,GIC
+0035 283D           00095         GOTO    Pulse1
+0036 1885           00096         BTFSC   Port_A,GIC
+0037 283D           00097         GOTO    Pulse1
+0038 1885           00098         BTFSC   Port_A,GIC
+0039 283D           00099         GOTO    Pulse1
+003A 1885           00100         BTFSC   Port_A,GIC
+003B 283D           00101         GOTO    Pulse1
+003C 280A           00102         GOTO    FindBegin1
+                    00103 ;----
+003D                00104 Pulse1:
+003D 1885           00105         BTFSC   Port_A,GIC
+003E 280A           00106         GOTO    FindBegin1
+003F 1885           00107         BTFSC   Port_A,GIC
+0040 280A           00108         GOTO    FindBegin1
+0041 1885           00109         BTFSC   Port_A,GIC
+0042 280A           00110         GOTO    FindBegin1
+0043 1C85           00111         BTFSS   Port_A,GIC
+0044 2846           00112         GOTO    Pulse2
+0045 280A           00113         GOTO    FindBegin1
+0046                00114 Pulse2:
+0046 1786           00115         BSF     Port_B,_RedLEDon
+0047 0000           00116         NOP
+0048 1386           00117         BCF     Port_B,_RedLEDon
+0049 0008           00118         RETURN
+                    00119 
+                    00120 ;-------------------------------------------------
+004A                00121 GetData:
+                    00122 ; init
+004A 01A0           00123         CLRF    DataBuff+0
+004B 01A1           00124         CLRF    DataBuff+1
+004C 01A2           00125         CLRF    DataBuff+2
+004D 01A3           00126         CLRF    DataBuff+3
+004E 01A4           00127         CLRF    DataBuff+4
+004F 01A5           00128         CLRF    DataBuff+5
+0050 01A6           00129         CLRF    DataBuff+6
+0051 01A7           00130         CLRF    DataBuff+7
+0052 01A8           00131         CLRF    DataBuff+8
+0053 01A9           00132         CLRF    DataBuff+9
+0054 01AA           00133         CLRF    DataBuff+.10
+0055 01AB           00134         CLRF    DataBuff+.11
+0056 01AC           00135         CLRF    DataBuff+.12
+0057 01AD           00136         CLRF    DataBuff+.13
+0058 01AE           00137         CLRF    DataBuff+.14
+0059 01AF           00138         CLRF    DataBuff+.15
+                    00139 
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE  5
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+005A 01B0           00140         CLRF    DataBuff+.16+0
+005B 01B1           00141         CLRF    DataBuff+.16+1
+005C 01B2           00142         CLRF    DataBuff+.16+2
+005D 01B3           00143         CLRF    DataBuff+.16+3
+005E 01B4           00144         CLRF    DataBuff+.16+4
+005F 01B5           00145         CLRF    DataBuff+.16+5
+0060 01B6           00146         CLRF    DataBuff+.16+6
+0061 01B7           00147         CLRF    DataBuff+.16+7
+0062 01B8           00148         CLRF    DataBuff+.16+8
+0063 01B9           00149         CLRF    DataBuff+.16+9
+0064 01BA           00150         CLRF    DataBuff+.16+.10
+0065 01BB           00151         CLRF    DataBuff+.16+.11
+0066 01BC           00152         CLRF    DataBuff+.16+.12
+0067 01BD           00153         CLRF    DataBuff+.16+.13
+0068 01BE           00154         CLRF    DataBuff+.16+.14
+0069 01BF           00155         CLRF    DataBuff+.16+.15
+006A                00156 Wait1:
+006A 1C85           00157         BTFSS   Port_A,GIC
+006B 286A           00158         GOTO    Wait1
+                    00159 ;       CALL    Delay250mks
+006C 22E4           00160         CALL    Delay100mks
+                    00161 ;       CALL    Delay100mks
+                    00162 ;       CALL    Delay100mks
+                    00163 
+                    00164 ;- 1 ----------
+006D 1885           00165         BTFSC   Port_A,GIC
+006E 17A0           00166         BSF     DataBuff+0,7
+006F 1885           00167         BTFSC   Port_A,GIC
+0070 1720           00168         BSF     DataBuff+0,6
+0071 1885           00169         BTFSC   Port_A,GIC
+0072 16A0           00170         BSF     DataBuff+0,5
+0073 1885           00171         BTFSC   Port_A,GIC
+0074 1620           00172         BSF     DataBuff+0,4
+0075 1885           00173         BTFSC   Port_A,GIC
+0076 15A0           00174         BSF     DataBuff+0,3
+0077 1885           00175         BTFSC   Port_A,GIC
+0078 1520           00176         BSF     DataBuff+0,2
+0079 1885           00177         BTFSC   Port_A,GIC
+007A 14A0           00178         BSF     DataBuff+0,1
+007B 1885           00179         BTFSC   Port_A,GIC
+007C 1420           00180         BSF     DataBuff+0,0
+                    00181 
+                    00182 ;- 2 ----------
+007D 1885           00183         BTFSC   Port_A,GIC
+007E 17A1           00184         BSF     DataBuff+1,7
+007F 1885           00185         BTFSC   Port_A,GIC
+0080 1721           00186         BSF     DataBuff+1,6
+0081 1885           00187         BTFSC   Port_A,GIC
+0082 16A1           00188         BSF     DataBuff+1,5
+0083 1885           00189         BTFSC   Port_A,GIC
+0084 1621           00190         BSF     DataBuff+1,4
+0085 1885           00191         BTFSC   Port_A,GIC
+0086 15A1           00192         BSF     DataBuff+1,3
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE  6
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0087 1885           00193         BTFSC   Port_A,GIC
+0088 1521           00194         BSF     DataBuff+1,2
+0089 1885           00195         BTFSC   Port_A,GIC
+008A 14A1           00196         BSF     DataBuff+1,1
+008B 1885           00197         BTFSC   Port_A,GIC
+008C 1421           00198         BSF     DataBuff+1,0
+                    00199 
+                    00200 ;- 3 ----------
+008D 1885           00201         BTFSC   Port_A,GIC
+008E 17A2           00202         BSF     DataBuff+2,7
+008F 1885           00203         BTFSC   Port_A,GIC
+0090 1722           00204         BSF     DataBuff+2,6
+0091 1885           00205         BTFSC   Port_A,GIC
+0092 16A2           00206         BSF     DataBuff+2,5
+0093 1885           00207         BTFSC   Port_A,GIC
+0094 1622           00208         BSF     DataBuff+2,4
+0095 1885           00209         BTFSC   Port_A,GIC
+0096 15A2           00210         BSF     DataBuff+2,3
+0097 1885           00211         BTFSC   Port_A,GIC
+0098 1522           00212         BSF     DataBuff+2,2
+0099 1885           00213         BTFSC   Port_A,GIC
+009A 14A2           00214         BSF     DataBuff+2,1
+009B 1885           00215         BTFSC   Port_A,GIC
+009C 1422           00216         BSF     DataBuff+2,0
+                    00217 
+                    00218 ;- 4 ----------
+009D 1885           00219         BTFSC   Port_A,GIC
+009E 17A3           00220         BSF     DataBuff+3,7
+009F 1885           00221         BTFSC   Port_A,GIC
+00A0 1723           00222         BSF     DataBuff+3,6
+00A1 1885           00223         BTFSC   Port_A,GIC
+00A2 16A3           00224         BSF     DataBuff+3,5
+00A3 1885           00225         BTFSC   Port_A,GIC
+00A4 1623           00226         BSF     DataBuff+3,4
+00A5 1885           00227         BTFSC   Port_A,GIC
+00A6 15A3           00228         BSF     DataBuff+3,3
+00A7 1885           00229         BTFSC   Port_A,GIC
+00A8 1523           00230         BSF     DataBuff+3,2
+00A9 1885           00231         BTFSC   Port_A,GIC
+00AA 14A3           00232         BSF     DataBuff+3,1
+00AB 1885           00233         BTFSC   Port_A,GIC
+00AC 1423           00234         BSF     DataBuff+3,0
+                    00235 
+                    00236 ;- 5 ----------
+00AD 1885           00237         BTFSC   Port_A,GIC
+00AE 17A4           00238         BSF     DataBuff+4,7
+00AF 1885           00239         BTFSC   Port_A,GIC
+00B0 1724           00240         BSF     DataBuff+4,6
+00B1 1885           00241         BTFSC   Port_A,GIC
+00B2 16A4           00242         BSF     DataBuff+4,5
+00B3 1885           00243         BTFSC   Port_A,GIC
+00B4 1624           00244         BSF     DataBuff+4,4
+00B5 1885           00245         BTFSC   Port_A,GIC
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE  7
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00B6 15A4           00246         BSF     DataBuff+4,3
+00B7 1885           00247         BTFSC   Port_A,GIC
+00B8 1524           00248         BSF     DataBuff+4,2
+00B9 1885           00249         BTFSC   Port_A,GIC
+00BA 14A4           00250         BSF     DataBuff+4,1
+00BB 1885           00251         BTFSC   Port_A,GIC
+00BC 1424           00252         BSF     DataBuff+4,0
+                    00253 
+                    00254 ;- 6 ----------
+00BD 1885           00255         BTFSC   Port_A,GIC
+00BE 17A5           00256         BSF     DataBuff+5,7
+00BF 1885           00257         BTFSC   Port_A,GIC
+00C0 1725           00258         BSF     DataBuff+5,6
+00C1 1885           00259         BTFSC   Port_A,GIC
+00C2 16A5           00260         BSF     DataBuff+5,5
+00C3 1885           00261         BTFSC   Port_A,GIC
+00C4 1625           00262         BSF     DataBuff+5,4
+00C5 1885           00263         BTFSC   Port_A,GIC
+00C6 15A5           00264         BSF     DataBuff+5,3
+00C7 1885           00265         BTFSC   Port_A,GIC
+00C8 1525           00266         BSF     DataBuff+5,2
+00C9 1885           00267         BTFSC   Port_A,GIC
+00CA 14A5           00268         BSF     DataBuff+5,1
+00CB 1885           00269         BTFSC   Port_A,GIC
+00CC 1425           00270         BSF     DataBuff+5,0
+                    00271 
+                    00272 ;- 7 ----------
+00CD 1885           00273         BTFSC   Port_A,GIC
+00CE 17A6           00274         BSF     DataBuff+6,7
+00CF 1885           00275         BTFSC   Port_A,GIC
+00D0 1726           00276         BSF     DataBuff+6,6
+00D1 1885           00277         BTFSC   Port_A,GIC
+00D2 16A6           00278         BSF     DataBuff+6,5
+00D3 1885           00279         BTFSC   Port_A,GIC
+00D4 1626           00280         BSF     DataBuff+6,4
+00D5 1885           00281         BTFSC   Port_A,GIC
+00D6 15A6           00282         BSF     DataBuff+6,3
+00D7 1885           00283         BTFSC   Port_A,GIC
+00D8 1526           00284         BSF     DataBuff+6,2
+00D9 1885           00285         BTFSC   Port_A,GIC
+00DA 14A6           00286         BSF     DataBuff+6,1
+00DB 1885           00287         BTFSC   Port_A,GIC
+00DC 1426           00288         BSF     DataBuff+6,0
+                    00289 
+                    00290 ;- 8 ----------
+00DD 1885           00291         BTFSC   Port_A,GIC
+00DE 17A7           00292         BSF     DataBuff+7,7
+00DF 1885           00293         BTFSC   Port_A,GIC
+00E0 1727           00294         BSF     DataBuff+7,6
+00E1 1885           00295         BTFSC   Port_A,GIC
+00E2 16A7           00296         BSF     DataBuff+7,5
+00E3 1885           00297         BTFSC   Port_A,GIC
+00E4 1627           00298         BSF     DataBuff+7,4
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE  8
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00E5 1885           00299         BTFSC   Port_A,GIC
+00E6 15A7           00300         BSF     DataBuff+7,3
+00E7 1885           00301         BTFSC   Port_A,GIC
+00E8 1527           00302         BSF     DataBuff+7,2
+00E9 1885           00303         BTFSC   Port_A,GIC
+00EA 14A7           00304         BSF     DataBuff+7,1
+00EB 1885           00305         BTFSC   Port_A,GIC
+00EC 1427           00306         BSF     DataBuff+7,0
+                    00307 
+                    00308 ;- 9 ----------
+00ED 1885           00309         BTFSC   Port_A,GIC
+00EE 17A8           00310         BSF     DataBuff+8,7
+00EF 1885           00311         BTFSC   Port_A,GIC
+00F0 1728           00312         BSF     DataBuff+8,6
+00F1 1885           00313         BTFSC   Port_A,GIC
+00F2 16A8           00314         BSF     DataBuff+8,5
+00F3 1885           00315         BTFSC   Port_A,GIC
+00F4 1628           00316         BSF     DataBuff+8,4
+00F5 1885           00317         BTFSC   Port_A,GIC
+00F6 15A8           00318         BSF     DataBuff+8,3
+00F7 1885           00319         BTFSC   Port_A,GIC
+00F8 1528           00320         BSF     DataBuff+8,2
+00F9 1885           00321         BTFSC   Port_A,GIC
+00FA 14A8           00322         BSF     DataBuff+8,1
+00FB 1885           00323         BTFSC   Port_A,GIC
+00FC 1428           00324         BSF     DataBuff+8,0
+                    00325 
+                    00326 ;- 10 ----------
+00FD 1885           00327         BTFSC   Port_A,GIC
+00FE 17A9           00328         BSF     DataBuff+9,7
+00FF 1885           00329         BTFSC   Port_A,GIC
+0100 1729           00330         BSF     DataBuff+9,6
+0101 1885           00331         BTFSC   Port_A,GIC
+0102 16A9           00332         BSF     DataBuff+9,5
+0103 1885           00333         BTFSC   Port_A,GIC
+0104 1629           00334         BSF     DataBuff+9,4
+0105 1885           00335         BTFSC   Port_A,GIC
+0106 15A9           00336         BSF     DataBuff+9,3
+0107 1885           00337         BTFSC   Port_A,GIC
+0108 1529           00338         BSF     DataBuff+9,2
+0109 1885           00339         BTFSC   Port_A,GIC
+010A 14A9           00340         BSF     DataBuff+9,1
+010B 1885           00341         BTFSC   Port_A,GIC
+010C 1429           00342         BSF     DataBuff+9,0
+                    00343 
+                    00344 ;- 11 ----------
+010D 1885           00345         BTFSC   Port_A,GIC
+010E 17AA           00346         BSF     DataBuff+.10,7
+010F 1885           00347         BTFSC   Port_A,GIC
+0110 172A           00348         BSF     DataBuff+.10,6
+0111 1885           00349         BTFSC   Port_A,GIC
+0112 16AA           00350         BSF     DataBuff+.10,5
+0113 1885           00351         BTFSC   Port_A,GIC
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE  9
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0114 162A           00352         BSF     DataBuff+.10,4
+0115 1885           00353         BTFSC   Port_A,GIC
+0116 15AA           00354         BSF     DataBuff+.10,3
+0117 1885           00355         BTFSC   Port_A,GIC
+0118 152A           00356         BSF     DataBuff+.10,2
+0119 1885           00357         BTFSC   Port_A,GIC
+011A 14AA           00358         BSF     DataBuff+.10,1
+011B 1885           00359         BTFSC   Port_A,GIC
+011C 142A           00360         BSF     DataBuff+.10,0
+                    00361 
+                    00362 ;- 12 ----------
+011D 1885           00363         BTFSC   Port_A,GIC
+011E 17AB           00364         BSF     DataBuff+.11,7
+011F 1885           00365         BTFSC   Port_A,GIC
+0120 172B           00366         BSF     DataBuff+.11,6
+0121 1885           00367         BTFSC   Port_A,GIC
+0122 16AB           00368         BSF     DataBuff+.11,5
+0123 1885           00369         BTFSC   Port_A,GIC
+0124 162B           00370         BSF     DataBuff+.11,4
+0125 1885           00371         BTFSC   Port_A,GIC
+0126 15AB           00372         BSF     DataBuff+.11,3
+0127 1885           00373         BTFSC   Port_A,GIC
+0128 152B           00374         BSF     DataBuff+.11,2
+0129 1885           00375         BTFSC   Port_A,GIC
+012A 14AB           00376         BSF     DataBuff+.11,1
+012B 1885           00377         BTFSC   Port_A,GIC
+012C 142B           00378         BSF     DataBuff+.11,0
+                    00379 
+                    00380 ;- 13 ----------
+012D 1885           00381         BTFSC   Port_A,GIC
+012E 17AC           00382         BSF     DataBuff+.12,7
+012F 1885           00383         BTFSC   Port_A,GIC
+0130 172C           00384         BSF     DataBuff+.12,6
+0131 1885           00385         BTFSC   Port_A,GIC
+0132 16AC           00386         BSF     DataBuff+.12,5
+0133 1885           00387         BTFSC   Port_A,GIC
+0134 162C           00388         BSF     DataBuff+.12,4
+0135 1885           00389         BTFSC   Port_A,GIC
+0136 15AC           00390         BSF     DataBuff+.12,3
+0137 1885           00391         BTFSC   Port_A,GIC
+0138 152C           00392         BSF     DataBuff+.12,2
+0139 1885           00393         BTFSC   Port_A,GIC
+013A 14AC           00394         BSF     DataBuff+.12,1
+013B 1885           00395         BTFSC   Port_A,GIC
+013C 142C           00396         BSF     DataBuff+.12,0
+                    00397 
+                    00398 ;- 14 ----------
+013D 1885           00399         BTFSC   Port_A,GIC
+013E 17AD           00400         BSF     DataBuff+.13,7
+013F 1885           00401         BTFSC   Port_A,GIC
+0140 172D           00402         BSF     DataBuff+.13,6
+0141 1885           00403         BTFSC   Port_A,GIC
+0142 16AD           00404         BSF     DataBuff+.13,5
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE 10
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0143 1885           00405         BTFSC   Port_A,GIC
+0144 162D           00406         BSF     DataBuff+.13,4
+0145 1885           00407         BTFSC   Port_A,GIC
+0146 15AD           00408         BSF     DataBuff+.13,3
+0147 1885           00409         BTFSC   Port_A,GIC
+0148 152D           00410         BSF     DataBuff+.13,2
+0149 1885           00411         BTFSC   Port_A,GIC
+014A 14AD           00412         BSF     DataBuff+.13,1
+014B 1885           00413         BTFSC   Port_A,GIC
+014C 142D           00414         BSF     DataBuff+.13,0
+                    00415 
+                    00416 ;- 15 ----------
+014D 1885           00417         BTFSC   Port_A,GIC
+014E 17AE           00418         BSF     DataBuff+.14,7
+014F 1885           00419         BTFSC   Port_A,GIC
+0150 172E           00420         BSF     DataBuff+.14,6
+0151 1885           00421         BTFSC   Port_A,GIC
+0152 16AE           00422         BSF     DataBuff+.14,5
+0153 1885           00423         BTFSC   Port_A,GIC
+0154 162E           00424         BSF     DataBuff+.14,4
+0155 1885           00425         BTFSC   Port_A,GIC
+0156 15AE           00426         BSF     DataBuff+.14,3
+0157 1885           00427         BTFSC   Port_A,GIC
+0158 152E           00428         BSF     DataBuff+.14,2
+0159 1885           00429         BTFSC   Port_A,GIC
+015A 14AE           00430         BSF     DataBuff+.14,1
+015B 1885           00431         BTFSC   Port_A,GIC
+015C 142E           00432         BSF     DataBuff+.14,0
+                    00433 
+                    00434 ;- 16 ----------
+015D 1885           00435         BTFSC   Port_A,GIC
+015E 17AF           00436         BSF     DataBuff+.15,7
+015F 1885           00437         BTFSC   Port_A,GIC
+0160 172F           00438         BSF     DataBuff+.15,6
+0161 1885           00439         BTFSC   Port_A,GIC
+0162 16AF           00440         BSF     DataBuff+.15,5
+0163 1885           00441         BTFSC   Port_A,GIC
+0164 162F           00442         BSF     DataBuff+.15,4
+0165 1885           00443         BTFSC   Port_A,GIC
+0166 15AF           00444         BSF     DataBuff+.15,3
+0167 1885           00445         BTFSC   Port_A,GIC
+0168 152F           00446         BSF     DataBuff+.15,2
+0169 1885           00447         BTFSC   Port_A,GIC
+016A 14AF           00448         BSF     DataBuff+.15,1
+016B 1885           00449         BTFSC   Port_A,GIC
+016C 142F           00450         BSF     DataBuff+.15,0
+                    00451 
+                    00452 ;- 16+1 ----------
+016D 1885           00453         BTFSC   Port_A,GIC
+016E 17B0           00454         BSF     DataBuff+.16+0,7
+016F 1885           00455         BTFSC   Port_A,GIC
+0170 1730           00456         BSF     DataBuff+.16+0,6
+0171 1885           00457         BTFSC   Port_A,GIC
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE 11
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0172 16B0           00458         BSF     DataBuff+.16+0,5
+0173 1885           00459         BTFSC   Port_A,GIC
+0174 1630           00460         BSF     DataBuff+.16+0,4
+0175 1885           00461         BTFSC   Port_A,GIC
+0176 15B0           00462         BSF     DataBuff+.16+0,3
+0177 1885           00463         BTFSC   Port_A,GIC
+0178 1530           00464         BSF     DataBuff+.16+0,2
+0179 1885           00465         BTFSC   Port_A,GIC
+017A 14B0           00466         BSF     DataBuff+.16+0,1
+017B 1885           00467         BTFSC   Port_A,GIC
+017C 1430           00468         BSF     DataBuff+.16+0,0
+                    00469 
+                    00470 ;- 2 ----------
+017D 1885           00471         BTFSC   Port_A,GIC
+017E 17B1           00472         BSF     DataBuff+.16+1,7
+017F 1885           00473         BTFSC   Port_A,GIC
+0180 1731           00474         BSF     DataBuff+.16+1,6
+0181 1885           00475         BTFSC   Port_A,GIC
+0182 16B1           00476         BSF     DataBuff+.16+1,5
+0183 1885           00477         BTFSC   Port_A,GIC
+0184 1631           00478         BSF     DataBuff+.16+1,4
+0185 1885           00479         BTFSC   Port_A,GIC
+0186 15B1           00480         BSF     DataBuff+.16+1,3
+0187 1885           00481         BTFSC   Port_A,GIC
+0188 1531           00482         BSF     DataBuff+.16+1,2
+0189 1885           00483         BTFSC   Port_A,GIC
+018A 14B1           00484         BSF     DataBuff+.16+1,1
+018B 1885           00485         BTFSC   Port_A,GIC
+018C 1431           00486         BSF     DataBuff+.16+1,0
+                    00487 
+                    00488 ;- 3 ----------
+018D 1885           00489         BTFSC   Port_A,GIC
+018E 17B2           00490         BSF     DataBuff+.16+2,7
+018F 1885           00491         BTFSC   Port_A,GIC
+0190 1732           00492         BSF     DataBuff+.16+2,6
+0191 1885           00493         BTFSC   Port_A,GIC
+0192 16B2           00494         BSF     DataBuff+.16+2,5
+0193 1885           00495         BTFSC   Port_A,GIC
+0194 1632           00496         BSF     DataBuff+.16+2,4
+0195 1885           00497         BTFSC   Port_A,GIC
+0196 15B2           00498         BSF     DataBuff+.16+2,3
+0197 1885           00499         BTFSC   Port_A,GIC
+0198 1532           00500         BSF     DataBuff+.16+2,2
+0199 1885           00501         BTFSC   Port_A,GIC
+019A 14B2           00502         BSF     DataBuff+.16+2,1
+019B 1885           00503         BTFSC   Port_A,GIC
+019C 1432           00504         BSF     DataBuff+.16+2,0
+                    00505 
+                    00506 ;- 4 ----------
+019D 1885           00507         BTFSC   Port_A,GIC
+019E 17B3           00508         BSF     DataBuff+.16+3,7
+019F 1885           00509         BTFSC   Port_A,GIC
+01A0 1733           00510         BSF     DataBuff+.16+3,6
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE 12
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01A1 1885           00511         BTFSC   Port_A,GIC
+01A2 16B3           00512         BSF     DataBuff+.16+3,5
+01A3 1885           00513         BTFSC   Port_A,GIC
+01A4 1633           00514         BSF     DataBuff+.16+3,4
+01A5 1885           00515         BTFSC   Port_A,GIC
+01A6 15B3           00516         BSF     DataBuff+.16+3,3
+01A7 1885           00517         BTFSC   Port_A,GIC
+01A8 1533           00518         BSF     DataBuff+.16+3,2
+01A9 1885           00519         BTFSC   Port_A,GIC
+01AA 14B3           00520         BSF     DataBuff+.16+3,1
+01AB 1885           00521         BTFSC   Port_A,GIC
+01AC 1433           00522         BSF     DataBuff+.16+3,0
+                    00523 
+                    00524 ;- 5 ----------
+01AD 1885           00525         BTFSC   Port_A,GIC
+01AE 17B4           00526         BSF     DataBuff+.16+4,7
+01AF 1885           00527         BTFSC   Port_A,GIC
+01B0 1734           00528         BSF     DataBuff+.16+4,6
+01B1 1885           00529         BTFSC   Port_A,GIC
+01B2 16B4           00530         BSF     DataBuff+.16+4,5
+01B3 1885           00531         BTFSC   Port_A,GIC
+01B4 1634           00532         BSF     DataBuff+.16+4,4
+01B5 1885           00533         BTFSC   Port_A,GIC
+01B6 15B4           00534         BSF     DataBuff+.16+4,3
+01B7 1885           00535         BTFSC   Port_A,GIC
+01B8 1534           00536         BSF     DataBuff+.16+4,2
+01B9 1885           00537         BTFSC   Port_A,GIC
+01BA 14B4           00538         BSF     DataBuff+.16+4,1
+01BB 1885           00539         BTFSC   Port_A,GIC
+01BC 1434           00540         BSF     DataBuff+.16+4,0
+                    00541 
+                    00542 ;- 6 ----------
+01BD 1885           00543         BTFSC   Port_A,GIC
+01BE 17B5           00544         BSF     DataBuff+.16+5,7
+01BF 1885           00545         BTFSC   Port_A,GIC
+01C0 1735           00546         BSF     DataBuff+.16+5,6
+01C1 1885           00547         BTFSC   Port_A,GIC
+01C2 16B5           00548         BSF     DataBuff+.16+5,5
+01C3 1885           00549         BTFSC   Port_A,GIC
+01C4 1635           00550         BSF     DataBuff+.16+5,4
+01C5 1885           00551         BTFSC   Port_A,GIC
+01C6 15B5           00552         BSF     DataBuff+.16+5,3
+01C7 1885           00553         BTFSC   Port_A,GIC
+01C8 1535           00554         BSF     DataBuff+.16+5,2
+01C9 1885           00555         BTFSC   Port_A,GIC
+01CA 14B5           00556         BSF     DataBuff+.16+5,1
+01CB 1885           00557         BTFSC   Port_A,GIC
+01CC 1435           00558         BSF     DataBuff+.16+5,0
+                    00559 
+                    00560 ;- 7 ----------
+01CD 1885           00561         BTFSC   Port_A,GIC
+01CE 17B6           00562         BSF     DataBuff+.16+6,7
+01CF 1885           00563         BTFSC   Port_A,GIC
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE 13
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01D0 1736           00564         BSF     DataBuff+.16+6,6
+01D1 1885           00565         BTFSC   Port_A,GIC
+01D2 16B6           00566         BSF     DataBuff+.16+6,5
+01D3 1885           00567         BTFSC   Port_A,GIC
+01D4 1636           00568         BSF     DataBuff+.16+6,4
+01D5 1885           00569         BTFSC   Port_A,GIC
+01D6 15B6           00570         BSF     DataBuff+.16+6,3
+01D7 1885           00571         BTFSC   Port_A,GIC
+01D8 1536           00572         BSF     DataBuff+.16+6,2
+01D9 1885           00573         BTFSC   Port_A,GIC
+01DA 14B6           00574         BSF     DataBuff+.16+6,1
+01DB 1885           00575         BTFSC   Port_A,GIC
+01DC 1436           00576         BSF     DataBuff+.16+6,0
+                    00577 
+                    00578 ;- 7 ----------
+01DD 1885           00579         BTFSC   Port_A,GIC
+01DE 17B7           00580         BSF     DataBuff+.16+7,7
+01DF 1885           00581         BTFSC   Port_A,GIC
+01E0 1737           00582         BSF     DataBuff+.16+7,6
+01E1 1885           00583         BTFSC   Port_A,GIC
+01E2 16B7           00584         BSF     DataBuff+.16+7,5
+01E3 1885           00585         BTFSC   Port_A,GIC
+01E4 1637           00586         BSF     DataBuff+.16+7,4
+01E5 1885           00587         BTFSC   Port_A,GIC
+01E6 15B7           00588         BSF     DataBuff+.16+7,3
+01E7 1885           00589         BTFSC   Port_A,GIC
+01E8 1537           00590         BSF     DataBuff+.16+7,2
+01E9 1885           00591         BTFSC   Port_A,GIC
+01EA 14B7           00592         BSF     DataBuff+.16+7,1
+01EB 1885           00593         BTFSC   Port_A,GIC
+01EC 1437           00594         BSF     DataBuff+.16+7,0
+                    00595 
+                    00596 ;- 8 ----------
+01ED 1885           00597         BTFSC   Port_A,GIC
+01EE 17B8           00598         BSF     DataBuff+.16+8,7
+01EF 1885           00599         BTFSC   Port_A,GIC
+01F0 1738           00600         BSF     DataBuff+.16+8,6
+01F1 1885           00601         BTFSC   Port_A,GIC
+01F2 16B8           00602         BSF     DataBuff+.16+8,5
+01F3 1885           00603         BTFSC   Port_A,GIC
+01F4 1638           00604         BSF     DataBuff+.16+8,4
+01F5 1885           00605         BTFSC   Port_A,GIC
+01F6 15B8           00606         BSF     DataBuff+.16+8,3
+01F7 1885           00607         BTFSC   Port_A,GIC
+01F8 1538           00608         BSF     DataBuff+.16+8,2
+01F9 1885           00609         BTFSC   Port_A,GIC
+01FA 14B8           00610         BSF     DataBuff+.16+8,1
+01FB 1885           00611         BTFSC   Port_A,GIC
+01FC 1438           00612         BSF     DataBuff+.16+8,0
+                    00613 
+                    00614 ;- 9 ----------
+01FD 1885           00615         BTFSC   Port_A,GIC
+01FE 17B9           00616         BSF     DataBuff+.16+9,7
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE 14
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01FF 1885           00617         BTFSC   Port_A,GIC
+0200 1739           00618         BSF     DataBuff+.16+9,6
+0201 1885           00619         BTFSC   Port_A,GIC
+0202 16B9           00620         BSF     DataBuff+.16+9,5
+0203 1885           00621         BTFSC   Port_A,GIC
+0204 1639           00622         BSF     DataBuff+.16+9,4
+0205 1885           00623         BTFSC   Port_A,GIC
+0206 15B9           00624         BSF     DataBuff+.16+9,3
+0207 1885           00625         BTFSC   Port_A,GIC
+0208 1539           00626         BSF     DataBuff+.16+9,2
+0209 1885           00627         BTFSC   Port_A,GIC
+020A 14B9           00628         BSF     DataBuff+.16+9,1
+020B 1885           00629         BTFSC   Port_A,GIC
+020C 1439           00630         BSF     DataBuff+.16+9,0
+                    00631 
+                    00632 ;- 10 ----------
+020D 1885           00633         BTFSC   Port_A,GIC
+020E 17BA           00634         BSF     DataBuff+.16+.10,7
+020F 1885           00635         BTFSC   Port_A,GIC
+0210 173A           00636         BSF     DataBuff+.16+.10,6
+0211 1885           00637         BTFSC   Port_A,GIC
+0212 16BA           00638         BSF     DataBuff+.16+.10,5
+0213 1885           00639         BTFSC   Port_A,GIC
+0214 163A           00640         BSF     DataBuff+.16+.10,4
+0215 1885           00641         BTFSC   Port_A,GIC
+0216 15BA           00642         BSF     DataBuff+.16+.10,3
+0217 1885           00643         BTFSC   Port_A,GIC
+0218 153A           00644         BSF     DataBuff+.16+.10,2
+0219 1885           00645         BTFSC   Port_A,GIC
+021A 14BA           00646         BSF     DataBuff+.16+.10,1
+021B 1885           00647         BTFSC   Port_A,GIC
+021C 143A           00648         BSF     DataBuff+.16+.10,0
+                    00649 
+                    00650 ;- 11 ----------
+021D 1885           00651         BTFSC   Port_A,GIC
+021E 17BB           00652         BSF     DataBuff+.16+.11,7
+021F 1885           00653         BTFSC   Port_A,GIC
+0220 173B           00654         BSF     DataBuff+.16+.11,6
+0221 1885           00655         BTFSC   Port_A,GIC
+0222 16BB           00656         BSF     DataBuff+.16+.11,5
+0223 1885           00657         BTFSC   Port_A,GIC
+0224 163B           00658         BSF     DataBuff+.16+.11,4
+0225 1885           00659         BTFSC   Port_A,GIC
+0226 15BB           00660         BSF     DataBuff+.16+.11,3
+0227 1885           00661         BTFSC   Port_A,GIC
+0228 153B           00662         BSF     DataBuff+.16+.11,2
+0229 1885           00663         BTFSC   Port_A,GIC
+022A 14BB           00664         BSF     DataBuff+.16+.11,1
+022B 1885           00665         BTFSC   Port_A,GIC
+022C 143B           00666         BSF     DataBuff+.16+.11,0
+                    00667 
+                    00668 ;- 12 ----------
+022D 1885           00669         BTFSC   Port_A,GIC
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE 15
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+022E 17BC           00670         BSF     DataBuff+.16+.12,7
+022F 1885           00671         BTFSC   Port_A,GIC
+0230 173C           00672         BSF     DataBuff+.16+.12,6
+0231 1885           00673         BTFSC   Port_A,GIC
+0232 16BC           00674         BSF     DataBuff+.16+.12,5
+0233 1885           00675         BTFSC   Port_A,GIC
+0234 163C           00676         BSF     DataBuff+.16+.12,4
+0235 1885           00677         BTFSC   Port_A,GIC
+0236 15BC           00678         BSF     DataBuff+.16+.12,3
+0237 1885           00679         BTFSC   Port_A,GIC
+0238 153C           00680         BSF     DataBuff+.16+.12,2
+0239 1885           00681         BTFSC   Port_A,GIC
+023A 14BC           00682         BSF     DataBuff+.16+.12,1
+023B 1885           00683         BTFSC   Port_A,GIC
+023C 143C           00684         BSF     DataBuff+.16+.12,0
+                    00685 
+                    00686 ;- 13 ----------
+023D 1885           00687         BTFSC   Port_A,GIC
+023E 17BD           00688         BSF     DataBuff+.16+.13,7
+023F 1885           00689         BTFSC   Port_A,GIC
+0240 173D           00690         BSF     DataBuff+.16+.13,6
+0241 1885           00691         BTFSC   Port_A,GIC
+0242 16BD           00692         BSF     DataBuff+.16+.13,5
+0243 1885           00693         BTFSC   Port_A,GIC
+0244 163D           00694         BSF     DataBuff+.16+.13,4
+0245 1885           00695         BTFSC   Port_A,GIC
+0246 15BD           00696         BSF     DataBuff+.16+.13,3
+0247 1885           00697         BTFSC   Port_A,GIC
+0248 153D           00698         BSF     DataBuff+.16+.13,2
+0249 1885           00699         BTFSC   Port_A,GIC
+024A 14BD           00700         BSF     DataBuff+.16+.13,1
+024B 1885           00701         BTFSC   Port_A,GIC
+024C 143D           00702         BSF     DataBuff+.16+.13,0
+                    00703 
+                    00704 ;- 14 ----------
+024D 1885           00705         BTFSC   Port_A,GIC
+024E 17BE           00706         BSF     DataBuff+.16+.14,7
+024F 1885           00707         BTFSC   Port_A,GIC
+0250 173E           00708         BSF     DataBuff+.16+.14,6
+0251 1885           00709         BTFSC   Port_A,GIC
+0252 16BE           00710         BSF     DataBuff+.16+.14,5
+0253 1885           00711         BTFSC   Port_A,GIC
+0254 163E           00712         BSF     DataBuff+.16+.14,4
+0255 1885           00713         BTFSC   Port_A,GIC
+0256 15BE           00714         BSF     DataBuff+.16+.14,3
+0257 1885           00715         BTFSC   Port_A,GIC
+0258 153E           00716         BSF     DataBuff+.16+.14,2
+0259 1885           00717         BTFSC   Port_A,GIC
+025A 14BE           00718         BSF     DataBuff+.16+.14,1
+025B 1885           00719         BTFSC   Port_A,GIC
+025C 143E           00720         BSF     DataBuff+.16+.14,0
+                    00721 
+                    00722 ;- 15 ----------
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE 16
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+025D 1885           00723         BTFSC   Port_A,GIC
+025E 17BF           00724         BSF     DataBuff+.16+.15,7
+025F 1885           00725         BTFSC   Port_A,GIC
+0260 173F           00726         BSF     DataBuff+.16+.15,6
+0261 1885           00727         BTFSC   Port_A,GIC
+0262 16BF           00728         BSF     DataBuff+.16+.15,5
+0263 1885           00729         BTFSC   Port_A,GIC
+0264 163F           00730         BSF     DataBuff+.16+.15,4
+0265 1885           00731         BTFSC   Port_A,GIC
+0266 15BF           00732         BSF     DataBuff+.16+.15,3
+0267 1885           00733         BTFSC   Port_A,GIC
+0268 153F           00734         BSF     DataBuff+.16+.15,2
+0269 1885           00735         BTFSC   Port_A,GIC
+026A 14BF           00736         BSF     DataBuff+.16+.15,1
+026B 1885           00737         BTFSC   Port_A,GIC
+026C 143F           00738         BSF     DataBuff+.16+.15,0
+                    00739 
+026D 0008           00740         RETURN
+                    00741 
+                    00742 ;--------- Send Data to PC -------------
+026E                00743 SendData:
+026E 0820           00744         MOVF    DataBuff+0,w
+026F 2339           00745         CALL    RS232_PutChar1
+0270 0821           00746         MOVF    DataBuff+1,w
+0271 2339           00747         CALL    RS232_PutChar1
+0272 0822           00748         MOVF    DataBuff+2,w
+0273 2339           00749         CALL    RS232_PutChar1
+0274 0823           00750         MOVF    DataBuff+3,w
+0275 2339           00751         CALL    RS232_PutChar1
+0276 0824           00752         MOVF    DataBuff+4,w
+0277 2339           00753         CALL    RS232_PutChar1
+0278 0825           00754         MOVF    DataBuff+5,w
+0279 2339           00755         CALL    RS232_PutChar1
+027A 0826           00756         MOVF    DataBuff+6,w
+027B 2339           00757         CALL    RS232_PutChar1
+027C 0827           00758         MOVF    DataBuff+7,w
+027D 2339           00759         CALL    RS232_PutChar1
+027E 0828           00760         MOVF    DataBuff+8,w
+027F 2339           00761         CALL    RS232_PutChar1
+0280 0829           00762         MOVF    DataBuff+9,w
+0281 2339           00763         CALL    RS232_PutChar1
+0282 082A           00764         MOVF    DataBuff+.10,w
+0283 2339           00765         CALL    RS232_PutChar1
+0284 082B           00766         MOVF    DataBuff+.11,w
+0285 2339           00767         CALL    RS232_PutChar1
+0286 082C           00768         MOVF    DataBuff+.12,w
+0287 2339           00769         CALL    RS232_PutChar1
+0288 082D           00770         MOVF    DataBuff+.13,w
+0289 2339           00771         CALL    RS232_PutChar1
+028A 082E           00772         MOVF    DataBuff+.14,w
+028B 2339           00773         CALL    RS232_PutChar1
+028C 082F           00774         MOVF    DataBuff+.15,w
+028D 2339           00775         CALL    RS232_PutChar1
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE 17
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00776 
+028E 0830           00777         MOVF    DataBuff+.16+0,w
+028F 2339           00778         CALL    RS232_PutChar1
+0290 0831           00779         MOVF    DataBuff+.16+1,w
+0291 2339           00780         CALL    RS232_PutChar1
+0292 0832           00781         MOVF    DataBuff+.16+2,w
+0293 2339           00782         CALL    RS232_PutChar1
+0294 0833           00783         MOVF    DataBuff+.16+3,w
+0295 2339           00784         CALL    RS232_PutChar1
+0296 0834           00785         MOVF    DataBuff+.16+4,w
+0297 2339           00786         CALL    RS232_PutChar1
+0298 0835           00787         MOVF    DataBuff+.16+5,w
+0299 2339           00788         CALL    RS232_PutChar1
+029A 0836           00789         MOVF    DataBuff+.16+6,w
+029B 2339           00790         CALL    RS232_PutChar1
+029C 0837           00791         MOVF    DataBuff+.16+7,w
+029D 2339           00792         CALL    RS232_PutChar1
+029E 0838           00793         MOVF    DataBuff+.16+8,w
+029F 2339           00794         CALL    RS232_PutChar1
+02A0 0839           00795         MOVF    DataBuff+.16+9,w
+02A1 2339           00796         CALL    RS232_PutChar1
+02A2 083A           00797         MOVF    DataBuff+.16+.10,w
+02A3 2339           00798         CALL    RS232_PutChar1
+02A4 083B           00799         MOVF    DataBuff+.16+.11,w
+02A5 2339           00800         CALL    RS232_PutChar1
+02A6 083C           00801         MOVF    DataBuff+.16+.12,w
+02A7 2339           00802         CALL    RS232_PutChar1
+02A8 083D           00803         MOVF    DataBuff+.16+.13,w
+02A9 2339           00804         CALL    RS232_PutChar1
+02AA 083E           00805         MOVF    DataBuff+.16+.14,w
+02AB 2339           00806         CALL    RS232_PutChar1
+02AC 083F           00807         MOVF    DataBuff+.16+.15,w
+02AD 2339           00808         CALL    RS232_PutChar1
+                    00809 
+02AE 3006           00810         MOVLW   .6
+02AF 0093           00811         MOVWF   Count
+02B0                00812 FF0:
+02B0 3055           00813         MOVLW   'U'
+02B1 2339           00814         CALL    RS232_PutChar1
+02B2 0B93           00815         DECFSZ  Count,f
+02B3 2AB0           00816         GOTO    FF0
+02B4 0008           00817         RETURN
+                    00818 
+                    00819 ;----------------- Initialization on power-on -------------------
+02B5                00820 PowerOnInit:
+                    00821 ;Set Bank 0 (00h-7fh)
+02B5 1303           00822                 BCF     STATUS,RP1
+02B6 1283           00823                 BCF     STATUS,RP0
+                    00824 
+                    00825 ;Set Bank 1 (80h -ffh)
+02B7 1683           00826                 BSF     STATUS,RP0
+02B8 3013           00827                 MOVLW   _Init_A
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE 18
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+02B9 0085           00828                 MOVWF   TRISA           ;Set data direction for Port_A
+02BA 3008           00829                 MOVLW   _Init_B0
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+02BB 0086           00830                 MOVWF   TRISB           ;Set data direction for Port_B
+02BC 1283           00831                 BCF     STATUS,RP0
+02BD 018C           00832                 CLRF    RAMportA
+02BE 018D           00833                 CLRF    RAMportB
+02BF 22D4           00834                 CALL    UpdatePortA
+02C0 22D9           00835                 CALL    UpdatePortB
+02C1 0008           00836                 RETURN
+                    00837 
+                    00838 ;--------------------------------------------------------------------           
+02C2                00839 RedLEDon:
+02C2 178D           00840                 BSF     RAMportB,_RedLEDon      ; light red LED on
+02C3 22D9           00841                 CALL    UpdatePortB
+02C4 0008           00842                 RETURN
+                    00843 
+                    00844 ;----------------------------------------------------------------------
+02C5                00845 RedLEDoff:
+02C5 138D           00846                 BCF     RAMportB,_RedLEDon      ; light red LED off
+02C6 22D9           00847                 CALL    UpdatePortB
+02C7 0008           00848                 RETURN
+                    00849 
+                    00850 ;--------------------------------------------------------------------           
+02C8                00851 GreenLEDon:
+02C8 150D           00852                 BSF     RAMportB,_GreenLEDon    ; green LED on
+02C9 22D9           00853                 CALL    UpdatePortB
+02CA 0008           00854                 RETURN
+                    00855 
+                    00856 ;----------------------------------------------------------------------
+02CB                00857 GreenLEDoff:
+02CB 110D           00858                 BCF     RAMportB,_GreenLEDon    ; green LED off
+02CC 22D9           00859                 CALL    UpdatePortB
+02CD 0008           00860                 RETURN
+                    00861 
+                    00862 ;----------------------------------------------------------------------
+02CE                00863 GreenLEDtoggle:
+02CE 1D0D           00864                 BTFSS   RAMportB,_GreenLEDon
+02CF 2AD2           00865                 GOTO    GreenLEDset
+02D0 22CB           00866                 CALL    GreenLEDoff
+02D1 2AD3           00867                 GOTO    GLT1
+02D2                00868 GreenLEDset:
+02D2 22C8           00869                 CALL    GreenLEDon
+02D3                00870 GLT1:
+02D3 0008           00871                 RETURN
+                    00872 
+                    00873 
+                    00874 ;-------------- Update port A using memory mirror copy ------------
+02D4                00875 UpdatePortA:
+02D4 008E           00876                 MOVWF   RAMportTemp
+02D5 080C           00877                 MOVF    RAMportA,w
+02D6 0085           00878                 MOVWF   Port_A
+02D7 080E           00879                 MOVF    RAMportTemp,w
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE 19
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+02D8 0008           00880                 RETURN
+                    00881 
+                    00882 ;-------------- Update port B using memory mirror copy ------------
+02D9                00883 UpdatePortB:
+02D9 008E           00884                 MOVWF   RAMportTemp
+02DA 080D           00885                 MOVF    RAMportB,w
+02DB 0086           00886                 MOVWF   Port_B
+02DC 080E           00887                 MOVF    RAMportTemp,w
+02DD 0008           00888                 RETURN
+                    00889 
+                    00890 ; Delay Procedure
+02DE                00891 Dly:
+                    00892 ;       MOVF    DelayValue,w
+02DE 300A           00893         MOVLW   .10
+02DF 008F           00894         MOVWF   Dly_temp
+02E0                00895 Dl:
+02E0 038F           00896         DECF    Dly_temp,f
+02E1 1D03           00897         BTFSS   STATUS,Z
+02E2 2AE0           00898         GOTO    Dl
+02E3 0008           00899         RETURN
+                    00900 ;-----------------------------------------------------------------------------
+02E4                00901 Delay100mks:
+02E4 2309           00902         CALL    Delay10mks
+02E5 2309           00903         CALL    Delay10mks
+02E6 2309           00904         CALL    Delay10mks
+02E7 2309           00905         CALL    Delay10mks
+02E8 2309           00906         CALL    Delay10mks
+                    00907 
+02E9 2309           00908         CALL    Delay10mks
+02EA 2309           00909         CALL    Delay10mks
+02EB 2309           00910         CALL    Delay10mks
+02EC 2309           00911         CALL    Delay10mks
+02ED 2309           00912         CALL    Delay10mks
+02EE 0008           00913         RETURN
+                    00914 
+                    00915 ;-----------------------------------------------------------------------------
+02EF                00916 Delay250mks:
+02EF 2309           00917         CALL    Delay10mks
+02F0 2309           00918         CALL    Delay10mks
+02F1 2309           00919         CALL    Delay10mks
+02F2 2309           00920         CALL    Delay10mks
+02F3 2309           00921         CALL    Delay10mks
+                    00922 
+02F4 2309           00923         CALL    Delay10mks
+02F5 2309           00924         CALL    Delay10mks
+02F6 2309           00925         CALL    Delay10mks
+02F7 2309           00926         CALL    Delay10mks
+02F8 2309           00927         CALL    Delay10mks
+                    00928 
+02F9 2309           00929         CALL    Delay10mks
+02FA 2309           00930         CALL    Delay10mks
+02FB 2309           00931         CALL    Delay10mks
+02FC 2309           00932         CALL    Delay10mks
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE 20
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+02FD 2309           00933         CALL    Delay10mks
+                    00934 
+02FE 2309           00935         CALL    Delay10mks
+02FF 2309           00936         CALL    Delay10mks
+0300 2309           00937         CALL    Delay10mks
+0301 2309           00938         CALL    Delay10mks
+0302 2309           00939         CALL    Delay10mks
+                    00940 
+0303 2309           00941         CALL    Delay10mks
+0304 2309           00942         CALL    Delay10mks
+0305 2309           00943         CALL    Delay10mks
+0306 2309           00944         CALL    Delay10mks
+0307 2309           00945         CALL    Delay10mks
+0308 0008           00946         RETURN
+                    00947 
+0309                00948 Delay10mks:
+0309 0000           00949         NOP
+030A 0000           00950         NOP
+030B 0000           00951         NOP
+030C 0000           00952         NOP
+                    00953 
+030D 0000           00954         NOP
+030E 0000           00955         NOP
+030F 0000           00956         NOP
+0310 0000           00957         NOP
+                    00958 
+0311 0000           00959         NOP
+0312 0000           00960         NOP
+0313 0000           00961         NOP
+0314 0000           00962         NOP
+                    00963 
+0315 0000           00964         NOP
+0316 0000           00965         NOP
+0317 0000           00966         NOP
+0318 0000           00967         NOP
+                    00968 
+0319 0000           00969         NOP
+031A 0000           00970         NOP
+031B 0000           00971         NOP
+031C 0008           00972         RETURN
+                    00973 
+                    00974 ;-----------------------------------------------------------------------------
+                    00975 ; Serial data format:
+                    00976 ;  01234567
+                    00977 ; 0xxxxxxxx1
+                    00978 ; 0-Start bit (log 0=+12V)
+                    00979 ; 1-Stop bit (log 1=-12V)
+                    00980 
+                    00981 ;----------------------------- Serial port routines --------------------------
+                    00982 ;- Derived from AN555 
+                    00983 ;       TITLE           "RS232 Communications : Half Duplex : PIC16C8x"
+                    00984 ;       SUBTITLE        "Software Implementation : Interrupt Driven"
+                    00985 ;  Description :
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE 21
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00986 ;               Half Duplex RS-232 Mode Is implemented in Software.
+                    00987 ;               Both Reception & Transmission are Interrupt driven
+                    00988 ;               Only 1 peripheral (RTCC) used for both transmission & reception
+                    00989 ;               RTCC is used for both timing generation (for bit transmission & bit polling)
+                    00990 ;               and Start Bit Detection in reception mode.
+                    00991 ;               This is explained in more detail in the Interrupt Subroutine.
+                    00992 ;               Programmable Baud Rate (speed depnding on Input Clock Freq.), programmable
+                    00993 ;               #of bits, Parity enable/disable, odd/even parity is implemented.
+                    00994 ;                       Parity & Framing errors are detected on Reception
+                    00995 ;
+                    00996 ;                               RS-232 Parameters
+                    00997 ;
+                    00998 ;The RS-232 Parameters are defined as shown below:
+                    00999 ;
+                    01000 ;               _ClkIn          :       Input Clock Frequency of the processor
+                    01001 ;                                       (NOTE : RC Clock Mode Is Not Suggested due to wide variations)
+                    01002 ;               _BaudRate       :       Desired Baud Rate. Any valid value can be used.
+                    01003 ;                                       The highest Baud Rate achievable depends on Input Clock Freq.
+                    01004 ;                                       300 to 4800 Baud was tested using 4 Mhz Input Clock
+                    01005 ;                                       300 to 19200 Baud was tested using 10 Mhz Input Clock
+                    01006 ;                                       Higher rates can be obtained using higher Input Clock Frequencies.
+                    01007 ;                                       Once the _BaudRate & _ClkIn are specified the program
+                    01008 ;                                       automatically selectes all the appropiate timings
+                    01009 ;               _DataBits       :       Can specify 1 to 8 Bits.
+                    01010 ;               _StopBits       :       Limited to 1 Stop Bit. Must set it to 1.
+                    01011 ;               _PARITY_ENABLE  :       Parity Enable Flag. Set it to TRUE or FALSE. If PARITY
+                    01012 ;                                       is used, then set it to TRUE, else FALSE. See "_ODD_PARITY" flag
+                    01013 ;                                       description below
+                    01014 ;               _ODD_PARITY     :       Set it to TRUE or FALSE. If TRUE, then ODD PARITY is used, else
+                    01015 ;                                       EVEN Parity Scheme is used.
+                    01016 ;                                       This Flag is ignored if _PARITY_ENABLE is set to FALSE.
+                    01017 ;                
+                    01018 ;
+                    01019 ;  Usage :
+                    01020 ;               An example is given in the main program on how to Receive & Transmit Data
+                    01021 ;               In the example, the processor waits until a command is received. The command is interprete
+                          d
+                    01022 ;               as the A/D Channel Number of PIC16C71. Upon reception of a command, the desired A/D channe
+                          l
+                    01023 ;               is selected and after A/D conversion, the 8 Bit A/D data is transmitted back to the Host.
+                    01024 ;
+                    01025 ;                       The RS-232 Control/Status Reg's bits are explained below :
+                    01026 ;
+                    01027 ;       "SerialStatus"          : RS-232 Status/Control Register
+                    01028 ;
+                    01029 ;       Bit 0   :       _txmtProgress   (1 if transmission in progress, 0 if transmission is complete)
+                    01030 ;                                       After a byte is transmitted by calling "PutChar" function, the
+                    01031 ;                                       user's code can poll this bit to check if transmission is complete
+                          .
+                    01032 ;                                       This bit is reset after the STOP bit has been transmitted
+                    01033 ;       Bit 1   :       _txmtEnable     Set this bit to 1 on initialization to enable transmission.
+                    01034 ;                                       This bit can be used to Abort a transmission while the transmitter
+                    01035 ;                                       is in progress (i.e when _txmtProgress = 1)
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE 22
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    01036 ;       Bit 2   :       _rcvProgress    Indicates that the receiver is in middle of reception.It is reset 
+                          when
+                    01037 ;                                       a byte is received.
+                    01038 ;       Bit 3   :       _rcvOver        This bit indicates the completion of Reception of a Byte. The user
+                          's
+                    01039 ;                                       code can poll this bit after calling "GetChar" function. Once "Get
+                          Char"
+                    01040 ;                                       function is called, this bit is 1 and is set to 0 after reception 
+                          of
+                    01041 ;                                       a complete byte (parity bit if enabled & stop bit)
+                    01042 ;       Bit 4   :       _ParityErr      A 1 indicates Parity Error on Reception (for both even & odd parit
+                          y) 
+                    01043 ;       Bit 5   :       _FrameErr       A 1 indicates Framing Error On Reception
+                    01044 ;
+                    01045 ;       Bit 6   :       _unused_        Unimplemented Bit
+                    01046 ;
+                    01047 ;       Bit 7   :       _parityBit      The 9 th bit of transmission or reception (status of PARITY bit
+                    01048 ;                                       if parity is enabled)
+                    01049 ;
+                    01050 ;       To Transmit A Byte Of Data :
+                    01051 ;                       1) Make sure _txmtProgress & _rcvOver bits are cleared
+                    01052 ;                       2) Load TxReg with data to be transmitted
+                    01053 ;                       3) CALL  PutChar function                   
+                    01054 ;
+                    01055 ;       To Receive A Byte Of Data :
+                    01056 ;                       1) Make sure _txmtProgress & _rcvOver bits are cleared
+                    01057 ;                       2) CALL GetChar function
+                    01058 ;                       3) The received Byte is in TxReg after _rcvOver bit is cleared
+                    01059 ;
+                    01060 ;
+                    01061 ;
+                    01062 ;       Program:          RS232.ASM 
+                    01063 ;       Revision Date:   
+                    01064 ;                         May 17,1994 Scott Fink    (Rev 2)
+                    01065 ;                                       Corrected 7 bit and parity operation, corrected stop bit generatio
+                          n, corrected
+                    01066 ;                                       receive prescaler settings.  Protected against inadvertant WDT res
+                          et.
+                    01067 ;                         1-16-97      Compatibility with MPASMWIN 1.40
+                    01068 
+                    01069 ;                       July-26-1998    Deleted RTS/CTS functionality
+                    01070 
+                    01071 ;*********************************************************************************************************
+                    01072 ;                               Setup RS-232 Parameters
+                    01073 ;*********************************************************************************************************
+                    01074 
+  00000008          01075 _DataBits       set     .8               ; 8 bit data, can be 1 to 8
+  00000001          01076 _StopBits       set     .1               ; 1 Stop Bit, 2 Stop Bits is not implemented
+                    01077 
+                    01078 #define _PARITY_ENABLE  FALSE           ; NO Parity
+                    01079 #define _ODD_PARITY     FALSE           ; EVEN Parity, if Parity enabled
+                    01080 
+                    01081 ;*****************************************************************************************
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE 23
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    01082 ;                               RS-232 Header File
+                    01083 ;   PIC16C6X/7X/8X
+                    01084 ;*****************************************************************************************
+                    01085 
+  001B4F4C          01086 _ClkOut         equ     (_ClkIn >> 2)           ; Instruction Cycle Freq = CLKIN/4 
+                    01087 ;
+                    01088 
+  000000BA          01089 _CyclesPerBit   set     (_ClkOut/_BaudRate)
+  00000000          01090 _tempCompute    set     (_CyclesPerBit >> 8)
+                    01091 ;
+                    01092 ;*****************************************************************************************
+                    01093 ;               Auto Generation Of Prescaler & Rtcc Values
+                    01094 ;   Computed during Assembly Time
+                    01095 ;*****************************************************************************************
+                    01096 
+                    01097 ;  At first set Default values for RtccPrescale & RtccPreLoad
+                    01098 ;
+  00000000          01099 RtccPrescale    set     0
+  000000BA          01100 RtccPreLoad     set     _CyclesPerBit
+  00000000          01101 UsePrescale     set     FALSE
+                    01102 
+                    01103  if (_tempCompute >= 1)
+                    01104 RtccPrescale    set     0
+                    01105 RtccPreLoad     set     (_CyclesPerBit >> 1)
+                    01106 
+                    01107 UsePrescale     set     TRUE
+                    01108  endif
+                    01109 
+                    01110  if (_tempCompute >= .2)
+                    01111 RtccPrescale    set     1
+                    01112 RtccPreLoad     set     (_CyclesPerBit >> 2)
+                    01113  endif
+                    01114 
+                    01115  if (_tempCompute >= .4)
+                    01116 RtccPrescale    set     2
+                    01117 RtccPreLoad     set     (_CyclesPerBit >> 3)
+                    01118  endif
+                    01119 
+                    01120  if (_tempCompute >= .8)
+                    01121 RtccPrescale    set     3
+                    01122 RtccPreLoad     set     (_CyclesPerBit >> 4)
+                    01123  endif
+                    01124 
+                    01125 
+                    01126  if (_tempCompute >= .16)
+                    01127 RtccPrescale    set     4
+                    01128 RtccPreLoad     set     (_CyclesPerBit >> 5)
+                    01129  endif
+                    01130 
+                    01131 
+                    01132  if (_tempCompute >= .32)
+                    01133 RtccPrescale    set     5
+                    01134 RtccPreLoad     set     (_CyclesPerBit >> 6)
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE 24
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    01135  endif
+                    01136 
+                    01137  
+                    01138  if (_tempCompute >= .64)
+                    01139 RtccPrescale    set     6
+                    01140 RtccPreLoad     set     (_CyclesPerBit >> 7)
+                    01141  endif
+                    01142 
+                    01143 
+                    01144  if   (_tempCompute >= .128)
+                    01145 RtccPrescale    set     7
+                    01146 RtccPreLoad     set     (_CyclesPerBit >> 8)
+                    01147  endif
+                    01148 
+                    01149 ;
+                    01150      if( (RtccPrescale == 0) && (RtccPreLoad < .60))
+                    01151                 messg   "Warning : Baud Rate May Be Too High For This Input Clock"
+                    01152      endif
+                    01153 ;
+                    01154 ; Compute RTCC & Presclaer Values For 1.5 Times the Baud Rate for Start Bit Detection
+                    01155 ;
+                    01156 
+  00000117          01157 _SBitCycles     set     (_ClkOut/_BaudRate) + ((_ClkOut/2)/_BaudRate)
+  00000001          01158 _tempCompute    set     (_SBitCycles >> 8)
+                    01159 
+  00000008          01160 _BIT1_INIT      set     08
+  00000000          01161 SBitPrescale    set     0
+  00000117          01162 SBitRtccLoad    set     _SBitCycles
+                    01163 
+                    01164 
+                    01165  if (_tempCompute >= 1)
+  00000000          01166 SBitPrescale    set     0
+  0000008B          01167 SBitRtccLoad    set     (_SBitCycles >> 1)
+  00000000          01168 _BIT1_INIT      set     0
+                    01169  endif
+                    01170 
+                    01171  if (_tempCompute >= 2)
+                    01172 SBitPrescale    set     1
+                    01173 SBitRtccLoad    set     (_SBitCycles >> 2)
+                    01174  endif
+                    01175 
+                    01176  if (_tempCompute >= 4)
+                    01177 SBitPrescale    set     2
+                    01178 SBitRtccLoad    set     (_SBitCycles >> 3)
+                    01179  endif
+                    01180 
+                    01181  if (_tempCompute >= 8)
+                    01182 SBitPrescale    set     3
+                    01183 SBitRtccLoad    set     (_SBitCycles >> 4)
+                    01184  endif
+                    01185 
+                    01186 
+                    01187  if (_tempCompute >= .16)
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE 25
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    01188 SBitPrescale    set     4
+                    01189 SBitRtccLoad    set     (_SBitCycles >> 5)
+                    01190  endif
+                    01191 
+                    01192 
+                    01193  if (_tempCompute >= .32)
+                    01194 SBitPrescale    set     5
+                    01195 SBitRtccLoad    set     (_SBitCycles >> 6)
+                    01196  endif
+                    01197 
+                    01198 
+                    01199  if (_tempCompute >= .64)
+                    01200 SBitPrescale    set     6
+                    01201 SBitRtccLoad    set     (_SBitCycles >> 7)
+                    01202  endif
+                    01203 
+                    01204 
+                    01205  if   (_tempCompute >= .128)
+                    01206 SBitPrescale    set     7
+                    01207 SBitRtccLoad    set     (_SBitCycles >> 8)
+                    01208  endif
+                    01209 
+                    01210     
+                    01211 
+                    01212 ;
+                    01213 ;*****************************************************************************************
+                    01214 ;
+                    01215 #define _Cycle_Offset1  .24                     ;account for interrupt latency, call time
+                    01216 
+                    01217 LOAD_RTCC       MACRO   Mode, K, Prescale
+                    01218 
+                    01219     if(UsePrescale == 0 && Mode == 0)
+                    01220         movlw   -K + _Cycle_Offset1
+                    01221     else
+                    01222         movlw   -K + (_Cycle_Offset1 >> (Prescale+1))  ; Re Load RTCC init value + INT Latency Offset
+                    01223     endif
+                    01224         movwf   TMR0            ; Note that Prescaler is cleared when RTCC is written
+                    01225 
+                    01226                 ENDM
+                    01227 ;*****************************************************************************************
+                    01228 
+                    01229 ;***************************************************************************************************
+                    01230 
+  00000038          01231 _OPTION_SBIT    set     0x38            ; Increment on Ext Clock (falling edge), for START Bit Detect
+                    01232 
+                    01233   if UsePrescale
+                    01234 _OPTION_INIT    set     0x00            ; Prescaler is used depending on Input Clock & Baud Rate
+                    01235   else
+  0000000F          01236 _OPTION_INIT    set     0x0F
+                    01237   endif
+                    01238 
+                    01239 ;*********************************************************************************************************
+                    01240 ;                               RS-232 Routines
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE 26
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    01241 ;;********************************************************************************************************
+                          *
+                    01242 ;                               Interrupt Service Routine
+                    01243 ;
+                    01244 ; Only RTCC Inturrupt Is used. RTCC Inturrupt is used as timing for Serial Port Receive & Transmit
+                    01245 ; Since RS-232 is implemented only as a Half Duplex System, The RTCC is shared by both Receive &
+                    01246 ; Transmit Modules.
+                    01247 ;       Transmission :
+                    01248 ;                       RTCC is setup for Internal Clock increments and interrupt is generated when
+                    01249 ;                       RTCC overflows. Prescaler is assigned, depending on The INPUT CLOCK & the
+                    01250 ;                       desired BAUD RATE.
+                    01251 ;       Reception :
+                    01252 ;                       When put in receive mode, RTCC is setup for external clock mode (FALLING EDGE)
+                    01253 ;                       and preloaded with 0xFF. When a Falling Edge is detected on RTCC Pin, RTCC 
+                    01254 ;                       rolls over and an Interrupt is generated (thus Start Bit Detect). Once the start
+                    01255 ;                       bit is detected, RTCC is changed to INTERNAL CLOCK mode and RTCC is preloaded
+                    01256 ;                       with a certain value for regular timing interrupts to Poll RTCC Pin (i.e RX pin). 
+                    01257 ;
+                    01258 ;*********************************************************************************************************
+                    01259 
+031D                01260 Interrupt:
+031D 1D0B           01261         btfss   INTCON,RTI_Flag
+031E 0009           01262         retfie                          ; other interrupt, simply return & enable GIE
+                    01263 ;
+                    01264 ; Save Status On INT : WREG & STATUS Regs
+                    01265 ;
+031F 009A           01266         movwf   SaveWReg
+0320 0E03           01267         swapf   STATUS,W               ; affects no STATUS bits : Only way OUT to save STATUS Reg ?????
+0321 009B           01268         movwf   SaveStatus
+                    01269 ;
+0322 1817           01270         btfsc   _txmtProgress
+0323 2B40           01271         goto    _TxmtNextBit            ; Txmt Next Bit
+0324 1917           01272         btfsc   _rcvProgress
+0325 2BA8           01273         goto    _RcvNextBit             ; Receive Next Bit
+0326 2B90           01274         goto    _SBitDetected           ; Must be start Bit     
+                    01275 ;
+0327                01276 RestoreIntStatus:
+0327 0E1B           01277         swapf   SaveStatus,W
+0328 0083           01278         movwf   STATUS                 ; restore STATUS Reg
+0329 0E9A           01279         swapf   SaveWReg, F             ; save WREG
+032A 0E1A           01280         swapf   SaveWReg,W              ; restore WREG
+032B 110B           01281         bcf     INTCON,RTI_Flag
+032C 0009           01282         retfie
+                    01283 ;
+                    01284 ;*********************************************************************************************************
+                    01285 ;  
+                    01286 ;  
+                    01287 ;
+                    01288 ; Configure TX Pin as output, make sure TX Pin Comes up in high state on Reset
+                    01289 ; Configure, RX_Pin (RTCC pin) as Input, which is used to poll data on reception
+                    01290 ;
+                    01291 ;  Program Memory :     9 locations
+                    01292 ;  Cycles         :     10
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE 27
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    01293 ;*********************************************************************************************************
+                    01294                                                 
+032D                01295 InitSerialPort:
+032D 0197           01296         clrf    SerialStatus
+032E 0008           01297         return
+                    01298 ;
+                    01299 ;*********************************************************************************************************
+                    01300 
+                    01301 ;*********************************************************************************************************
+                    01302 ;                               PutChar Function
+                    01303 ;
+                    01304 ;       Function to transmit A Byte Of Data
+                    01305 ;       Before calling this routine, load the Byte to be transmitted into TxReg
+                    01306 ;       Make sure _txmtProgress & _rcvOver bits (in Status Reg) are cleared before
+                    01307 ;       calling this routine
+                    01308 ;
+                    01309 ;  Program Memory :     6 locations (10 locations if PARITY is Used)
+                    01310 ;  Cycles         :     8 (13 if PARITY is Used)
+                    01311 ;
+                    01312 ;*********************************************************************************************************
+032F                01313 RS232_PutChar:
+032F 1497           01314         bsf     _txmtEnable                     ; enable transmission
+0330 1417           01315         bsf     _txmtProgress
+                    01316 
+0331 3009           01317         movlw   _DataBits+1
+0332 0098           01318         movwf   BitCount
+0333 3001           01319         movlw   1
+0334 0099           01320         movwf   ExtraBitCount   
+                    01321 
+0335 0398           01322         decf    BitCount,f
+                    01323 
+0336 235F           01324         call    _TxmtStartBit
+0337 168B           01325         bsf     INTCON,RTI_En                           ; Enable RTCC Overflow INT
+0338 0009           01326         retfie                                  ; return with _GIE Bit Set
+                    01327 
+0339                01328 RS232_PutChar1:
+0339 0091           01329         MOVWF   temp1
+033A 0094           01330         movwf   TxReg
+033B 232F           01331         call    RS232_PutChar
+033C 1817           01332         btfsc   _txmtProgress
+033D 2B3C           01333         goto    $-1                     ; Loop Until Transmission Over, User Can Perform Other Jobs
+033E 0811           01334         MOVF    temp1,w
+033F 0008           01335         RETURN
+                    01336 ;
+                    01337 ;*********************************************************************************************************
+                    01338 ;                       Internal Subroutine
+                    01339 ; entered from Interrupt Service Routine when Start Bit Is detected.
+                    01340 ;
+                    01341 ;  Program Memory :   30 locations  (38 locations if PARITY is used)
+                    01342 ;  Cycles         :   15 Worst Case
+                    01343 ;
+                    01344 ;*********************************************************************************************************
+                    01345 
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE 28
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0340                01346 _TxmtNextBit:
+0340 1283           01347         bcf     STATUS,RP0
+                    01348         LOAD_RTCC  0,RtccPreLoad, RtccPrescale  ; Macro to reload RTCC
+                        M 
+                        M     if(UsePrescale == 0 && 0    == 0)
+0341 305E               M         movlw   -RtccPreLoad + _Cycle_Offset1
+                        M     else
+                        M         movlw   -RtccPreLoad + (_Cycle_Offset1 >> (RtccPrescale+1)) ; Re Load RTCC init value + INT Latenc
+                          y Offset
+                        M     endif
+0342 0081               M         movwf   TMR0            ; Note that Prescaler is cleared when RTCC is written
+                        M 
+                    01349 
+0343 0898           01350         movf    BitCount, F                     ;done with data xmission?
+0344 1903           01351         btfsc   STATUS,Z
+0345 2B48           01352         goto    _ParityOrStop                   ;yes, do parity or stop bit
+                    01353 
+0346 0398           01354         decf    BitCount, F
+0347 2B4F           01355         goto    _NextTxmtBit                    ;no, send another
+                    01356 
+0348                01357 _ParityOrStop:
+0348 0899           01358         movf    ExtraBitCount,f                 ;check if sending stop bit
+0349 1903           01359         btfsc   STATUS,Z
+034A 2B5A           01360         goto    DoneTxmt
+034B 0399           01361         decf    ExtraBitCount,f
+                    01362 
+034C                01363 _StopBit:
+034C 140D           01364         bsf     RAMportB,_TX                            ; STOP Bit is High
+034D 22D9           01365         CALL    UpdatePortB
+034E 2B27           01366         goto    RestoreIntStatus
+                    01367 ;       goto    DoneTxmt
+                    01368 
+034F                01369 _NextTxmtBit:
+034F 1403           01370         bsf     STATUS,C
+0350 0C94           01371         rrf     TxReg, F
+0351 1C03           01372         btfss   STATUS,C
+0352 100D           01373         bcf     RAMportB,_TX
+0353 22D9           01374         CALL    UpdatePortB
+0354 1803           01375         btfsc   STATUS,C
+0355 140D           01376         bsf     RAMportB,_TX
+0356 22D9           01377         CALL    UpdatePortB
+                    01378 
+0357 1C97           01379         btfss   _txmtEnable
+0358 168B           01380         bsf     INTCON,RTI_En                           ; disable further interrupts, Transmission Aborted
+                    01381 
+0359 2B27           01382         goto    RestoreIntStatus
+                    01383 
+035A                01384 DoneTxmt
+035A 140D           01385         bsf     RAMportB,_TX                            ;STOP Bit is High
+035B 22D9           01386         CALL    UpdatePortB
+035C 128B           01387         bcf     INTCON,RTI_En                           ;disable further interrupts
+035D 1017           01388         bcf     _txmtProgress                   ;indicates end of xmission
+035E 2B27           01389         goto    RestoreIntStatus
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE 29
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    01390 ;
+                    01391 ;*********************************************************************************************************
+                    01392 ;                       Internal Subroutine
+                    01393 ; entered from Interrupt Service Routine when Start Bit Is detected.
+                    01394 ;
+                    01395 ;  Program Memory :     9 locations
+                    01396 ;  Cycles         :     10
+                    01397 ;
+                    01398 ;*********************************************************************************************************
+035F                01399 _TxmtStartBit:
+035F 1283           01400         bcf     STATUS,RP0
+0360 0181           01401         clrf    TMR0
+0361 0064           01402         clrwdt
+0362 1683           01403         bsf     STATUS,RP0
+0363 3007           01404         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0364 0081           01405         movwf   OPTIONREG
+0365 1283           01406         bcf     STATUS,RP0
+0366 0181           01407         clrf    TMR0
+0367 1683           01408         bsf     STATUS,RP0
+0368 300F           01409         movlw   0Fh
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0369 0081           01410         movwf   OPTIONREG
+036A 0064           01411         clrwdt
+036B 300F           01412         movlw   (_OPTION_INIT | RtccPrescale)
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+036C 0081           01413         movwf   OPTIONREG                               ; Set Option Reg Located In Page 1
+036D 1283           01414         bcf     STATUS,RP0                              ; make sure to select Page 0
+036E 100D           01415         bcf     RAMportB,_TX                            ; Send Start Bit
+036F 22D9           01416         CALL    UpdatePortB
+0370 3046           01417         movlw   -RtccPreLoad                    ; Prepare for Timing Interrupt
+0371 0081           01418         movwf   TMR0
+0372 110B           01419         bcf     INTCON,RTI_Flag
+0373 0008           01420         return
+                    01421 
+                    01422 ;*****************************************************************************************
+                    01423 ;                       GetChar Function
+                    01424 ;  Receives a Byte Of Data
+                    01425 ;               When reception is complete, _rcvOver Bit is cleared
+                    01426 ;               The received data is in RxReg
+                    01427 ;
+                    01428 ;  Program Memory :     15 locations (17 locations if PARITY is used)
+                    01429 ;  Cycles         :     16 (18 if PARITY is USED)
+                    01430 ;
+                    01431 ;*****************************************************************************************
+0374                01432 GetChar:
+0374 1283           01433         bcf     STATUS,RP0
+0375 1597           01434         bsf     _rcvOver                ; Enable Reception, this bit gets reset on Byte Rcv Complete
+                    01435 
+0376 3009           01436         movlw   _DataBits+1
+0377 0098           01437         movwf   BitCount
+0378 3001           01438         movlw   1
+0379 0099           01439         movwf   ExtraBitCount   
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE 30
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    01440 
+037A 0195           01441         clrf    RxReg
+037B 1297           01442         bcf     _FrameErr
+037C 1217           01443         bcf     _ParityErr           ; Init Parity & Framing Errors
+037D 0181           01444         clrf    TMR0
+037E 0064           01445         clrwdt
+037F 1683           01446         bsf     STATUS,RP0
+0380 3007           01447         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0381 0081           01448         movwf   OPTIONREG
+0382 1283           01449         bcf     STATUS,RP0
+0383 0181           01450         clrf    TMR0
+0384 1683           01451         bsf     STATUS,RP0
+0385 300F           01452         movlw   0Fh
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0386 0081           01453         movwf   OPTIONREG
+0387 0064           01454         clrwdt
+0388 3038           01455         movlw   _OPTION_SBIT         ; Inc On Ext Clk Falling Edge
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0389 0081           01456         movwf   OPTIONREG                    ; Set Option Reg Located In Page 1
+038A 1283           01457         bcf     STATUS,RP0                   ; make sure to select Page 0
+038B 30FF           01458         movlw   0xFF
+038C 0081           01459         movwf   TMR0                 ; A Start Bit will roll over RTCC & Gen INT
+038D 110B           01460         bcf     INTCON,RTI_Flag
+038E 168B           01461         bsf     INTCON,RTI_En                ; Enable RTCC Interrupt
+038F 0009           01462         retfie                       ; Enable Global Interrupt
+                    01463 
+                    01464 ;*****************************************************************************************
+                    01465 ;                       Internal Subroutine
+                    01466 ; entered from Interrupt Service Routine when Start Bit Is detected.
+                    01467 ;
+                    01468 ;  Program Memory :     14 locations
+                    01469 ;  Cycles         :     12 (worst case)
+                    01470 ;
+                    01471 ;*****************************************************************************************
+0390                01472 _SBitDetected:
+0390 1283           01473         bcf     STATUS,RP0
+0391 1A05           01474         btfsc   RX_Pin                          ; Make sure Start Bit Interrupt is not a Glitch
+0392 2BA5           01475         goto    _FalseStartBit                  ; False Start Bit       
+0393 1517           01476         bsf     _rcvProgress
+0394 0181           01477         clrf    TMR0
+0395 0064           01478         clrwdt
+0396 1683           01479         bsf     STATUS,RP0
+0397 3007           01480         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0398 0081           01481         movwf   OPTIONREG
+0399 1283           01482         bcf     STATUS,RP0
+039A 0181           01483         clrf    TMR0
+039B 1683           01484         bsf     STATUS,RP0
+039C 300F           01485         movlw   0Fh
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+039D 0081           01486         movwf   OPTIONREG
+039E 0064           01487         clrwdt
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE 31
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+039F 3000           01488         movlw   (_BIT1_INIT | SBitPrescale)     ; Switch Back to INT Clock
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+03A0 0081           01489         movwf   OPTIONREG                               ; Set Option Reg Located In Page 1
+03A1 1283           01490         bcf     STATUS,RP0                              ; make sure to select Page 0
+                    01491         LOAD_RTCC  1,(SBitRtccLoad), SBitPrescale
+                        M 
+                        M     if(UsePrescale == 0 && 1    == 0)
+                        M         movlw   -(SBitRtccLoad) + _Cycle_Offset1
+                        M     else
+03A2 3081               M         movlw   -(SBitRtccLoad) + (_Cycle_Offset1 >> (SBitPrescale+1)) ; Re Load RTCC init value + INT Lat
+                          ency Offset
+                        M     endif
+03A3 0081               M         movwf   TMR0            ; Note that Prescaler is cleared when RTCC is written
+                        M 
+03A4 2B27           01492         goto    RestoreIntStatus
+                    01493 
+03A5                01494 _FalseStartBit:
+03A5 30FF           01495         movlw   0xFF
+03A6 0081           01496         movwf   TMR0                            ; reload RTCC with 0xFF for start bit detection
+03A7 2B27           01497         goto    RestoreIntStatus
+                    01498 
+                    01499 ;*****************************************************************************************
+                    01500 ;                       Internal Subroutine
+                    01501 ; entered from Interrupt Service Routine when Start Bit Is detected.
+                    01502 ;
+                    01503 ;  Program Memory :     28 locations ( 43 locations with PARITY enabled)
+                    01504 ;  Cycles         :     24 Worst Case 
+                    01505 ;
+                    01506 ;*****************************************************************************************
+03A8                01507 _RcvNextBit:
+03A8 0064           01508         clrwdt
+03A9 1683           01509         bsf     STATUS,RP0
+03AA 3007           01510         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+03AB 0081           01511         movwf   OPTIONREG
+03AC 1283           01512         bcf     STATUS,RP0
+03AD 0181           01513         clrf    TMR0
+03AE 0064           01514         clrwdt
+03AF 1683           01515         bsf     STATUS,RP0
+03B0 3007           01516         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+03B1 0081           01517         movwf   OPTIONREG
+03B2 1283           01518         bcf     STATUS,RP0
+03B3 0181           01519         clrf    TMR0
+03B4 1683           01520         bsf     STATUS,RP0
+03B5 300F           01521         movlw   0Fh
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+03B6 0081           01522         movwf   OPTIONREG
+03B7 0064           01523         clrwdt
+03B8 300F           01524         movlw   (_OPTION_INIT | RtccPrescale)   ; Switch Back to INT Clock
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+03B9 0081           01525         movwf   OPTIONREG                               ; Set Option Reg Located In Page 1
+                    01526 
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE 32
+Project 'GIC001'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+03BA 1283           01527         bcf     STATUS,RP0
+03BB 0805           01528         movf    Port_A,W        ; read RX pin immediately into WREG
+03BC 0096           01529         movwf   RxTemp
+                    01530         LOAD_RTCC  0,RtccPreLoad, RtccPrescale  ; Macro to reload RTCC
+                        M 
+                        M     if(UsePrescale == 0 && 0    == 0)
+03BD 305E               M         movlw   -RtccPreLoad + _Cycle_Offset1
+                        M     else
+                        M         movlw   -RtccPreLoad + (_Cycle_Offset1 >> (RtccPrescale+1)) ; Re Load RTCC init value + INT Latenc
+                          y Offset
+                        M     endif
+03BE 0081               M         movwf   TMR0            ; Note that Prescaler is cleared when RTCC is written
+                        M 
+03BF 0805           01531         movf    Port_A,W
+03C0 0616           01532         xorwf   RxTemp,W
+03C1 3910           01533         andlw   RX_MASK         ; mask for only RX PIN (RA4)
+03C2 1903           01534         btfsc   STATUS,Z
+03C3 2BC6           01535         goto    _PinSampled     ; both samples are same state
+03C4                01536 _SampleAgain:
+03C4 0805           01537         movf    Port_A,W
+03C5 0096           01538         movwf   RxTemp          ; 2 out of 3 majority sampling done
+03C6                01539 _PinSampled:
+03C6 0898           01540         movf    BitCount,f
+03C7 1903           01541         btfsc   STATUS,Z
+03C8 2BCB           01542         goto    _RcvP_Or_S
+                    01543 
+03C9 0B98           01544         decfsz  BitCount, F
+03CA 2BD1           01545         goto    _NextRcvBit
+                    01546 
+03CB                01547 _RcvP_Or_S:
+03CB                01548 _RcvStopBit:
+03CB 1E16           01549         btfss   RX
+03CC 1697           01550         bsf     _FrameErr               ; may be framing Error or Glitch        
+03CD 128B           01551         bcf     INTCON,RTI_En                   ; disable further interrupts
+03CE 1117           01552         bcf     _rcvProgress
+03CF 1197           01553         bcf     _rcvOver                ; Byte Received, Can RCV/TXMT an other Byte
+                    01554 
+03D0 2B27           01555         goto    RestoreIntStatus
+                    01556 
+03D1                01557 _NextRcvBit:
+03D1 1003           01558         bcf     STATUS,C
+03D2 1A16           01559         btfsc   RX                      ; prepare bit for shift
+03D3 1403           01560         bsf     STATUS,C        
+03D4 0C95           01561         rrf     RxReg, F                ; shift in received data        
+03D5 2B27           01562         goto    RestoreIntStatus
+                    01563 
+                    01564 
+                    01565                 END
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE 33
+Project 'GIC001'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+BitCount                          00000018
+C                                 00000000
+Carry                             00000000
+Count                             00000013
+DC                                00000001
+DCarry                            00000001
+DEBUG_MODE                        00000000
+DataBuff                          00000020
+Delay100mks                       000002E4
+Delay10mks                        00000309
+Delay250mks                       000002EF
+DelayValue                        00000012
+Dl                                000002E0
+Dly                               000002DE
+Dly_temp                          0000000F
+DoneTxmt                          0000035A
+EEI_En                            00000006
+ExtraBitCount                     00000019
+F                                 00000001
+FALSE                             00000000
+FF0                               000002B0
+FSR                               00000004
+FindBegin                         0000000A
+FindBegin1                        0000000A
+GIC                               00000001
+GIE                               00000007
+GLT1                              000002D3
+GetChar                           00000374
+GetData                           0000004A
+GreenLEDoff                       000002CB
+GreenLEDon                        000002C8
+GreenLEDset                       000002D2
+GreenLEDtoggle                    000002CE
+INDF0                             00000000
+INTCON                            0000000B
+INT_En                            00000004
+INT_Flag                          00000001
+IRP                               00000007
+InitSerialPort                    0000032D
+IntEdg                            00000006
+Interrupt                         0000031D
+LOAD_RTCC                         
+LSB                               00000000
+MSB                               00000007
+MainCycle                         00000007
+NO                                00000000
+OPTIONREG                         00000081
+Offset1                           00000010
+PCL                               00000002
+PCLATH                            0000000A
+PD                                00000003
+PS0                               00000000
+PS1                               00000001
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE 34
+Project 'GIC001'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+PS2                               00000002
+PSA                               00000003
+P_Down                            00000003
+Port9                             00000006
+Port_A                            00000005
+Port_B                            00000006
+PowerOnInit                       000002B5
+Pulse1                            0000003D
+Pulse2                            00000046
+RAMportA                          0000000C
+RAMportB                          0000000D
+RAMportTemp                       0000000E
+RBI_En                            00000003
+RBI_Flag                          00000000
+RBPull                            00000007
+RP0                               00000005
+RP1                               00000006
+RS232_PutChar                     0000032F
+RS232_PutChar1                    00000339
+RTI_En                            00000005
+RTI_Flag                          00000002
+RX                                RxTemp,4
+RX_MASK                           0x10
+RX_Pin                            Port_A,4
+RedLEDoff                         000002C5
+RedLEDon                          000002C2
+RestoreIntStatus                  00000327
+RtccPreLoad                       000000BA
+RtccPrescale                      00000000
+RxReg                             00000015
+RxTemp                            00000016
+SBitPrescale                      00000000
+SBitRtccLoad                      0000008B
+STATUS                            00000003
+SaveStatus                        0000001B
+SaveWReg                          0000001A
+SendData                          0000026E
+SerialStatus                      00000017
+Start                             00000005
+T0CS                              00000005
+T0SE                              00000004
+TMR0                              00000001
+TO                                00000004
+TRISA                             00000085
+TRISB                             00000086
+TRUE                              00000001
+T_Out                             00000004
+TxReg                             00000014
+UpdatePortA                       000002D4
+UpdatePortB                       000002D9
+UsePrescale                       00000000
+W                                 00000000
+Wait1                             0000006A
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE 35
+Project 'GIC001'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+YES                               00000001
+Z                                 00000002
+Z_bit                             00000002
+_BIT1_INIT                        00000000
+_BaudRate                         00002580
+_ClkIn                            006D3D32
+_ClkOut                           001B4F4C
+_Cycle_Offset1                    .24
+_CyclesPerBit                     000000BA
+_DataBits                         00000008
+_FalseStartBit                    000003A5
+_FrameErr                         SerialStatus,5
+_GreenLEDon                       00000002
+_InfraRedData                     00000003
+_Init_A                           00000013
+_Init_B0                          00000008
+_IntVector                        00000004
+_LED_Data                         00000006
+_NextRcvBit                       000003D1
+_NextTxmtBit                      0000034F
+_ODD_PARITY                       FALSE
+_OPTION_INIT                      0000000F
+_OPTION_SBIT                      00000038
+_PARITY_ENABLE                    FALSE
+_ParityErr                        SerialStatus,4
+_ParityOrStop                     00000348
+_PinSampled                       000003C6
+_RcvNextBit                       000003A8
+_RcvP_Or_S                        000003CB
+_RcvStopBit                       000003CB
+_RedLEDon                         00000007
+_ResetVector                      00000000
+_SBitCycles                       00000117
+_SBitDetected                     00000390
+_SampleAgain                      000003C4
+_SerialPortTX                     00000006
+_Speaker                          00000001
+_StopBit                          0000034C
+_StopBits                         00000001
+_TX                               00000000
+_TxmtNextBit                      00000340
+_TxmtStartBit                     0000035F
+__16F84                           00000001
+_parityBit                        SerialStatus,7
+_rcvOver                          SerialStatus,3
+_rcvProgress                      SerialStatus,2
+_tempCompute                      00000001
+_txmtEnable                       SerialStatus,1
+_txmtProgress                     SerialStatus,0
+f                                 00000001
+temp1                             00000011
+w                                 00000000
+MPASM 02.15.06 Intermediate   PROJECT.ASM   10-26-1998  0:15:45         PAGE 36
+Project 'GIC001'
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+
+0000 : X---XXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0040 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0080 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+00C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0100 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0140 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0180 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+01C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0200 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0240 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0280 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+02C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0300 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0340 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0380 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+03C0 : XXXXXXXXXXXXXXXX XXXXXX---------- ---------------- ----------------
+
+All other memory blocks unused.
+
+Program Memory Words Used:   979
+Program Memory Words Free:    45
+
+
+Errors   :     0
+Warnings :     0 reported,     0 suppressed
+Messages :    15 reported,     0 suppressed
+
+

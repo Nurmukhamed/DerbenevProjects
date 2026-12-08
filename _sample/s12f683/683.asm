@@ -1,0 +1,64 @@
+; Date: 
+;------- Project '' -------
+; Status: 
+
+#define CLOCK	D'4000000'
+#define	PIC12F683	1
+#define DEBUG	0
+
+
+			TITLE	"PROJECT"
+			LIST P=12F683
+#include <p12f683.inc>        ; processor specific variable definitions
+	__CONFIG  _CP_OFF & _WDT_ON & _BOREN_OFF & _PWRTE_ON & _INTOSCIO & _MCLRE_OFF
+
+#include		"ram.asm"
+#include		"pins.asm"
+#include		 "const.asm"
+
+			ORG	0000h
+
+			GOTO	Start		; 0000
+			NOP			; 0001
+			NOP			; 0002
+			NOP			; 0003
+			GOTO	IntHandle	; 0004
+
+;--------------------------------------------------------------------
+Start:
+			CALL	PowerOnInit
+
+;--------------------------------------------------------------------
+MainCycle:
+			CLRWDT
+			GOTO	MainCycle
+
+;--------------------------------------------------------------------
+IntHandle:
+			CLRF	INTCON
+			RETFIE
+
+;--------------------------------------------------------------------
+PowerOnInit:
+#if PIC12F683
+			MOVLW	0x00
+			MOVWF	RAM_GPIO
+			MOVWF	GPIO
+
+; Set Bank 1 (80h -ffh)
+			BSF	STATUS,RP0
+
+			MOVLW	_Init_GPIO
+			MOVWF	GPIO	;TRISIO		; Set data direction for GPIO
+			BCF	STATUS,RP0
+; set interrupt values
+			BCF	INTCON,GIE
+			CLRWDT
+			BSF	STATUS,RP0
+			MOVLW	(1<<NOT_GPPU)|(1<<PSA)|(1<<PS2)|(1<<PS1)|(1<<PS0)|(1<<T0SE)
+			MOVWF	OPTION_REG & 0x7F	; OPTION_REG
+			BCF	STATUS,RP0
+			RETURN
+#endif
+
+			END

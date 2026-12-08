@@ -1,0 +1,216 @@
+;--------------------------------------------------------------------
+; Memory locations definitions
+
+BASERAM                 EQU     0x00
+;--------------------------------------------------------------------
+TX1_DataPointerH        EQU     BASERAM+0x03    ;
+TX1_DataPointerL        EQU     BASERAM+0x04    ;
+TX1_ByteCounterH        EQU     BASERAM+0x05    ;
+TX1_ByteCounterL        EQU     BASERAM+0x06    ;
+
+RX1_DataPointerH        EQU     BASERAM+0x07    ; 
+RX1_DataPointerL        EQU     BASERAM+0x08    ; 
+RX1_ByteCounterH        EQU     BASERAM+0x09    ; 
+RX1_ByteCounterL        EQU     BASERAM+0x0A    ; 
+
+TX2_DataPointerH        EQU     BASERAM+0x0B
+TX2_DataPointerL        EQU     BASERAM+0x0C
+TX2_ByteCounterH        EQU     BASERAM+0x0D
+TX2_ByteCounterL        EQU     BASERAM+0x0E
+
+RX2_DataPointerH        EQU     BASERAM+0x0F
+RX2_DataPointerL        EQU     BASERAM+0x10
+RX2_ByteCounterH        EQU     BASERAM+0x11
+RX2_ByteCounterL        EQU     BASERAM+0x12
+
+;--------------------------------------------------------------------
+Flag                    EQU     BASERAM+0x13    ; 
+_InterruptsEnabled      EQU     0x0
+_RX1_Error              EQU     0x1
+_RX2_Error              EQU     0x2
+_RX1_Performance        EQU     0x3
+_Success                EQU     0x4
+_Passed                 EQU     0x5
+_RX2_Performance        EQU     0x6
+_Quit                   EQU     0x7
+
+ReceivedByte1           EQU     BASERAM+0x14    ; 
+RX1_ErrorCode           EQU     BASERAM+0x15    ; 
+
+Flag1                   EQU     BASERAM+0x16
+ER_iTemp                EQU     BASERAM+0x17
+temp                    EQU     BASERAM+0x18
+ser_temp                EQU     BASERAM+0x19
+iFlag                   EQU     BASERAM+0x1A
+
+RXQ_Temp1               EQU     BASERAM+0x20    ; do not modify this address. Bldr
+
+TX1_Temp                EQU     BASERAM+0x22
+QTX1_KeepWREG           EQU     BASERAM+0x23
+KeepW1_Send             EQU     BASERAM+0x24
+
+;--------------------------------------------------------------------
+TimeoutG                EQU     BASERAM+0x2B
+TimeoutH                EQU     BASERAM+0x2C
+TimeoutL                EQU     BASERAM+0x2D
+
+
+;--------------------------------------------------------------------
+StatusLED_State         EQU     BASERAM+0x56    ; do not modify this address. Bldr
+StatusLED_StatePrev     EQU     BASERAM+0x57    ; do not modify this address. Bldr
+
+StatusLED_TimeoutG      EQU     BASERAM+0x58
+StatusLED_TimeoutH      EQU     BASERAM+0x59
+StatusLED_TimeoutL      EQU     BASERAM+0x5A
+
+StatusLED_ElapsedTimeG  EQU     BASERAM+0x5B
+StatusLED_ElapsedTimeH  EQU     BASERAM+0x5C
+StatusLED_ElapsedTimeL  EQU     BASERAM+0x5D
+
+;--------------------------------------------------------------------
+MainProcessState        EQU     BASERAM+0x62
+MainProcessStatePrev    EQU     BASERAM+0x63
+MainProcessLocOffsetL   EQU     BASERAM+0x64
+MainProcessLocOffsetH   EQU     BASERAM+0x65
+
+;--------------------------------------------------------------------
+LED_Digit		EQU     BASERAM+0x66
+Offset			EQU     BASERAM+0x67
+
+LED_Digit0		EQU     BASERAM+0x68
+LED_Digit1		EQU     BASERAM+0x69
+LED_Digit2		EQU     BASERAM+0x6A
+LED_Digit3		EQU     BASERAM+0x6B
+LED_Digit4		EQU     BASERAM+0x6C
+LED_Digit5		EQU     BASERAM+0x6D
+
+RefreshCounter		EQU     BASERAM+0x6E
+OffsetH			EQU     BASERAM+0x6F
+OffsetL			EQU     BASERAM+0x70
+
+;--------------------------------------------------------------------
+; MEMORY USED
+; begin - do not modify the following order
+ButtonState                     EQU     BASERAM+0x71    ;
+ButtonFlags                     EQU     ButtonState     ;
+_ButtonPressed                  EQU     4
+_ButtonCurrentlyPressed         EQU     5
+_ButtonReleased                 EQU     6
+_ButtonTimeout                  EQU     7
+ButtonCounterH                  EQU     BASERAM+0x72    ;
+ButtonCounterL                  EQU     BASERAM+0x73    ;
+
+ButtonMask                      EQU     BASERAM+0x74
+
+; define your button(s)
+ManualButtonState               EQU     BASERAM+0x75
+ManualButtonFlags               EQU     ManualButtonState
+ManualButtonCounterH            EQU     BASERAM+0x76
+ManualButtonCounterL            EQU     BASERAM+0x77
+
+N1_ButtonState                  EQU     BASERAM+0x78
+N1_ButtonFlags                  EQU     N1_ButtonState
+N1_ButtonCounterH               EQU     BASERAM+0x79
+N1_ButtonCounterL               EQU     BASERAM+0x7A
+
+K3_ButtonState                  EQU     BASERAM+0x7B
+K3_ButtonFlags                  EQU     K3_ButtonState
+K3_ButtonCounterH               EQU     BASERAM+0x7C
+K3_ButtonCounterL               EQU     BASERAM+0x7D
+
+K2_ButtonState                  EQU     BASERAM+0x7E
+K2_ButtonFlags                  EQU     K2_ButtonState
+K2_ButtonCounterH               EQU     BASERAM+0x7F
+K2_ButtonCounterL               EQU     BASERAM+0x80
+
+K1_ButtonState                  EQU     BASERAM+0x81
+K1_ButtonFlags                  EQU     K1_ButtonState
+K1_ButtonCounterH               EQU     BASERAM+0x82
+K1_ButtonCounterL               EQU     BASERAM+0x83
+
+K9_ButtonState                  EQU     BASERAM+0x84
+K9_ButtonFlags                  EQU     K9_ButtonState
+K9_ButtonCounterH               EQU     BASERAM+0x85
+K9_ButtonCounterL               EQU     BASERAM+0x86
+
+StopButtonState                 EQU     BASERAM+0x87
+StopButtonFlags                 EQU     StopButtonState
+StopButtonCounterH              EQU     BASERAM+0x88
+StopButtonCounterL              EQU     BASERAM+0x89
+
+StartButtonState                EQU     BASERAM+0x8A
+StartButtonFlags                EQU     StartButtonState
+StartButtonCounterH             EQU     BASERAM+0x8B
+StartButtonCounterL             EQU     BASERAM+0x8C
+
+ManualButtonLongPressCountH	EQU     BASERAM+0x8D
+ManualButtonLongPressCountL	EQU     BASERAM+0x8E
+N1_ButtonLongPressCountH	EQU     BASERAM+0x8F
+N1_ButtonLongPressCountL	EQU     BASERAM+0x90
+K3_ButtonLongPressCountH	EQU     BASERAM+0x91
+K3_ButtonLongPressCountL	EQU     BASERAM+0x92
+K2_ButtonLongPressCountH	EQU     BASERAM+0x93
+K2_ButtonLongPressCountL	EQU     BASERAM+0x94
+K1_ButtonLongPressCountH	EQU     BASERAM+0x95
+K1_ButtonLongPressCountL	EQU     BASERAM+0x96
+K9_ButtonLongPressCountH	EQU     BASERAM+0x97
+K9_ButtonLongPressCountL	EQU     BASERAM+0x98
+StopButtonLongPressCountH	EQU     BASERAM+0x99
+StopButtonLongPressCountL	EQU     BASERAM+0x9A
+StartButtonLongPressCountH	EQU     BASERAM+0x9B
+StartButtonLongPressCountL	EQU     BASERAM+0x9C
+
+Button_LongPressCountH		EQU     BASERAM+0x9D
+Button_LongPressCountL		EQU     BASERAM+0x9E
+ProcessMainOffsetH		EQU     BASERAM+0x9F
+ProcessMainOffsetL		EQU     BASERAM+0xA0
+
+ButtonFlag			EQU     BASERAM+0xA1
+;--------------------------------------------------------------------
+InputPortsArea          EQU     BASERAM+0xE8
+; 4 bytes for main board
+; 4 bytes for ext. board
+; 
+RelayRegisterArea       EQU     BASERAM+0xF0
+;RelayRegister0         EQU     RelayRegisterArea
+;RelayRegister1         EQU     RelayRegisterArea+1     ; main board
+;RelayRegister2         EQU     RelayRegisterArea+2
+;RelayRegister3         EQU     RelayRegisterArea+3
+;RelayRegister4         EQU     RelayRegisterArea+4     ; ext.board
+;RelayRegister5         EQU     RelayRegisterArea+5
+;RelayRegister6         EQU     RelayRegisterArea+6
+;RelayRegister7         EQU     RelayRegisterArea+7
+
+TempCounter             EQU     BASERAM+0xF8
+
+RXQ_Temp2               EQU     BASERAM+0xF9            ; any page
+QTX2_KeepWREG           EQU     BASERAM+0xFA            ; any page
+KeepW2_Send             EQU     BASERAM+0xFB
+RX2_Temp                EQU     BASERAM+0xFC
+TX2_Temp                EQU     BASERAM+0xFD
+QTX2_Temp               EQU     BASERAM+0xFE
+
+;--------------------------------------------------------------------
+KeepSPBRG               EQU     BASERAM+0xFF            ; any page
+
+;--------------------------------------------------------------------
+TX1_DataBuffer          EQU     BASERAM+0x100   ; 
+TX1_DataBufferEnd       EQU     BASERAM+0x1FF   ; 
+_TX1_DataBufferLength   EQU     TX1_DataBufferEnd-TX1_DataBuffer+1   
+
+RX1_DataBuffer          EQU     BASERAM+0x200   ; 
+RX1_DataBufferEnd       EQU     BASERAM+0x2FF   ; 
+_RX1_DataBufferLength   EQU     RX1_DataBufferEnd-RX1_DataBuffer+1   
+
+TX2_DataBuffer          EQU     BASERAM+0x400
+TX2_DataBufferEnd       EQU     BASERAM+0x4FF
+_TX2_DataBufferLength   EQU     TX2_DataBufferEnd-TX2_DataBuffer+1
+
+RX2_DataBuffer          EQU     BASERAM+0x300
+RX2_DataBufferEnd       EQU     BASERAM+0x3FF
+_RX2_DataBufferLength   EQU     RX2_DataBufferEnd-RX2_DataBuffer+1
+
+;--------------------------------------------------------------------
+TerminalTextBuffer              EQU     0x600
+_TerminalTextBufferLength       EQU     D'64'
+

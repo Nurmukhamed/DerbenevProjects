@@ -1,0 +1,2626 @@
+; Date: 2003-1028
+;------- Project 'LED48_05' -------
+; 42 channels
+; Status: not tested
+
+#define CLOCK	D'4000000'
+#define	PIC16F819	1
+#define DEBUG	0
+
+			TITLE	"PROJECT"
+			LIST P=16F819
+#include <p16f819.inc>        ; processor specific variable definitions
+	__CONFIG _CP_ALL & _MCLR_OFF & _PWRTE_ON & _WDT_ON & _XT_OSC & _DEBUG_OFF & _WRT_ENABLE_OFF & _CPD_OFF & _LVP_OFF & _BODEN_ON
+
+			INCLUDE	"ram.asm"
+			INCLUDE	"pins.asm"
+			INCLUDE "const.asm"
+
+			ORG	0000h
+
+			GOTO	Start		; 0000
+			NOP			; 0001
+			NOP			; 0002
+			NOP			; 0003
+			GOTO	IntHandle	; 0004
+
+;--------------------------------------------------------------------
+Start:
+			CALL	PowerOnInit
+
+;--------------------------------------------------------------------
+MainCycle:
+			CALL	Init
+Begin0:
+			CLRWDT
+; string 1 of 3
+; set initial values
+; 02
+		MOVLW	0xBF
+		MOVWF	WrkR0
+		MOVLW	0xFF
+		MOVWF	WrkR1
+		MOVWF	WrkR2
+		MOVWF	WrkR3
+		MOVWF	WrkR4
+		MOVLW	0x03
+		MOVWF	WrkR5
+		CALL	Proc02
+; 03
+		BCF	WrkR0,4
+		CALL	Proc02
+; 04
+		BCF	WrkR0,3
+		CALL	Proc02
+; 05
+		BCF	WrkR0,2
+		CALL	Proc02
+; 06
+		BCF	WrkR0,1
+		CALL	Proc02
+; 07
+		BCF	WrkR0,0
+		CALL	Proc02
+; 08
+		MOVLW	0xF7
+		MOVWF	WrkR1
+		CALL	Proc02
+; 09
+		BCF	WrkR1,2
+		CALL	Proc02
+; 10
+		BCF	WrkR1,1
+		CALL	Proc02
+; 11
+		BCF	WrkR1,0
+		CALL	Proc02
+; 12
+		MOVLW	0x40
+		MOVWF	WrkR0
+		CALL	Proc02
+; 13
+		MOVLW	0x00
+		MOVWF	WrkR0
+		CALL	Proc02
+; 14
+		MOVLW	0xFD
+		MOVWF	WrkR2
+		CALL	Proc02
+; 15
+		MOVLW	0xFC
+		MOVWF	WrkR2
+		CALL	Proc02
+; 16
+		MOVLW	0xE0
+		MOVWF	WrkR1
+		CALL	Proc02
+; 17
+		MOVLW	0x30
+		MOVWF	WrkR1
+		CALL	Proc02
+; 18
+		MOVLW	0x10
+		MOVWF	WrkR1
+		CALL	Proc02
+; 19
+		MOVLW	0x00
+		MOVWF	WrkR1
+		CALL	Proc02
+; 20
+		MOVLW	0x7C
+		MOVWF	WrkR2
+		CALL	Proc02
+; 21
+		MOVLW	0x3C
+		MOVWF	WrkR2
+		CALL	Proc02
+; 22
+		MOVLW	0x1C
+		MOVWF	WrkR2
+		CALL	Proc02
+; 23
+		MOVLW	0x0C
+		MOVWF	WrkR2
+		CALL	Proc02
+; 24
+		MOVLW	0x04
+		MOVWF	WrkR2
+		CALL	Proc02
+; 25
+		MOVLW	0x00
+		MOVWF	WrkR2
+		CALL	Proc02
+; 26
+		MOVLW	0xDF
+		MOVWF	WrkR3
+		CALL	Proc02
+; 27
+		MOVLW	0xCF
+		MOVWF	WrkR3
+		CALL	Proc02
+; 28
+		MOVLW	0xC7
+		MOVWF	WrkR3
+		CALL	Proc02
+; 29
+		MOVLW	0xC3
+		MOVWF	WrkR3
+		CALL	Proc02
+; 30
+		MOVLW	0xC1
+		MOVWF	WrkR3
+		CALL	Proc02
+; 31
+		MOVLW	0xC0
+		MOVWF	WrkR3
+		CALL	Proc02
+; 32
+		MOVLW	0xF7
+		MOVWF	WrkR4
+		CALL	Proc02
+; 33
+		MOVLW	0xF3
+		MOVWF	WrkR4
+		CALL	Proc02
+; 34
+		MOVLW	0xF1
+		MOVWF	WrkR4
+		CALL	Proc02
+; 35
+		MOVLW	0xF0
+		MOVWF	WrkR4
+		CALL	Proc02
+; 36
+		MOVLW	0x40
+		MOVWF	WrkR3
+		CALL	Proc02
+; 37
+		MOVLW	0x00
+		MOVWF	WrkR3
+		CALL	Proc02
+; 38
+		MOVLW	0x01
+		MOVWF	WrkR5
+		CALL	Proc02
+; 39
+		MOVLW	0x00
+		MOVWF	WrkR5
+		CALL	Proc02
+; 40
+		MOVLW	0x70
+		MOVWF	WrkR4
+		CALL	Proc02
+; 41
+		MOVLW	0x30
+		MOVWF	WrkR4
+		CALL	Proc02
+; 42
+		MOVLW	0x10
+		MOVWF	WrkR4
+		CALL	Proc02
+; 43
+		MOVLW	0x00
+		MOVWF	WrkR4
+		CALL	Proc60
+; 44
+; 45
+		MOVLW	0xC1
+		MOVWF	WrkR0
+		MOVLW	0x01
+		MOVWF	WrkR1
+		MOVLW	0x04
+		MOVWF	WrkR2
+		MOVLW	0x0F
+		MOVWF	WrkR3
+		MOVLW	0x10
+		MOVWF	WrkR4
+		CALL	Proc01
+; 46
+		MOVLW	0xC3
+		MOVWF	WrkR0
+		MOVLW	0x13
+		MOVWF	WrkR1
+		MOVLW	0x0C
+		MOVWF	WrkR2
+		MOVLW	0x1F
+		MOVWF	WrkR3
+		CALL	Proc01
+; 47
+		MOVLW	0xC7
+		MOVWF	WrkR0
+		MOVLW	0x33
+		MOVWF	WrkR1
+		MOVLW	0x1C
+		MOVWF	WrkR2
+		MOVLW	0x07
+		MOVWF	WrkR3
+		MOVLW	0x30
+		MOVWF	WrkR4
+		CALL	Proc01
+; 48
+		MOVLW	0xCF
+		MOVWF	WrkR0
+		MOVLW	0x00
+		MOVWF	WrkR1
+		MOVLW	0x3C
+		MOVWF	WrkR2
+		MOVLW	0x0F
+		MOVWF	WrkR3
+		MOVLW	0x00
+		MOVWF	WrkR4
+		CALL	Proc01
+; 49
+		MOVLW	0xC3
+		MOVWF	WrkR0
+		MOVLW	0x11
+		MOVWF	WrkR1
+		MOVLW	0x7C
+		MOVWF	WrkR2
+		MOVLW	0x1F
+		MOVWF	WrkR3
+		MOVLW	0x10
+		MOVWF	WrkR4
+		CALL	Proc01
+; 50
+		MOVLW	0xC7
+		MOVWF	WrkR0
+		MOVLW	0x03
+		MOVWF	WrkR1
+		MOVLW	0x0C
+		MOVWF	WrkR2
+		MOVLW	0x5F
+		MOVWF	WrkR3
+		MOVLW	0x00
+		MOVWF	WrkR4
+		CALL	Proc01
+; 51
+		MOVLW	0xCF
+		MOVWF	WrkR0
+		MOVLW	0x17
+		MOVWF	WrkR1
+		MOVLW	0x00
+		MOVWF	WrkR2
+		MOVLW	0xC3
+		MOVWF	WrkR3
+		MOVLW	0x10
+		MOVWF	WrkR4
+		CALL	Proc01
+; 52
+		MOVLW	0xC1
+		MOVWF	WrkR0
+		MOVLW	0x31
+		MOVWF	WrkR1
+		MOVLW	0x04
+		MOVWF	WrkR2
+		MOVLW	0xC7
+		MOVWF	WrkR3
+		MOVLW	0x31
+		MOVWF	WrkR4
+		CALL	Proc01
+; 53
+		MOVLW	0xC3
+		MOVWF	WrkR0
+		MOVLW	0x03
+		MOVWF	WrkR1
+		MOVLW	0x0C
+		MOVWF	WrkR2
+		MOVLW	0xCF
+		MOVWF	WrkR3
+		MOVLW	0x03
+		MOVWF	WrkR4
+		CALL	Proc01
+; 54
+		MOVLW	0xC7
+		MOVWF	WrkR0
+		MOVLW	0x17
+		MOVWF	WrkR1
+		MOVLW	0x1C
+		MOVWF	WrkR2
+		MOVLW	0xDF
+		MOVWF	WrkR3
+		MOVLW	0x17
+		MOVWF	WrkR4
+		CALL	Proc01
+; 55
+		MOVLW	0xC0
+		MOVWF	WrkR0
+		MOVLW	0x31
+		MOVWF	WrkR1
+		MOVLW	0x3C
+		MOVWF	WrkR2
+		MOVLW	0xCF
+		MOVWF	WrkR3
+		MOVLW	0x33
+		MOVWF	WrkR4
+		CALL	Proc01
+; 56
+		MOVLW	0xC1
+		MOVWF	WrkR0
+		MOVLW	0x73
+		MOVWF	WrkR1
+		MOVLW	0x7C
+		MOVWF	WrkR2
+		MOVLW	0xC7
+		MOVWF	WrkR3
+		MOVLW	0x70
+		MOVWF	WrkR4
+		CALL	Proc01
+; 57
+		MOVLW	0xC3
+		MOVWF	WrkR0
+		MOVLW	0x17
+		MOVWF	WrkR1
+		MOVLW	0x3C
+		MOVWF	WrkR2
+		MOVLW	0x0F
+		MOVWF	WrkR3
+		MOVLW	0x10
+		MOVWF	WrkR4
+		CALL	Proc01
+; 58
+		MOVLW	0x07
+		MOVWF	WrkR0
+		MOVLW	0x30
+		MOVWF	WrkR1
+		MOVLW	0x7C
+		MOVWF	WrkR2
+		MOVLW	0x1F
+		MOVWF	WrkR3
+		MOVLW	0x30
+		MOVWF	WrkR4
+		CALL	Proc01
+; 59
+		MOVLW	0x4F
+		MOVWF	WrkR0
+		MOVLW	0x70
+		MOVWF	WrkR1
+		MOVLW	0x1C
+		MOVWF	WrkR2
+;		MOVLW	0x1F
+;		MOVWF	WrkR3
+		MOVLW	0x70
+		MOVWF	WrkR4
+		CALL	Proc01
+; 60
+		MOVLW	0x5F
+		MOVWF	WrkR0
+		MOVLW	0xF0
+		MOVWF	WrkR1
+		MOVLW	0x3C
+		MOVWF	WrkR2
+		MOVLW	0x43
+		MOVWF	WrkR3
+		MOVLW	0xF0
+		MOVWF	WrkR4
+		CALL	Proc01
+; 61
+		MOVLW	0xCF
+		MOVWF	WrkR0
+		MOVLW	0x30
+		MOVWF	WrkR1
+;		MOVLW	0x3C
+;		MOVWF	WrkR2
+		MOVLW	0xC7
+		MOVWF	WrkR3
+		MOVLW	0x30
+		MOVWF	WrkR4
+		CALL	Proc01
+; 62
+		MOVLW	0xDF
+		MOVWF	WrkR0
+		MOVLW	0x71
+		MOVWF	WrkR1
+		MOVLW	0x7C
+		MOVWF	WrkR2
+		MOVLW	0xCF
+		MOVWF	WrkR3
+		MOVLW	0x71
+		MOVWF	WrkR4
+		CALL	Proc01
+; 63
+		MOVLW	0x0F
+		MOVWF	WrkR0
+		MOVLW	0x30
+		MOVWF	WrkR1
+;		MOVLW	0x7C
+;		MOVWF	WrkR2
+		MOVLW	0x01
+		MOVWF	WrkR3
+		MOVLW	0x30
+		MOVWF	WrkR4
+		CALL	Proc01
+; 64
+		MOVLW	0x5F
+		MOVWF	WrkR0
+		MOVLW	0x70
+		MOVWF	WrkR1
+		MOVLW	0x04
+		MOVWF	WrkR2
+		MOVLW	0x43
+		MOVWF	WrkR3
+		MOVLW	0x70
+		MOVWF	WrkR4
+		CALL	Proc01
+; 65
+		MOVLW	0x0F
+		MOVWF	WrkR0
+		MOVLW	0xF0
+		MOVWF	WrkR1
+		MOVLW	0x0C
+		MOVWF	WrkR2
+		MOVLW	0xC7
+		MOVWF	WrkR3
+		MOVLW	0xF0
+		MOVWF	WrkR4
+		CALL	Proc01
+; 66
+		MOVLW	0x5F
+		MOVWF	WrkR0
+;		MOVLW	0xF0
+;		MOVWF	WrkR1
+		MOVLW	0x1D
+		MOVWF	WrkR2
+		MOVLW	0xC3
+		MOVWF	WrkR3
+		MOVLW	0xF1
+		MOVWF	WrkR4
+		MOVLW	0x01
+		MOVWF	WrkR5
+		CALL	Proc01
+; 67
+		MOVLW	0xC1
+		MOVWF	WrkR0
+		MOVLW	0xF0
+		MOVWF	WrkR1
+		MOVLW	0x00
+		MOVWF	WrkR2
+		MOVLW	0xC7
+		MOVWF	WrkR3
+		MOVLW	0xF3
+		MOVWF	WrkR4
+		MOVLW	0x00
+		MOVWF	WrkR5
+		CALL	Proc01
+; 68
+		MOVLW	0xC3
+		MOVWF	WrkR0
+		MOVLW	0xF1
+		MOVWF	WrkR1
+		MOVLW	0x05
+		MOVWF	WrkR2
+		MOVLW	0x43
+		MOVWF	WrkR3
+		MOVLW	0xF0
+		MOVWF	WrkR4
+		MOVLW	0x01
+		MOVWF	WrkR5
+		CALL	Proc01
+; 69
+		MOVLW	0x07
+		MOVWF	WrkR0
+		MOVLW	0x70
+		MOVWF	WrkR1
+		MOVLW	0x0C
+		MOVWF	WrkR2
+		MOVLW	0xC7
+		MOVWF	WrkR3
+		MOVLW	0x70
+		MOVWF	WrkR4
+		MOVLW	0x00
+		MOVWF	WrkR5
+		CALL	Proc01
+; 70
+		MOVLW	0x4F
+		MOVWF	WrkR0
+		MOVLW	0x30
+		MOVWF	WrkR1
+		MOVLW	0x1C
+		MOVWF	WrkR2
+		MOVLW	0x01
+		MOVWF	WrkR3
+		MOVLW	0x30
+		MOVWF	WrkR4
+		CALL	Proc01
+; 71
+		MOVLW	0x03
+		MOVWF	WrkR0
+		MOVLW	0x70
+		MOVWF	WrkR1
+		MOVLW	0x00
+		MOVWF	WrkR2
+		MOVLW	0x43
+		MOVWF	WrkR3
+		MOVLW	0x70
+		MOVWF	WrkR4
+		CALL	Proc01
+; 72
+		MOVLW	0x47
+		MOVWF	WrkR0
+		MOVLW	0xF0
+		MOVWF	WrkR1
+		MOVLW	0x04
+		MOVWF	WrkR2
+		MOVLW	0xC7
+		MOVWF	WrkR3
+		MOVLW	0xF0
+		MOVWF	WrkR4
+;		MOVLW	0x00
+;		MOVWF	WrkR5
+		CALL	Proc01
+; 73
+		MOVLW	0xC1
+		MOVWF	WrkR0
+;		MOVLW	0xF0
+;		MOVWF	WrkR1
+		MOVLW	0x0D
+		MOVWF	WrkR2
+		MOVLW	0xCF
+		MOVWF	WrkR3
+;		MOVLW	0xF0
+;		MOVWF	WrkR4
+		MOVLW	0x01
+		MOVWF	WrkR5
+		CALL	Proc01
+; 74
+		MOVLW	0xC3
+		MOVWF	WrkR0
+		MOVLW	0xF1
+		MOVWF	WrkR1
+		MOVLW	0x1D
+		MOVWF	WrkR2
+		MOVLW	0x43
+		MOVWF	WrkR3
+;		MOVLW	0xF0
+;		MOVWF	WrkR4
+;		MOVLW	0x01
+;		MOVWF	WrkR5
+		CALL	Proc01
+; 75
+		MOVLW	0x07
+		MOVWF	WrkR0
+		MOVLW	0xF0
+		MOVWF	WrkR1
+		MOVLW	0x3C
+		MOVWF	WrkR2
+		MOVLW	0xC7
+		MOVWF	WrkR3
+;		MOVLW	0xF0
+;		MOVWF	WrkR4
+		MOVLW	0x00
+		MOVWF	WrkR5
+		CALL	Proc01
+; 76
+		MOVLW	0x4F
+		MOVWF	WrkR0
+;		MOVLW	0xF0
+;		MOVWF	WrkR1
+		MOVLW	0x7D
+		MOVWF	WrkR2
+		MOVLW	0xC0
+		MOVWF	WrkR3
+		MOVLW	0xF1
+		MOVWF	WrkR4
+		MOVLW	0x01
+		MOVWF	WrkR5
+		CALL	Proc01
+; 77
+		MOVLW	0xC0
+		MOVWF	WrkR0
+		MOVLW	0x30
+		MOVWF	WrkR1
+		MOVLW	0x3C
+		MOVWF	WrkR2
+		MOVLW	0xC1
+		MOVWF	WrkR3
+		MOVLW	0x33
+		MOVWF	WrkR4
+		MOVLW	0x00
+		MOVWF	WrkR5
+		CALL	Proc01
+; 78
+		MOVLW	0xC1
+		MOVWF	WrkR0
+		MOVLW	0x71
+		MOVWF	WrkR1
+		MOVLW	0x7C
+		MOVWF	WrkR2
+		MOVLW	0x01
+		MOVWF	WrkR3
+		MOVLW	0x70
+		MOVWF	WrkR4
+;		MOVLW	0x00
+;		MOVWF	WrkR5
+		CALL	Proc01
+; 79
+		MOVLW	0x43
+		MOVWF	WrkR0
+		MOVLW	0x30
+		MOVWF	WrkR1
+		MOVLW	0x1C
+		MOVWF	WrkR2
+		MOVLW	0x43
+		MOVWF	WrkR3
+		MOVLW	0x30
+		MOVWF	WrkR4
+;		MOVLW	0x00
+;		MOVWF	WrkR5
+		CALL	Proc01
+; 80
+		MOVLW	0xC7
+		MOVWF	WrkR0
+		MOVLW	0x70
+		MOVWF	WrkR1
+		MOVLW	0x3C
+		MOVWF	WrkR2
+;		MOVLW	0x43
+;		MOVWF	WrkR3
+		MOVLW	0x70
+		MOVWF	WrkR4
+;		MOVLW	0x00
+;		MOVWF	WrkR5
+		CALL	Proc01
+; 81
+		MOVLW	0x0F
+		MOVWF	WrkR0
+		MOVLW	0xF0
+		MOVWF	WrkR1
+		MOVLW	0x04
+		MOVWF	WrkR2
+		MOVLW	0x41
+		MOVWF	WrkR3
+		MOVLW	0xF0
+		MOVWF	WrkR4
+;		MOVLW	0x00
+;		MOVWF	WrkR5
+		CALL	Proc01
+; 82
+		MOVLW	0x5F
+		MOVWF	WrkR0
+;		MOVLW	0xF0
+;		MOVWF	WrkR1
+		MOVLW	0x0D
+		MOVWF	WrkR2
+		MOVLW	0xC3
+		MOVWF	WrkR3
+;		MOVLW	0xF0
+;		MOVWF	WrkR4
+		MOVLW	0x01
+		MOVWF	WrkR5
+		CALL	Proc01
+; 83
+		MOVLW	0xDF
+		MOVWF	WrkR0
+		MOVLW	0x10
+		MOVWF	WrkR1
+		MOVLW	0x1C
+		MOVWF	WrkR2
+		MOVLW	0xC7
+		MOVWF	WrkR3
+		MOVLW	0x10
+		MOVWF	WrkR4
+		MOVLW	0x00
+		MOVWF	WrkR5
+		CALL	Proc01
+; 84
+;		MOVLW	0xDF
+;		MOVWF	WrkR0
+		MOVLW	0x31
+		MOVWF	WrkR1
+		MOVLW	0x3C
+		MOVWF	WrkR2
+		MOVLW	0xC0
+		MOVWF	WrkR3
+		MOVLW	0x30
+		MOVWF	WrkR4
+		CALL	Proc01
+; 85
+		MOVLW	0xC3
+		MOVWF	WrkR0
+		MOVLW	0x13
+		MOVWF	WrkR1
+		MOVLW	0x00
+		MOVWF	WrkR2
+		MOVLW	0xC1
+		MOVWF	WrkR3
+		MOVLW	0x11
+		MOVWF	WrkR4
+		CALL	Proc01
+; 86
+;		MOVLW	0xC3
+;		MOVWF	WrkR0
+		MOVLW	0x37
+		MOVWF	WrkR1
+		MOVLW	0x04
+		MOVWF	WrkR2
+		MOVLW	0xC3
+		MOVWF	WrkR3
+		MOVLW	0x31
+		MOVWF	WrkR4
+		CALL	Proc01
+; 87
+		MOVLW	0xC7
+		MOVWF	WrkR0
+		MOVLW	0x73
+		MOVWF	WrkR1
+		MOVLW	0x0C
+		MOVWF	WrkR2
+		MOVLW	0xC7
+		MOVWF	WrkR3
+		MOVLW	0x71
+		MOVWF	WrkR4
+		CALL	Proc01
+; 88
+		MOVLW	0xC1
+		MOVWF	WrkR0
+		MOVLW	0x07
+		MOVWF	WrkR1
+		MOVLW	0x1C
+		MOVWF	WrkR2
+		MOVLW	0xCF
+		MOVWF	WrkR3
+		MOVLW	0x03
+		MOVWF	WrkR4
+		CALL	Proc01
+; 89
+		MOVLW	0xC3
+		MOVWF	WrkR0
+		MOVLW	0x13
+		MOVWF	WrkR1
+		MOVLW	0x3C
+		MOVWF	WrkR2
+		MOVLW	0xDF
+		MOVWF	WrkR3
+		MOVLW	0x13
+		MOVWF	WrkR4
+		CALL	Proc01
+; 90
+		MOVLW	0xC7
+		MOVWF	WrkR0
+		MOVLW	0x37
+		MOVWF	WrkR1
+		MOVLW	0x0C
+		MOVWF	WrkR2
+		MOVLW	0x47
+		MOVWF	WrkR3
+		MOVLW	0x30
+		MOVWF	WrkR4
+		CALL	Proc01
+; 91
+		MOVLW	0xC0
+		MOVWF	WrkR0
+		MOVLW	0x07
+		MOVWF	WrkR1
+		MOVLW	0x1C
+		MOVWF	WrkR2
+		MOVLW	0xCF
+		MOVWF	WrkR3
+		MOVLW	0x00
+		MOVWF	WrkR4
+		CALL	Proc01
+; 92
+		MOVLW	0xC1
+		MOVWF	WrkR0
+		MOVLW	0x17
+		MOVWF	WrkR1
+		MOVLW	0x04
+		MOVWF	WrkR2
+;		MOVLW	0xCF
+;		MOVWF	WrkR3
+		MOVLW	0x11
+		MOVWF	WrkR4
+		CALL	Proc01
+; 93
+		MOVLW	0xC1
+		MOVWF	WrkR0
+		MOVLW	0x31
+		MOVWF	WrkR1
+		MOVLW	0x0C
+		MOVWF	WrkR2
+		MOVLW	0x01
+		MOVWF	WrkR3
+		MOVLW	0x30
+		MOVWF	WrkR4
+		CALL	Proc01
+; 94
+		MOVLW	0xC7
+		MOVWF	WrkR0
+		MOVLW	0x70
+		MOVWF	WrkR1
+		MOVLW	0x1C
+		MOVWF	WrkR2
+		MOVLW	0x03
+		MOVWF	WrkR3
+		MOVLW	0x70
+		MOVWF	WrkR4
+		CALL	Proc01
+; 95
+		MOVLW	0x0F
+		MOVWF	WrkR0
+;		MOVLW	0x70
+;		MOVWF	WrkR1
+		MOVLW	0x00
+		MOVWF	WrkR2
+		MOVLW	0x07
+		MOVWF	WrkR3
+;		MOVLW	0x70
+;		MOVWF	WrkR4
+		CALL	Proc01
+; 96
+;		MOVLW	0x0F
+;		MOVWF	WrkR0
+		MOVLW	0xF0
+		MOVWF	WrkR1
+		MOVLW	0x04
+		MOVWF	WrkR2
+		MOVLW	0x4F
+		MOVWF	WrkR3
+		MOVLW	0xF0
+		MOVWF	WrkR4
+		CALL	Proc01
+; 97
+		MOVLW	0x4F
+		MOVWF	WrkR0
+		MOVLW	0x10
+		MOVWF	WrkR1
+		MOVLW	0x0C
+		MOVWF	WrkR2
+		MOVLW	0xDF
+		MOVWF	WrkR3
+		MOVLW	0x10
+		MOVWF	WrkR4
+		CALL	Proc01
+; 98
+		MOVLW	0xC1
+		MOVWF	WrkR0
+		MOVLW	0x30
+		MOVWF	WrkR1
+		MOVLW	0x1C
+		MOVWF	WrkR2
+		MOVLW	0x4F
+		MOVWF	WrkR3
+		MOVLW	0x30
+		MOVWF	WrkR4
+		CALL	Proc01
+; 99
+		MOVLW	0xC3
+		MOVWF	WrkR0
+		MOVLW	0x71
+		MOVWF	WrkR1
+		MOVLW	0x04
+		MOVWF	WrkR2
+		MOVLW	0xDF
+		MOVWF	WrkR3
+		MOVLW	0x70
+		MOVWF	WrkR4
+		CALL	Proc01
+; 100
+		MOVLW	0xC7
+		MOVWF	WrkR0
+		MOVLW	0xF3
+		MOVWF	WrkR1
+		MOVLW	0x0C
+		MOVWF	WrkR2
+		MOVLW	0xCF
+		MOVWF	WrkR3
+		MOVLW	0xF1
+		MOVWF	WrkR4
+		CALL	Proc01
+; 101
+		MOVLW	0xC1
+		MOVWF	WrkR0
+		MOVLW	0x71
+		MOVWF	WrkR1
+		MOVLW	0x1C
+		MOVWF	WrkR2
+		MOVLW	0xDF
+		MOVWF	WrkR3
+		MOVLW	0x70
+		MOVWF	WrkR4
+		CALL	Proc01
+; 102
+		MOVLW	0xC3
+		MOVWF	WrkR0
+		MOVLW	0x30
+		MOVWF	WrkR1
+		MOVLW	0x0C
+		MOVWF	WrkR2
+		MOVLW	0x43
+		MOVWF	WrkR3
+		MOVLW	0x30
+		MOVWF	WrkR4
+		CALL	Proc01
+; 103
+		MOVLW	0x41
+		MOVWF	WrkR0
+		MOVLW	0x10
+		MOVWF	WrkR1
+		MOVLW	0x04
+		MOVWF	WrkR2
+		MOVLW	0x41
+		MOVWF	WrkR3
+		MOVLW	0x10
+		MOVWF	WrkR4
+		CALL	Proc01
+; 104
+		MOVLW	0x00
+		MOVWF	WrkR0
+		MOVWF	WrkR1
+		MOVWF	WrkR2
+		MOVWF	WrkR3
+		MOVWF	WrkR4
+		CALL	Proc01
+; 105
+		CALL	Proc60
+; 106
+		BSF	WrkR0,0
+		CALL	Proc01
+; 107
+		BSF	WrkR0,1
+		CALL	Proc01
+; 108
+		BSF	WrkR0,2
+		CALL	Proc01
+; 109
+		BSF	WrkR0,3
+		CALL	Proc01
+; 110
+		BSF	WrkR0,4
+		CALL	Proc01
+; 111
+		BSF	WrkR0,5
+		CALL	Proc01
+; 112
+		BSF	WrkR1,3
+		CALL	Proc01
+; 113
+		BSF	WrkR2,1
+		CALL	Proc01
+; 114
+		BSF	WrkR2,7
+		CALL	Proc01
+; 115
+		BSF	WrkR3,5
+		CALL	Proc01
+; 116
+		BSF	WrkR4,3
+		CALL	Proc01
+; 117
+		BSF	WrkR5,1
+		CALL	Proc01
+; 118
+		BSF	WrkR5,0
+		CALL	Proc01
+; 119
+		BSF	WrkR4,7
+		CALL	Proc01
+; 120
+		BSF	WrkR4,6
+		CALL	Proc01
+; 121
+		BSF	WrkR4,5
+		CALL	Proc01
+; 122
+		BSF	WrkR4,4
+		CALL	Proc01
+; 123
+		BSF	WrkR3,6
+		CALL	Proc01
+; 124
+		BSF	WrkR3,0
+		CALL	Proc01
+; 125
+		BSF	WrkR2,2
+		CALL	Proc01
+; 126
+		BSF	WrkR1,4
+		CALL	Proc01
+; 127
+		BSF	WrkR0,6
+		CALL	Proc01
+; 128
+		BSF	WrkR0,7
+		CALL	Proc01
+; 129
+		BSF	WrkR1,0
+		CALL	Proc01
+; 130
+		BSF	WrkR1,1
+		CALL	Proc01
+; 131
+		BSF	WrkR1,2
+		CALL	Proc01
+; 132
+		BSF	WrkR2,0
+		CALL	Proc01
+; 133
+		BSF	WrkR2,6
+		CALL	Proc01
+; 134
+		BSF	WrkR3,4
+		CALL	Proc01
+; 135
+		BSF	WrkR4,2
+		CALL	Proc01
+; 136
+		BSF	WrkR4,1
+		CALL	Proc01
+; 137
+		BSF	WrkR4,0
+		CALL	Proc01
+; 138
+		BSF	WrkR3,7
+		CALL	Proc01
+; 139
+		BSF	WrkR3,1
+		CALL	Proc01
+; 140
+		BSF	WrkR2,3
+		CALL	Proc01
+; 141
+		BSF	WrkR1,5
+		CALL	Proc01
+; 142
+		BSF	WrkR1,6
+		CALL	Proc01
+; 143
+		BSF	WrkR1,7
+		CALL	Proc01
+; 144
+		BSF	WrkR2,5
+		CALL	Proc01
+; 145
+		BSF	WrkR3,3
+		CALL	Proc01
+; 146
+		BSF	WrkR3,2
+		CALL	Proc01
+; 147
+		BSF	WrkR2,4
+		CALL	Proc40
+; 148
+		BSF	WrkR2,4
+		CALL	Proc005
+; 149
+		BCF	WrkR0,1
+		CALL	Proc005
+; 150
+		BSF	WrkR0,1
+		CALL	Proc005
+; 151
+		BCF	WrkR0,1
+		CALL	Proc005
+; 152
+		BCF	WrkR3,3
+		CALL	Proc005
+; 153
+		BSF	WrkR3,3
+		CALL	Proc005
+; 154
+		BCF	WrkR3,3
+		CALL	Proc005
+; 155
+		BCF	WrkR4,4
+		CALL	Proc005
+; 156
+		BSF	WrkR4,4
+		CALL	Proc005
+; 157
+		BCF	WrkR4,4
+		CALL	Proc005
+; 158
+		BCF	WrkR1,7
+		CALL	Proc005
+; 159
+		BSF	WrkR1,7
+		CALL	Proc005
+; 160
+		BCF	WrkR1,7
+		CALL	Proc005
+; 161
+		BCF	WrkR1,3
+		CALL	Proc005
+; 162
+		BSF	WrkR1,3
+		CALL	Proc005
+; 163
+		BCF	WrkR1,3
+		CALL	Proc005
+; 164
+		BCF	WrkR3,7
+		CALL	Proc005
+; 165
+		BSF	WrkR3,7
+		CALL	Proc005
+; 166
+		BCF	WrkR3,7
+		CALL	Proc005
+; 167
+		BCF	WrkR2,6
+		CALL	Proc005
+; 168
+		BSF	WrkR2,6
+		CALL	Proc005
+; 169
+		BCF	WrkR2,6
+		CALL	Proc005
+; 170
+		BCF	WrkR0,5
+		CALL	Proc005
+; 171
+		BSF	WrkR0,5
+		CALL	Proc005
+; 172
+		BCF	WrkR0,5
+		CALL	Proc005
+; 173
+		BCF	WrkR2,2
+		CALL	Proc005
+; 174
+		BSF	WrkR2,2
+		CALL	Proc005
+; 175
+		BCF	WrkR2,2
+		CALL	Proc005
+; 176
+		BCF	WrkR0,7
+		CALL	Proc005
+; 177
+		BSF	WrkR0,7
+		CALL	Proc005
+; 178
+		BCF	WrkR0,7
+		CALL	Proc005
+; 179
+		BCF	WrkR4,2
+		CALL	Proc005
+; 180
+		BSF	WrkR4,2
+		CALL	Proc005
+; 181
+		BCF	WrkR4,2
+		CALL	Proc005
+; 182
+		BCF	WrkR5,0
+		CALL	Proc005
+; 183
+		BSF	WrkR5,0
+		CALL	Proc005
+; 184
+		BCF	WrkR5,0
+		CALL	Proc005
+; 185
+		BCF	WrkR2,1
+		CALL	Proc005
+; 186
+		BSF	WrkR2,1
+		CALL	Proc005
+; 187
+		BCF	WrkR2,1
+		CALL	Proc005
+; 188
+		BCF	WrkR3,0
+		CALL	Proc005
+; 189
+		BSF	WrkR3,0
+		CALL	Proc005
+; 190
+		BCF	WrkR3,0
+		CALL	Proc005
+; 191
+		BCF	WrkR1,0
+		CALL	Proc005
+; 192
+		BSF	WrkR1,0
+		CALL	Proc005
+; 193
+		BCF	WrkR1,0
+		CALL	Proc005
+; 194
+		BCF	WrkR2,4
+		CALL	Proc005
+; 195
+		BSF	WrkR2,4
+		CALL	Proc005
+; 196
+		BCF	WrkR2,4
+		CALL	Proc005
+; 197
+		BCF	WrkR5,1
+		CALL	Proc005
+; 198
+		BSF	WrkR5,1
+		CALL	Proc005
+; 199
+		BCF	WrkR5,1
+		CALL	Proc005
+; 200
+		BCF	WrkR3,1
+		CALL	Proc005
+; 201
+		BSF	WrkR3,1
+		CALL	Proc005
+; 202
+		BCF	WrkR3,1
+		CALL	Proc005
+; 203
+		BCF	WrkR0,0
+		CALL	Proc005
+; 204
+		BSF	WrkR0,0
+		CALL	Proc005
+; 205
+		BCF	WrkR0,0
+		CALL	Proc005
+; 206
+		BCF	WrkR1,4
+		CALL	Proc005
+; 207
+		BSF	WrkR1,4
+		CALL	Proc005
+; 208
+		BCF	WrkR1,4
+		CALL	Proc005
+; 209
+		BCF	WrkR4,1
+		CALL	Proc005
+; 210
+		BSF	WrkR4,1
+		CALL	Proc005
+; 211
+		BCF	WrkR4,1
+		CALL	Proc005
+; 212
+		BCF	WrkR3,6
+		CALL	Proc005
+; 213
+		BSF	WrkR3,6
+		CALL	Proc005
+; 214
+		BCF	WrkR3,6
+		CALL	Proc005
+; 215
+		BCF	WrkR0,2
+		CALL	Proc005
+; 216
+		BSF	WrkR0,2
+		CALL	Proc005
+; 217
+		BCF	WrkR0,2
+		CALL	Proc005
+; 218
+		BCF	WrkR2,0
+		CALL	Proc005
+; 219
+		BSF	WrkR2,0
+		CALL	Proc005
+; 220
+		BCF	WrkR2,0
+		CALL	Proc005
+; 221
+		BCF	WrkR4,7
+		CALL	Proc005
+; 222
+		BSF	WrkR4,7
+		CALL	Proc005
+; 223
+		BCF	WrkR4,7
+		CALL	Proc005
+; 224
+		BCF	WrkR2,7
+		CALL	Proc005
+; 225
+		BSF	WrkR2,7
+		CALL	Proc005
+; 226
+		BCF	WrkR2,7
+		CALL	Proc005
+; 227
+		BCF	WrkR1,6
+		CALL	Proc005
+; 228
+		BSF	WrkR1,6
+		CALL	Proc005
+; 229
+		BCF	WrkR1,6
+		CALL	Proc005
+; 230
+		BCF	WrkR3,5
+		CALL	Proc005
+; 231
+		BSF	WrkR3,5
+		CALL	Proc005
+; 232
+		BCF	WrkR3,5
+		CALL	Proc005
+; 233
+		BCF	WrkR4,5
+		CALL	Proc005
+; 234
+		BSF	WrkR4,5
+		CALL	Proc005
+; 235
+		BCF	WrkR4,5
+		CALL	Proc005
+; 236
+		BCF	WrkR0,4
+		CALL	Proc005
+; 237
+		BSF	WrkR0,4
+		CALL	Proc005
+; 238
+		BCF	WrkR0,4
+		CALL	Proc005
+; 239
+		BCF	WrkR1,5
+		CALL	Proc005
+; 240
+		BSF	WrkR1,5
+		CALL	Proc005
+; 241
+		BCF	WrkR1,5
+		CALL	Proc005
+; 242
+		BCF	WrkR1,2
+		CALL	Proc005
+; 243
+		BSF	WrkR1,2
+		CALL	Proc005
+; 244
+		BCF	WrkR1,2
+		CALL	Proc005
+; 245
+		BCF	WrkR4,6
+		CALL	Proc005
+; 246
+		BSF	WrkR4,6
+		CALL	Proc005
+; 247
+		BCF	WrkR4,6
+		CALL	Proc005
+; 248
+		BCF	WrkR3,2
+		CALL	Proc005
+; 249
+		BSF	WrkR3,2
+		CALL	Proc005
+; 250
+		BCF	WrkR3,2
+		CALL	Proc005
+; 251
+		BCF	WrkR4,3
+		CALL	Proc005
+; 252
+		BSF	WrkR4,3
+		CALL	Proc005
+; 253
+		BCF	WrkR4,3
+		CALL	Proc005
+; 254
+		BCF	WrkR0,3
+		CALL	Proc005
+; 255
+		BSF	WrkR0,3
+		CALL	Proc005
+; 256
+		BCF	WrkR0,3
+		CALL	Proc005
+; string 2 of 3
+
+; 2
+		MOVLW	0x40
+		MOVWF	WrkR0
+		MOVLW	0x02
+		MOVWF	WrkR1
+		MOVLW	0x28
+		MOVWF	WrkR2
+		MOVLW	0x00
+		MOVWF	WrkR3
+		MOVLW	0x01
+		MOVWF	WrkR4
+		MOVLW	0x00
+		MOVWF	WrkR5
+		CALL	Proc005
+; 3
+		BSF	WrkR3,4
+		CALL	Proc005
+; 4
+		BCF	WrkR3,4
+		CALL	Proc005
+; 5
+		BCF	WrkR0,6
+		CALL	Proc005
+; 6
+		BSF	WrkR0,6
+		CALL	Proc005
+; 7
+		BCF	WrkR0,6
+		CALL	Proc005
+; 8
+		BCF	WrkR4,0
+		CALL	Proc005
+; 9
+		BSF	WrkR4,0
+		CALL	Proc005
+; 10
+		BCF	WrkR4,0
+		CALL	Proc005
+; 11
+		BCF	WrkR2,3
+		CALL	Proc005
+; 12
+		BSF	WrkR2,3
+		CALL	Proc005
+; 13
+		BCF	WrkR2,3
+		CALL	Proc005
+; 14
+		BCF	WrkR1,1
+		CALL	Proc005
+; 15
+		BSF	WrkR1,1
+		CALL	Proc005
+; 16
+		BCF	WrkR1,1
+		CALL	Proc005
+; 17
+		BCF	WrkR2,5
+		CALL	Proc005
+; 18
+		BSF	WrkR2,5
+		CALL	Proc005
+; 19
+		BCF	WrkR2,5
+		CALL	Proc005
+; 20
+		CALL	Proc60
+; 21
+		MOVLW	0x3F
+		MOVWF	WrkR0
+		CALL	Proc03
+; 22
+		MOVLW	0xC0
+		MOVWF	WrkR0
+		MOVLW	0x0F
+		MOVWF	WrkR1
+		CALL	Proc03
+; 23
+		MOVLW	0xF0
+		MOVWF	WrkR1
+		MOVLW	0x03
+		MOVWF	WrkR2
+		CALL	Proc03
+; 24
+		MOVLW	0x00
+		MOVWF	WrkR1
+		MOVLW	0xFC
+		MOVWF	WrkR2
+		CALL	Proc03
+; 25
+		MOVLW	0x00
+		MOVWF	WrkR2
+		MOVLW	0x3F
+		MOVWF	WrkR3
+		CALL	Proc03
+; 26
+		MOVLW	0xC0
+		MOVWF	WrkR3
+		MOVLW	0x07	; 0x0F ???
+		MOVWF	WrkR4
+		CALL	Proc03
+; 27
+		MOVLW	0x00
+		MOVWF	WrkR3
+		MOVLW	0x0F0
+		MOVWF	WrkR4
+		MOVLW	0x003
+		MOVWF	WrkR5
+		CALL	Proc60
+; 28
+		MOVLW	0x00
+		MOVWF	WrkR4
+		MOVWF	WrkR5
+		CALL	Proc02
+; 29
+		BSF	WrkR0,0
+		CALL	Proc02
+; 30
+		MOVLW	0x43
+		MOVWF	WrkR0
+		CALL	Proc02
+; 31
+		MOVLW	0xC7
+		MOVWF	WrkR0
+		BSF	WrkR1,4
+		CALL	Proc02
+; 32
+		BSF	WrkR0,3
+		MOVLW	0x31
+		MOVWF	WrkR1
+		BSF	WrkR2,2
+		CALL	Proc02
+; 33
+		MOVLW	0xDF
+		MOVWF	WrkR0
+		MOVLW	0x73
+		MOVWF	WrkR1
+		BSF	WrkR2,3
+		BSF	WrkR4,0
+		CALL	Proc02
+; 34
+		BSF	WrkR0,5
+		MOVLW	0xF7
+		MOVWF	WrkR1
+		MOVLW	0x1C
+		MOVWF	WrkR2
+		MOVLW	0x43
+		MOVWF	WrkR3
+		CALL	Proc02
+; 35
+		BSF	WrkR1,3
+		MOVLW	0x3D
+		MOVWF	WrkR2
+		MOVLW	0xC7
+		MOVWF	WrkR3
+		BSF	WrkR4,4
+		CALL	Proc02
+; 36
+		MOVLW	0x7F
+		MOVWF	WrkR2
+		MOVLW	0xCF
+		MOVWF	WrkR3
+		MOVLW	0x31
+		MOVWF	WrkR4
+		CALL	Proc02
+; 37
+		BSF	WrkR2,7
+		MOVLW	0xDF
+		MOVWF	WrkR3
+		MOVLW	0x73
+		MOVWF	WrkR4
+		CALL	Proc02
+; 38
+		BSF	WrkR3,5
+		MOVLW	0xF7
+		MOVWF	WrkR4
+		CALL	Proc02
+; 39
+		MOVLW	0xFF
+		MOVWF	WrkR4
+		MOVLW	0x01
+		MOVWF	WrkR5
+		CALL	Proc02
+; 40
+		MOVLW	0x03
+		MOVWF	WrkR5
+		CALL	Proc40
+; 41
+		MOVLW	0x0F
+		MOVWF	WrkR4
+		MOVLW	0x00
+		MOVWF	WrkR5
+		CALL	Proc01
+; 42
+		MOVLW	0x3F
+		MOVWF	WrkR3
+		MOVLW	0xF0
+		MOVWF	WrkR4
+		MOVLW	0x03
+		MOVWF	WrkR5
+		CALL	Proc01
+; 43
+		MOVLW	0xC0
+		MOVWF	WrkR3
+		MOVLW	0xFF
+		MOVWF	WrkR4
+		CALL	Proc01
+; 44
+		MOVLW	0x03
+		MOVWF	WrkR2
+		MOVLW	0xFF
+		MOVWF	WrkR3
+		CALL	Proc01
+; 45
+		MOVLW	0x0F
+		MOVWF	WrkR1
+		MOVLW	0xFC
+		MOVWF	WrkR2
+		CALL	Proc01
+; 46
+		MOVLW	0x3F
+		MOVWF	WrkR0
+		MOVLW	0xF0
+		MOVWF	WrkR1
+		MOVLW	0xFF
+		MOVWF	WrkR2
+		CALL	Proc01
+; 47
+		MOVLW	0xC0
+		MOVWF	WrkR0
+		MOVLW	0xFF
+		MOVWF	WrkR1
+		CALL	Proc01
+; 48
+		MOVLW	0x0F
+		MOVWF	WrkR4
+		MOVLW	0x00
+		MOVWF	WrkR5
+		CALL	Proc01
+; 49
+		MOVLW	0x3F
+		MOVWF	WrkR3
+		MOVLW	0xF0
+		MOVWF	WrkR4
+		MOVLW	0x03
+		MOVWF	WrkR5
+		CALL	Proc01
+; 50
+		MOVLW	0xC0
+		MOVWF	WrkR3
+		MOVLW	0xFF
+		MOVWF	WrkR4
+		CALL	Proc01
+; 51
+		MOVLW	0x03
+		MOVWF	WrkR2
+		MOVLW	0xFF
+		MOVWF	WrkR3
+		CALL	Proc01
+; 52
+		MOVLW	0x0F
+		MOVWF	WrkR1
+		MOVLW	0xFC
+		MOVWF	WrkR2
+		CALL	Proc01
+; 53
+		MOVLW	0x00
+		MOVWF	WrkR0
+		MOVLW	0xF0
+		MOVWF	WrkR1
+		MOVLW	0xFF
+		MOVWF	WrkR2
+		CALL	Proc01
+; 54
+
+; 55
+		MOVLW	0x0F
+		MOVWF	WrkR4
+		MOVLW	0x00
+		MOVWF	WrkR5
+		CALL	Proc01
+; 56
+		MOVLW	0x3F
+		MOVWF	WrkR3
+		MOVLW	0xF0
+		MOVWF	WrkR4
+		MOVLW	0x03
+		MOVWF	WrkR5
+		CALL	Proc01
+; 57
+		MOVLW	0xC0
+		MOVWF	WrkR3
+		MOVLW	0xFF
+		MOVWF	WrkR4
+		CALL	Proc01
+; 58
+		MOVLW	0x03
+		MOVWF	WrkR2
+		MOVLW	0xFF
+		MOVWF	WrkR3
+		CALL	Proc01
+; 59
+		MOVLW	0x00
+		MOVWF	WrkR1
+		MOVLW	0xFC
+		MOVWF	WrkR2
+		CALL	Proc01
+; 60
+; 61
+; 62
+		MOVLW	0x0F
+		MOVWF	WrkR4
+		MOVLW	0x00
+		MOVWF	WrkR5
+		CALL	Proc01
+; 63
+		MOVLW	0x3F
+		MOVWF	WrkR3
+		MOVLW	0xF0
+		MOVWF	WrkR4
+		MOVLW	0x03
+		MOVWF	WrkR5
+		CALL	Proc01
+; 64
+		MOVLW	0xC0
+		MOVWF	WrkR3
+		MOVLW	0xFF
+		MOVWF	WrkR4
+		CALL	Proc01
+; 65
+		MOVLW	0x00
+		MOVWF	WrkR2
+		MOVLW	0xFF
+		MOVWF	WrkR3
+		CALL	Proc01
+; 66
+; 67
+; 68
+; 69
+		MOVLW	0x0F
+		MOVWF	WrkR4
+		MOVLW	0x00
+		MOVWF	WrkR5
+		CALL	Proc01
+; 70
+		MOVLW	0x3F
+		MOVWF	WrkR3
+		MOVLW	0xF0
+		MOVWF	WrkR4
+		MOVLW	0x03
+		MOVWF	WrkR5
+		CALL	Proc01
+; 71
+		MOVLW	0xC0
+		MOVWF	WrkR3
+		MOVLW	0xFF
+		MOVWF	WrkR4
+		CALL	Proc01
+; 72
+; 73
+; 74
+; 75
+; 76
+		MOVLW	0x0F
+		MOVWF	WrkR4
+		MOVLW	0x00
+		MOVWF	WrkR5
+		CALL	Proc01
+; 77
+		MOVLW	0x00
+		MOVWF	WrkR3
+		MOVLW	0xF0
+		MOVWF	WrkR4
+		MOVLW	0x03
+		MOVWF	WrkR5
+		CALL	Proc01
+; 78
+; 79
+; 80
+; 81
+; 82
+; 83
+		MOVLW	0x00
+		MOVWF	WrkR4
+		MOVLW	0x00
+		MOVWF	WrkR5
+		CALL	Proc60
+; 84
+; 85
+		MOVLW	0x41
+		MOVWF	WrkR0
+		MOVLW	0x10
+		MOVWF	WrkR1
+		MOVLW	0x04
+		MOVWF	WrkR2
+		MOVLW	0x01
+		MOVWF	WrkR3
+		CALL	Proc01
+; 86
+		MOVLW	0xC3
+		MOVWF	WrkR0
+		MOVLW	0x30
+		MOVWF	WrkR1
+		MOVLW	0x0C
+		MOVWF	WrkR2
+		MOVLW	0x43
+		MOVWF	WrkR3
+		CALL	Proc01
+; 87
+		MOVLW	0xC7
+		MOVWF	WrkR0
+		MOVLW	0x73
+		MOVWF	WrkR1
+		MOVLW	0x1C
+		MOVWF	WrkR2
+		MOVLW	0xC7
+		MOVWF	WrkR3
+		MOVLW	0x10
+		MOVWF	WrkR4
+		CALL	Proc01
+; 88
+		MOVLW	0xC3
+		MOVWF	WrkR0
+		MOVLW	0xF1
+		MOVWF	WrkR1
+		MOVLW	0x3C
+		MOVWF	WrkR2
+		MOVLW	0xCF
+		MOVWF	WrkR3
+		MOVLW	0x31
+		MOVWF	WrkR4
+		CALL	Proc01
+; 89
+		MOVLW	0xC1
+		MOVWF	WrkR0
+		MOVLW	0x70
+		MOVWF	WrkR1
+		MOVLW	0xDF
+		MOVWF	WrkR3
+		MOVLW	0x73
+		MOVWF	WrkR4
+		CALL	Proc01
+; 90
+		MOVLW	0x40
+		MOVWF	WrkR0
+		MOVLW	0x30
+		MOVWF	WrkR1
+		MOVLW	0x1C
+		MOVWF	WrkR2
+		MOVLW	0xCF
+		MOVWF	WrkR3
+		MOVLW	0xF7
+		MOVWF	WrkR4
+		CALL	Proc01
+; 91
+		MOVLW	0x01
+		MOVWF	WrkR0
+		MOVLW	0x10
+		MOVWF	WrkR1
+		MOVLW	0x0C
+		MOVWF	WrkR2
+		MOVLW	0xC7
+		MOVWF	WrkR3
+		MOVLW	0xF3
+		MOVWF	WrkR4
+		MOVLW	0x01
+		MOVWF	WrkR5
+		CALL	Proc01
+; 92
+		MOVLW	0x43
+		MOVWF	WrkR0
+		MOVLW	0x00
+		MOVWF	WrkR1
+		MOVLW	0x04
+		MOVWF	WrkR2
+		MOVLW	0xC3
+		MOVWF	WrkR3
+		MOVLW	0xF1
+		MOVWF	WrkR4
+		MOVLW	0x00
+		MOVWF	WrkR5
+		CALL	Proc01
+; 93
+		MOVLW	0xC7
+		MOVWF	WrkR0
+		MOVLW	0x10
+		MOVWF	WrkR1
+		MOVLW	0x00
+		MOVWF	WrkR2
+		MOVLW	0xC1
+		MOVWF	WrkR3
+		MOVLW	0x70
+		MOVWF	WrkR4
+		CALL	Proc01
+; 94
+		MOVLW	0xCF
+		MOVWF	WrkR0
+		MOVLW	0x31
+		MOVWF	WrkR1
+		MOVLW	0x04
+		MOVWF	WrkR2
+		MOVLW	0x40
+		MOVWF	WrkR3
+		MOVLW	0x30
+		MOVWF	WrkR4
+		CALL	Proc01
+; 95
+		MOVLW	0xDF
+		MOVWF	WrkR0
+		MOVLW	0x73
+		MOVWF	WrkR1
+		MOVLW	0x0C
+		MOVWF	WrkR2
+		MOVLW	0x01
+		MOVWF	WrkR3
+		MOVLW	0x10
+		MOVWF	WrkR4
+		CALL	Proc01
+; 96
+		MOVLW	0xCF
+		MOVWF	WrkR0
+		MOVLW	0xF7
+		MOVWF	WrkR1
+		MOVLW	0x1C
+		MOVWF	WrkR2
+		MOVLW	0x43
+		MOVWF	WrkR3
+		MOVLW	0x00
+		MOVWF	WrkR4
+		CALL	Proc01
+; 97
+		BCF	WrkR0,3
+		BCF	WrkR1,2
+		MOVLW	0x3D
+		MOVWF	WrkR2
+		MOVLW	0xC7
+		MOVWF	WrkR3
+		MOVLW	0x10
+		MOVWF	WrkR4
+		CALL	Proc01
+; 98
+		MOVLW	0xC3
+		MOVWF	WrkR0
+		MOVLW	0xF1
+		MOVWF	WrkR1
+		MOVLW	0x7C
+		MOVWF	WrkR2
+		MOVLW	0xCF
+		MOVWF	WrkR3
+		MOVLW	0x31
+		MOVWF	WrkR4
+		CALL	Proc01
+; 99
+		BCF	WrkR0,1
+		MOVLW	0x70
+		MOVWF	WrkR1
+		BCF	WrkR2,6
+		BSF	WrkR3,4
+		MOVLW	0x73
+		MOVWF	WrkR4
+		CALL	Proc01
+; 100
+		MOVLW	0x40
+		MOVWF	WrkR0
+		BCF	WrkR1,6
+		BCF	WrkR2,5
+		BCF	WrkR3,4
+		MOVLW	0xF7
+		MOVWF	WrkR4
+		CALL	Proc01
+; 101
+		MOVLW	0x01
+		MOVWF	WrkR0
+		BCF	WrkR1,5
+		BCF	WrkR2,4
+		BCF	WrkR3,3
+		BCF	WrkR4,2
+		BSF	WrkR5,0
+		CALL	Proc01
+; 102
+		MOVLW	0x43
+		MOVWF	WrkR0
+		BCF	WrkR1,4
+		BCF	WrkR2,3
+		BCF	WrkR3,2
+		BCF	WrkR4,1
+		BCF	WrkR5,0
+		CALL	Proc01
+; 103
+		MOVLW	0xC7
+		MOVWF	WrkR0
+		BSF	WrkR1,4
+		BCF	WrkR2,2
+		BCF	WrkR3,1
+		MOVLW	0x70
+		MOVWF	WrkR4
+		CALL	Proc01
+; 104
+		BSF	WrkR0,3
+		MOVLW	0x31
+		MOVWF	WrkR1
+		BSF	WrkR2,2
+		MOVLW	0x40
+		MOVWF	WrkR3
+		BCF	WrkR4,6
+		CALL	Proc01
+; 105
+		BSF	WrkR0,4
+		MOVLW	0x73
+		MOVWF	WrkR1
+		BSF	WrkR2,3
+		MOVLW	0x01
+		MOVWF	WrkR3
+		MOVLW	0x10
+		MOVWF	WrkR4
+		CALL	Proc01
+; 106
+		BCF	WrkR0,4
+		MOVLW	0xF7
+		MOVWF	WrkR1
+		BSF	WrkR2,4
+		MOVLW	0x43
+		MOVWF	WrkR3
+		BCF	WrkR4,4
+		CALL	Proc01
+; 107
+		BCF	WrkR0,3
+		BCF	WrkR1,2
+		MOVLW	0x3D
+		MOVWF	WrkR2
+		MOVLW	0xC7
+		MOVWF	WrkR3
+		BSF	WrkR4,4
+		CALL	Proc01
+; 108
+		BCF	WrkR0,2
+		BCF	WrkR1,1
+		MOVLW	0x7C
+		MOVWF	WrkR2
+		BCF	WrkR3,3
+		MOVLW	0x31
+		MOVWF	WrkR4
+		CALL	Proc01
+; 109
+		BCF	WrkR0,1
+		MOVLW	0x70
+		MOVWF	WrkR1
+		BCF	WrkR2,6
+		BSF	WrkR3,4
+		MOVLW	0x73
+		MOVWF	WrkR4
+		CALL	Proc01
+; 110
+		MOVLW	0x40
+		MOVWF	WrkR0
+		BCF	WrkR1,6
+		BCF	WrkR2,5
+		BCF	WrkR3,4
+		MOVLW	0xF7
+		MOVWF	WrkR4
+		CALL	Proc01
+; 111
+		MOVLW	0x01
+		MOVWF	WrkR0
+		MOVLW	0x10
+		MOVWF	WrkR1
+		BCF	WrkR2,4
+		BCF	WrkR3,3
+		BCF	WrkR4,2
+		MOVLW	0x01
+		MOVWF	WrkR5
+		CALL	Proc01
+; 112
+		MOVLW	0x43
+		MOVWF	WrkR0
+		BCF	WrkR1,4
+		BCF	WrkR2,3
+		BCF	WrkR3,2
+		BCF	WrkR4,1
+		BCF	WrkR5,0
+		CALL	Proc01
+; 113
+		MOVLW	0xC7
+		MOVWF	WrkR0
+		BSF	WrkR1,4
+		BCF	WrkR2,2
+		BCF	WrkR3,1
+		MOVLW	0x70
+		MOVWF	WrkR4
+		CALL	Proc01
+; 114
+		BSF	WrkR0,3
+		MOVLW	0x31
+		MOVWF	WrkR1
+		BSF	WrkR2,2
+		MOVLW	0x40
+		MOVWF	WrkR3
+		BCF	WrkR4,6
+		CALL	Proc01
+; 115
+		BSF	WrkR0,4
+		MOVLW	0x73
+		MOVWF	WrkR1
+		BSF	WrkR2,3
+		MOVLW	0x01
+		MOVWF	WrkR3
+		BCF	WrkR4,5
+		CALL	Proc01
+; 116
+		BCF	WrkR0,4
+		MOVLW	0xF7
+		MOVWF	WrkR1
+		BSF	WrkR2,1
+		MOVLW	0x43
+		MOVWF	WrkR3
+		BCF	WrkR4,4
+		CALL	Proc01
+; 117
+		BCF	WrkR0,3
+		BCF	WrkR1,2
+		MOVLW	0x3D
+		MOVWF	WrkR2
+		MOVLW	0xC7
+		MOVWF	WrkR3
+		BSF	WrkR4,4
+		CALL	Proc01
+; 118
+		BCF	WrkR0,2
+		BCF	WrkR1,1
+		MOVLW	0x7C
+		MOVWF	WrkR2
+		MOVLW	0xCF
+		MOVWF	WrkR3
+		MOVLW	0x31
+		MOVWF	WrkR4
+		CALL	Proc01
+; 119
+		BCF	WrkR0,1
+		MOVLW	0x70
+		MOVWF	WrkR1
+		BCF	WrkR2,6
+		BSF	WrkR3,4
+		MOVLW	0x73
+		MOVWF	WrkR4
+		CALL	Proc01
+; 120
+		MOVLW	0x40
+		MOVWF	WrkR0
+		MOVLW	0x30
+		MOVWF	WrkR1
+		BCF	WrkR2,5
+		BCF	WrkR3,4
+		MOVLW	0xF7
+		MOVWF	WrkR4
+		CALL	Proc01
+; 121
+		MOVLW	0x01
+		MOVWF	WrkR0
+		MOVLW	0x10
+		MOVWF	WrkR1
+		BCF	WrkR2,4
+		BCF	WrkR3,3
+		BCF	WrkR4,2
+		BSF	WrkR5,0
+		CALL	Proc01
+; 122
+		MOVLW	0x43
+		MOVWF	WrkR0
+		BCF	WrkR1,4
+		BCF	WrkR2,3
+		BCF	WrkR3,2
+		BCF	WrkR4,1
+		BCF	WrkR5,0
+		CALL	Proc01
+; 123
+		MOVLW	0xC7
+		MOVWF	WrkR0
+		BSF	WrkR1,4
+		BCF	WrkR2,2
+		BCF	WrkR3,1
+		MOVLW	0x70
+		MOVWF	WrkR4
+		CALL	Proc01
+; 124
+		BSF	WrkR0,3
+		MOVLW	0x31
+		MOVWF	WrkR1
+		BSF	WrkR2,2
+		MOVLW	0x40
+		MOVWF	WrkR3
+		BCF	WrkR4,6
+		CALL	Proc01
+; 125
+		BSF	WrkR0,4
+		MOVLW	0x73
+		MOVWF	WrkR1
+		BSF	WrkR2,3
+		MOVLW	0x01
+		MOVWF	WrkR3
+		MOVLW	0x10
+		MOVWF	WrkR4
+		CALL	Proc01
+; 126
+		BCF	WrkR0,4
+		MOVLW	0xF7
+		MOVWF	WrkR1
+		BSF	WrkR2,4
+		MOVLW	0x43
+		MOVWF	WrkR3
+		BCF	WrkR4,4
+		CALL	Proc01
+; 127
+		BCF	WrkR0,3
+		BCF	WrkR1,2
+		MOVLW	0x3D
+		MOVWF	WrkR2
+		MOVLW	0xC7
+		MOVWF	WrkR3
+		BSF	WrkR4,4
+		CALL	Proc01
+; 128
+		BCF	WrkR0,2
+		BCF	WrkR1,1
+		MOVLW	0x7C
+		MOVWF	WrkR2
+		MOVLW	0xCF
+		MOVWF	WrkR3
+		MOVLW	0x31
+		MOVWF	WrkR4
+		CALL	Proc01
+; 129
+		BCF	WrkR0,1
+		MOVLW	0x70
+		MOVWF	WrkR1
+		BCF	WrkR2,6
+		BSF	WrkR3,4
+		MOVLW	0x73
+		MOVWF	WrkR4
+		CALL	Proc01
+; 130
+		MOVLW	0x40
+		MOVWF	WrkR0
+		BCF	WrkR1,6
+		BCF	WrkR2,5
+		BCF	WrkR3,4
+		MOVLW	0xF7
+		MOVWF	WrkR4
+		CALL	Proc01
+; 131
+		MOVLW	0x01
+		MOVWF	WrkR0
+		BCF	WrkR1,5
+		BCF	WrkR2,5
+		BCF	WrkR3,3
+		BCF	WrkR4,2
+		BSF	WrkR5,0
+		CALL	Proc01
+; 132
+		MOVLW	0x43
+		MOVWF	WrkR0
+		BCF	WrkR1,4
+		BCF	WrkR2,3
+		BCF	WrkR3,2
+		BCF	WrkR4,1
+		BCF	WrkR5,0
+		CALL	Proc01
+; 133
+		MOVLW	0xC7
+		MOVWF	WrkR0
+		BSF	WrkR1,4
+		BCF	WrkR2,2
+		BCF	WrkR3,1
+		MOVLW	0x70
+		MOVWF	WrkR4
+		CALL	Proc01
+; 134
+		BSF	WrkR0,3
+		MOVLW	0x31
+		MOVWF	WrkR1
+		BSF	WrkR2,2
+		MOVLW	0x40
+		MOVWF	WrkR3
+		MOVLW	0x30
+		MOVWF	WrkR4
+		CALL	Proc01
+; 135
+		BSF	WrkR0,4
+		MOVLW	0x73
+		MOVWF	WrkR1
+		BSF	WrkR2,3
+		MOVLW	0x01
+		MOVWF	WrkR3
+		BCF	WrkR4,5
+		CALL	Proc01
+; 136
+		BCF	WrkR0,4
+		MOVLW	0xF7
+		MOVWF	WrkR1
+		BSF	WrkR2,4
+		MOVLW	0x43
+		MOVWF	WrkR3
+		BCF	WrkR4,4
+		CALL	Proc01
+; 137
+		BCF	WrkR0,3
+		BCF	WrkR1,2
+		MOVLW	0x3D
+		MOVWF	WrkR2
+		MOVLW	0xC7
+		MOVWF	WrkR3
+		BSF	WrkR4,4
+		CALL	Proc01
+; 138
+		BCF	WrkR0,2
+		BCF	WrkR1,1
+		BCF	WrkR2,0
+		BSF	WrkR3,3
+		MOVLW	0x31
+		MOVWF	WrkR4
+		CALL	Proc01
+; 139
+		BCF	WrkR0,1
+		MOVLW	0x70
+		MOVWF	WrkR1
+		BCF	WrkR2,5
+		BCF	WrkR3,3
+		BCF	WrkR4,0
+		CALL	Proc01
+; 140
+		MOVLW	0x40
+		MOVWF	WrkR0
+		MOVLW	0x10
+		MOVWF	WrkR1
+		BCF	WrkR2,3
+		MOVLW	0x41
+		MOVWF	WrkR3
+		MOVLW	0x10
+		MOVWF	WrkR4
+		CALL	Proc01
+; 141
+		CLRF	WrkR0
+		CLRF	WrkR1
+		CLRF	WrkR2
+		CLRF	WrkR3
+		CLRF	WrkR4
+		CALL	Proc60
+; 142
+		MOVLW	0x3F
+		MOVWF	WrkR0
+		CALL	Proc05
+; 143
+		MOVLW	0xFF
+		MOVWF	WrkR0
+		MOVLW	0x0F
+		MOVWF	WrkR1
+		CALL	Proc05
+; 144
+		MOVLW	0xFF
+		MOVWF	WrkR1
+		MOVLW	0x03
+		MOVWF	WrkR2
+		CALL	Proc05
+; 145
+		MOVLW	0xFF
+		MOVWF	WrkR2
+		CALL	Proc05
+; 146
+		MOVLW	0x3F
+		MOVWF	WrkR3
+		CALL	Proc05
+; 147
+		MOVLW	0xFF
+		MOVWF	WrkR3
+		MOVLW	0x0F
+		MOVWF	WrkR4
+		CALL	Proc05
+; 148
+		MOVLW	0xFF
+		MOVWF	WrkR4
+		MOVLW	0x03
+		MOVWF	WrkR5
+		CALL	Proc40
+; 149
+		CALL	Proc40
+
+;
+			GOTO	Begin0
+
+;--------------------------------------------------------------------
+Proc01:
+		MOVLW	D'1'
+		GOTO	Proc
+Proc02:
+		MOVLW	D'2'
+		GOTO	Proc
+Proc03:
+		MOVLW	D'3'
+		GOTO	Proc
+Proc05:
+		MOVLW	D'5'
+		GOTO	Proc
+Proc40:
+		MOVLW	D'40'
+		GOTO	Proc
+Proc60:
+		MOVLW	D'60'
+		GOTO	Proc
+
+;--------------------------------------------------------------------
+; delay W*100 ms
+Proc:
+		MOVWF	DelayValue
+		CALL	UpdateOutput
+		CALL	Delay		; *50ms
+		CALL	Delay		; *50ms
+		RETURN
+
+;--------------------------------------------------------------------
+; 50ms
+Proc005:
+		MOVLW	0x01
+		MOVWF	DelayValue
+		CALL	UpdateOutput
+		CALL	Delay		; *50ms
+		RETURN
+
+;--------------------------------------------------------------------
+UpdateOutput:
+#if DEBUG
+		RETURN
+#endif
+; 
+		MOVLW	(1<<_EnableSelect)^0xFF
+		MOVWF	PORTA		; deselect registers
+
+; set data for reg0
+		MOVF	WrkR0,w
+	BTFSC	PORTA,_Inversion
+	XORLW	0xFF
+		MOVWF	PORTB
+; enable register0
+		MOVLW	0x00
+		MOVWF	RAMportA
+		MOVWF	PORTA
+; select register0
+		MOVLW	1<<_EnableSelect
+		IORWF	RAMportA,w
+		MOVWF	PORTA
+		
+; deselect registers
+		MOVLW	(1<<_EnableSelect)^0xFF
+		ANDWF	RAMportA,w
+		MOVWF	PORTA
+
+; set data for reg1
+		MOVF	WrkR1,w
+	BTFSC	PORTA,_Inversion
+	XORLW	0xFF
+		MOVWF	PORTB
+; enable register1
+		MOVLW	0x01
+		MOVWF	RAMportA
+		MOVWF	PORTA
+; select register1
+		MOVLW	1<<_EnableSelect
+		IORWF	RAMportA,w
+		MOVWF	PORTA
+; deselect registers
+		MOVLW	(1<<_EnableSelect)^0xFF
+		ANDWF	RAMportA,w
+		MOVWF	PORTA
+
+; set data for reg2
+		MOVF	WrkR2,w
+	BTFSC	PORTA,_Inversion
+	XORLW	0xFF
+		MOVWF	PORTB
+; enable register2
+		MOVLW	0x02
+		MOVWF	RAMportA
+		MOVWF	PORTA
+; select register2
+		MOVLW	1<<_EnableSelect
+		IORWF	RAMportA,w
+		MOVWF	PORTA
+; deselect registers
+		MOVLW	(1<<_EnableSelect)^0xFF
+		ANDWF	RAMportA,w
+		MOVWF	PORTA
+
+; set data for reg3
+		MOVF	WrkR3,w
+	BTFSC	PORTA,_Inversion
+	XORLW	0xFF
+		MOVWF	PORTB
+; enable register3
+		MOVLW	0x03
+		MOVWF	RAMportA
+		MOVWF	PORTA
+; select register3
+		MOVLW	1<<_EnableSelect
+		IORWF	RAMportA,w
+		MOVWF	PORTA
+; deselect registers
+		MOVLW	(1<<_EnableSelect)^0xFF
+		ANDWF	RAMportA,w
+		MOVWF	PORTA
+
+; set data for reg4
+		MOVF	WrkR4,w
+	BTFSC	PORTA,_Inversion
+	XORLW	0xFF
+		MOVWF	PORTB
+; enable register4
+		MOVLW	0x04
+		MOVWF	RAMportA
+		MOVWF	PORTA
+; select register4
+		MOVLW	1<<_EnableSelect
+		IORWF	RAMportA,w
+		MOVWF	PORTA
+; deselect registers
+		MOVLW	(1<<_EnableSelect)^0xFF
+		ANDWF	RAMportA,w
+		MOVWF	PORTA
+
+; set data for reg5
+		MOVF	WrkR5,w
+	BTFSC	PORTA,_Inversion
+	XORLW	0xFF
+		MOVWF	PORTB
+; enable register5
+		MOVLW	0x05
+		MOVWF	RAMportA
+		MOVWF	PORTA
+; select register5
+		MOVLW	1<<_EnableSelect
+		IORWF	RAMportA,w
+		MOVWF	PORTA
+; deselect registers
+		MOVLW	(1<<_EnableSelect)^0xFF
+		ANDWF	RAMportA,w
+		MOVWF	PORTA
+
+		RETURN
+
+;--------------------------------------------------------------------
+; initialize variables
+Init:
+		RETURN
+
+;--------------------------------------------------------------------
+IntHandle:
+			CLRF	INTCON
+			RETFIE
+
+;--------------------------------------------------------------------
+Delay:
+#if CLOCK!=D'4000000'
+	ERROR	"Unsupported clock value"
+#endif
+#if !DEBUG
+; Delay nn*50ms
+			MOVF	DelayValue,w
+			MOVWF	DelayVal
+DelayS1:
+; Delay50ms
+			MOVLW	D'50'
+			MOVWF	DelayInt
+DelayS2:
+			MOVLW	D'100'
+			MOVWF	Delay1
+Delay100ms01:
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			CLRWDT
+			DECFSZ	Delay1,f
+			GOTO	Delay100ms01	; 10cmd for one cycle
+
+			DECFSZ	DelayInt,f
+			GOTO	DelayS2
+
+			DECFSZ	DelayVal,f
+			GOTO	DelayS1
+#else
+			CLRWDT
+#endif
+			RETURN
+
+;--------------------------------------------------------------------
+PowerOnInit:
+; init ports
+;				CLRF	PORTA		;
+;				CLRF	PORTB		;
+;				CLRF	RAMportA
+;				CLRF	RAMportB
+; Set Bank 0 (00h-7fh)
+				BCF	STATUS,RP1
+				BCF	STATUS,RP0
+#if PIC16F819
+; Set PORTA to digital operations
+				BSF	STATUS,RP0
+				MOVLW	(1<<ADFM)|(1<<PCFG2)|(1<<PCFG1)
+				MOVWF	ADCON1	& 0x7F
+				BCF	STATUS,RP0
+#endif
+; Set Bank 1 (80h -ffh)
+				BSF	STATUS,RP0
+				MOVLW	_Init_A
+				MOVWF	PORTA	; TRISA		; Set data direction for PORTA
+				MOVLW	_Init_B
+				MOVWF	PORTB	; TRISB		; Set data direction for PORTB
+				BCF	STATUS,RP0
+				RETURN
+;--------------------------------------------------------------------
+
+				END

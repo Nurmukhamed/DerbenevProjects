@@ -1,0 +1,120 @@
+; BCD routines
+; Modified: 2006-1126
+
+;--------------------------------------------------------------------
+;Routines:
+;IncBCD
+;DecBCD
+
+;--------------------------------------------------------------------
+; Memory used:
+;temp                   EQU     BASERAM+0x00
+;--------------------------------------------------------------------
+; decrement W as BCD value
+; Timing: 31 (including CALL)
+DecBCD:
+                                MOVWF   temp
+; check range
+; L
+                                MOVLW   0x0F
+                                ANDWF   temp,w
+                                SUBLW   0x09
+                                BTFSS   STATUS,C
+                                GOTO    BCD_RangeError
+; check H
+                                SWAPF   temp,w
+                                ANDLW   0x0F
+                                SUBLW   0x09
+                                BTFSS   STATUS,C
+                                GOTO    BCD_RangeError
+; valid range (0..9)
+
+                                MOVF    temp,w
+                                ANDLW   0x0F
+                                BTFSC   STATUS,Z
+                                GOTO    DecBCD_High
+                                MOVLW   0x01
+                                SUBWF   temp,f
+                                GOTO    $+_NEXT_CMD_REL
+                                GOTO    $+_NEXT_CMD_REL
+                                GOTO    $+_NEXT_CMD_REL
+                                NOP
+                                GOTO    DecBCD_Ret
+DecBCD_High:
+                                MOVF    temp,w
+                                ANDLW   0xF0
+                                BTFSC   STATUS,Z
+                                GOTO    DecBCD_00to99
+                                MOVLW   0x07
+                                SUBWF   temp,f
+                                GOTO    $+_NEXT_CMD_REL
+                                GOTO    DecBCD_Ret
+DecBCD_00to99:
+                                MOVLW   0x99
+                                MOVWF   temp
+                                NOP
+                                GOTO    DecBCD_Ret
+DecBCD_Ret:
+                                MOVF    temp,w
+                                RETURN
+;--------------------------------------------------------------------
+; increment W as BCD value
+; Timing: 36 (including CALL)
+IncBCD:
+                                MOVWF   temp
+; check range
+; L
+                                MOVLW   0x0F
+                                ANDWF   temp,w
+                                SUBLW   0x09
+                                BTFSS   STATUS,C
+                                GOTO    BCD_RangeError
+; check H
+                                SWAPF   temp,w
+                                ANDLW   0x0F
+                                SUBLW   0x09
+                                BTFSS   STATUS,C
+                                GOTO    BCD_RangeError
+; valid range (0..9)
+                                INCF    temp,f
+                                MOVLW   0x0F
+                                ANDWF   temp,w
+                                SUBLW   0x0A
+                                BTFSS   STATUS,Z
+                                GOTO    IncBCD_01
+; overflow
+                                MOVLW   0xF0
+                                ANDWF   temp,f
+                                MOVLW   0x10
+                                ADDWF   temp,f
+; check
+                                SWAPF   temp,w
+                                ANDLW   0x0F
+                                SUBLW   0x0A
+                                BTFSS   STATUS,Z
+                                GOTO    IncBCD_02
+; overflow
+                                MOVLW   0x0F
+                                ANDWF   temp,f
+                                GOTO    IncBCD_03
+IncBCD_01:
+                                NOP
+                                GOTO    $+_NEXT_CMD_REL
+                                GOTO    $+_NEXT_CMD_REL
+                                GOTO    $+_NEXT_CMD_REL
+                                GOTO    $+_NEXT_CMD_REL
+                                GOTO    $+_NEXT_CMD_REL
+                                GOTO    IncBCD_Ret
+IncBCD_02:
+                                NOP
+                                GOTO    $+_NEXT_CMD_REL
+IncBCD_03:
+                                NOP
+IncBCD_Ret:
+                                MOVF    temp,w
+                                RETURN
+;--------------------------------------------------------------------
+BCD_RangeError:
+                                MOVLW   _BCD_RangeError
+                                GOTO    CriticalErrorHalt
+

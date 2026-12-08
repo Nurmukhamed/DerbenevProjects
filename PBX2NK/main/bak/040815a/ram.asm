@@ -1,0 +1,158 @@
+#if PIC18F252
+; 00..FF	
+BASERAM				EQU	0x00
+#endif
+
+;--------------------------------------------------------------------
+RAM_ChecksumH			EQU	BASERAM+0x00
+RAM_ChecksumL			EQU	BASERAM+0x01
+
+;--------------------------------------------------------------------
+EE_AddressH			EQU	BASERAM+0x02
+EE_AddressL			EQU	BASERAM+0x03
+EE_Command			EQU	BASERAM+0x04
+
+;--------------------------------------------------------------------
+ME_ProcessState			EQU	BASERAM+0x05
+ME_ProcessStatePrev		EQU	BASERAM+0x06
+
+ME_ElapsedTimeG			EQU	BASERAM+0x07
+ME_ElapsedTimeH			EQU	BASERAM+0x08
+ME_ElapsedTimeL			EQU	BASERAM+0x09
+
+ME_TimeoutG			EQU	BASERAM+0x0A
+ME_TimeoutH			EQU	BASERAM+0x0B
+ME_TimeoutL			EQU	BASERAM+0x0C
+;--------------------------------------------------------------------
+; used by rs232sw (GetByteFromTerm)
+ElapsedTimeG			EQU	ME_ElapsedTimeG
+ElapsedTimeH			EQU	ME_ElapsedTimeH
+ElapsedTimeL			EQU	ME_ElapsedTimeL
+
+; used by bootldr code
+TimeoutG			EQU	ME_TimeoutG
+TimeoutH			EQU	ME_TimeoutH
+TimeoutL			EQU	ME_TimeoutL
+
+;--------------------------------------------------------------------
+; used by rs232sw.asm
+TempChar			EQU	BASERAM+0x0D
+; used by bootldr, rs232sw
+RX_TempChar			EQU	BASERAM+0x0E
+temp				EQU	BASERAM+0x0F
+
+DelayValueL			EQU	BASERAM+0x10
+DelayValueH			EQU	BASERAM+0x11
+
+RX_ErrorCode			EQU	BASERAM+0x12
+
+ReceivedByte			EQU	BASERAM+0x13
+ErrorCode			EQU	BASERAM+0x14
+
+Flag				EQU	BASERAM+0x15	; should be in page 0
+_RX_Error			EQU	0x0
+_Passed				EQU	0x1
+_Success			EQU	0x2
+_ArmDisarmButtonEntry		EQU	0x3
+_ME_RX_Performance		EQU	0x4
+_LowOrHigh			EQU	0x5
+_Exit				EQU	0x6	; used by PDU_Decode etc
+_DS1820_TemperatureValid	EQU	0x7
+
+ME_Flags			EQU	BASERAM+0x16
+_RingDetected			EQU	0x0
+_AnswerNeeded			EQU	0x1
+_CallingPartyIdentified		EQU	0x2
+_ResponseReceived		EQU	0x3
+_ME_VerifySuccess		EQU	0x4
+_ME_AnswerOK			EQU	0x5
+_ME_AnswerRing			EQU	0x6
+_DoNotSendSMS			EQU	0x7	; for testing
+
+BatteryLoopCounter		EQU	BASERAM+0x17
+
+HexValue			EQU	BASERAM+0x18
+
+ME_LED_ElapsedTimeG		EQU	BASERAM+0x19
+ME_LED_ElapsedTimeH		EQU	BASERAM+0x1A
+ME_LED_ElapsedTimeL		EQU	BASERAM+0x1B
+
+ME_LED_TimeoutG			EQU	BASERAM+0x1C
+ME_LED_TimeoutH			EQU	BASERAM+0x1D
+ME_LED_TimeoutL			EQU	BASERAM+0x1E
+
+USER_LED_ElapsedTimeG		EQU	BASERAM+0x1F
+USER_LED_ElapsedTimeH		EQU	BASERAM+0x20
+USER_LED_ElapsedTimeL		EQU	BASERAM+0x21
+
+USER_LED_TimeoutG		EQU	BASERAM+0x22
+USER_LED_TimeoutH		EQU	BASERAM+0x23
+USER_LED_TimeoutL		EQU	BASERAM+0x24
+
+;--------------------------------------------------------------------
+QTX_KeepWREG			EQU	BASERAM+0x25
+TX_Temp				EQU	BASERAM+0x26
+RXQ_Temp			EQU	BASERAM+0x27
+
+ByteCounter			EQU	BASERAM+0x28
+
+;--------------------------------------------------------------------
+; used by ser_hw02.asm
+KeepFSR2H			EQU	BASERAM+0x42
+KeepFSR2L			EQU	BASERAM+0x43
+
+TX_DataPointerH			EQU	BASERAM+0x44
+TX_DataPointerL			EQU	BASERAM+0x45
+TX_ByteCounterH			EQU	BASERAM+0x46
+TX_ByteCounterL			EQU	BASERAM+0x47
+
+RX_DataPointerH			EQU	BASERAM+0x48
+RX_DataPointerL			EQU	BASERAM+0x49
+RX_ByteCounterH			EQU	BASERAM+0x4A
+RX_ByteCounterL			EQU	BASERAM+0x4B
+
+ExpectOK_Pointer		EQU	BASERAM+0x4C
+
+TTX_DataPointerH		EQU	BASERAM+0x4D
+TTX_DataPointerL		EQU	BASERAM+0x4E
+TTX_ByteCounterH		EQU	BASERAM+0x4F
+TTX_ByteCounterL		EQU	BASERAM+0x50
+QTTX_KeepWREG			EQU	BASERAM+0x51
+TTX_Temp			EQU	BASERAM+0x52
+ProcessME_OffsetH		EQU	BASERAM+0x53
+ProcessME_OffsetL		EQU	BASERAM+0x54
+
+ME_LED_State			EQU	BASERAM+0x55
+CommandNumber			EQU	BASERAM+0x56
+StringAddressH			EQU	BASERAM+0x57
+StringAddressL			EQU	BASERAM+0x58
+CommandDataLengthH		EQU	BASERAM+0x59
+CommandDataLengthL		EQU	BASERAM+0x5A
+
+;ME_StateNext			EQU	0x102
+;--------------------------------------------------------------------
+; used by Interrupt Handle
+Int_KeepFSR2H			EQU	0x103
+Int_KeepFSR2L			EQU	0x104
+Int_KeepSTATUS			EQU	0x105
+Int_KeepWREG			EQU	0x106
+Int_KeepBSR			EQU	0x107
+Int_KeepPCLATH			EQU	0x108
+Int_KeepPCLATU			EQU	0x109
+
+
+
+;--------------------------------------------------------------------
+TTX_DataBuffer			EQU	0x204	; any page, also used by bootloader
+;TTX_DataBufferEnd		EQU	0x27F
+TTX_DataBufferEnd		EQU	0x237	; for NotifyTimeTableTemp
+_TTX_DataBufferLength		EQU	TTX_DataBufferEnd-TTX_DataBuffer+1	;
+
+TX_DataBuffer			EQU	0x280	; 
+TX_DataBufferEnd		EQU	0x3AF	; adjust this if needed
+_TX_DataBufferLength		EQU	TX_DataBufferEnd-TX_DataBuffer+1	; D'304'
+
+RX_DataBuffer			EQU	TX_DataBufferEnd+1
+RX_DataBufferEnd		EQU	0x4CF
+_RX_DataBufferLength		EQU	RX_DataBufferEnd-RX_DataBuffer+1	;
+

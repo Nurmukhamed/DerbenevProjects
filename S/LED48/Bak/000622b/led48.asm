@@ -1,0 +1,871 @@
+; Date: 22-June-2000 Rev. A
+;
+;------------------- Project 'LED48' ---------------
+; 48-channel LED controller (custom design)
+
+; Status: 
+;
+; F=4 MHz
+; 1 command=1 mks or 2 mks
+
+TRUE	equ	1
+FALSE	equ	0
+
+; PIC 16C54 (final version) or 16F84 (test version)
+
+#define DEBUG		TRUE
+
+
+		TITLE	"Project"
+
+		LIST P=16F84
+#include <p16f84.inc>        ; processor specific variable definitions
+	__CONFIG   _CP_ON & _WDT_ON & _PWRTE_ON & _XT_OSC
+
+		INCLUDE	"Ram.asm"
+		INCLUDE	"Pins.asm"
+		INCLUDE "Const.asm"
+
+
+		ORG	0000h
+
+		GOTO	Start		; 0000
+		NOP			; 0002
+		NOP			; 0002
+		NOP			; 0003
+		GOTO	Interrupt	; 0004
+;--------------------------------------------------------------------
+Interrupt:
+		CLRF	INTCON
+		RETFIE
+
+;--------------------------------------------------------------------
+Start:
+		CALL	PowerOnInit
+
+;--------------------------------------------------------------------
+; Main Cycle
+Begin:
+		CALL	Init
+
+Begin0:
+		CLRWDT
+; page 01
+; set initial values
+		MOVLW	0xFF
+		MOVWF	WrkR0
+		MOVWF	WrkR1
+		MOVWF	WrkR2
+		MOVWF	WrkR3
+		MOVLW	0x00
+		MOVWF	WrkR4
+		MOVWF	WrkR5
+		MOVLW	.50
+		CALL	Proc
+; 51
+		BSF	WrkR5,5
+		MOVLW	.2
+		CALL	Proc
+; 53
+		BCF	WrkR5,5
+		BSF	WrkR5,6
+		MOVLW	.2
+		CALL	Proc
+
+; 55
+		BCF	WrkR5,6
+		BSF	WrkR5,7
+		MOVLW	.2
+		CALL	Proc
+
+; 57
+		BCF	WrkR5,7
+		BSF	WrkR5,5
+		MOVLW	.2
+		CALL	Proc
+; 59
+		BCF	WrkR5,5
+		BSF	WrkR5,6
+		MOVLW	.2
+		CALL	Proc
+; page 02
+; 01
+		BCF	WrkR5,6
+		BSF	WrkR5,7
+		MOVLW	.2
+		CALL	Proc
+; 03
+		BCF	WrkR5,7
+		BSF	WrkR5,5
+		MOVLW	.2
+		CALL	Proc
+
+; 05
+		BCF	WrkR5,5
+		BSF	WrkR5,6
+		MOVLW	.2
+		CALL	Proc
+; 07
+		BCF	WrkR5,6
+		BSF	WrkR5,7
+		MOVLW	.2
+		CALL	Proc
+
+; 09
+		MOVLW	0xFF
+		MOVWF	WrkR4
+		MOVLW	0x7F
+		MOVWF	WrkR5
+		MOVLW	.2
+		CALL	Proc
+
+; 11
+		MOVLW	0x00
+		MOVWF	WrkR4
+		MOVWF	WrkR5
+		MOVLW	.2
+		CALL	Proc
+
+; 13
+		MOVLW	0xFF
+		MOVWF	WrkR4
+		MOVLW	0x7F
+		MOVWF	WrkR5
+		MOVLW	.2
+		CALL	Proc
+
+; 15
+		MOVLW	0x00
+		MOVWF	WrkR4
+		MOVWF	WrkR5
+		MOVLW	.2
+		CALL	Proc
+
+; 17
+		MOVLW	0xFF
+		MOVWF	WrkR4
+		MOVLW	0x7F
+		MOVWF	WrkR5
+		MOVLW	.2
+		CALL	Proc
+
+; 19
+		MOVLW	0x00
+		MOVWF	WrkR4
+		MOVWF	WrkR5
+		MOVLW	.2
+		CALL	Proc
+
+; 21
+		MOVLW	0xFF
+		MOVWF	WrkR4
+		MOVLW	0x7F
+		MOVWF	WrkR5
+		MOVLW	.2
+		CALL	Proc
+
+; 23
+		MOVLW	0x00
+		MOVWF	WrkR4
+		MOVWF	WrkR5
+		MOVLW	.20
+		CALL	Proc
+
+; 43
+		MOVLW	B'11111100'
+		MOVWF	WrkR0
+		CALL	Proc1
+
+		MOVLW	.59-.44
+		MOVWF	temp
+Fill0_44:
+		CALL	RL_Regs0_3
+		DECFSZ	temp,f
+		GOTO	Fill0_44
+
+; 59
+		MOVLW	B'11111100'
+		MOVWF	WrkR0
+		CALL	Proc1
+
+; 60
+		MOVLW	.71-.60
+		MOVWF	temp
+Fill0_60:
+		CALL	RL_Regs0_2
+		DECFSZ	temp,f
+		GOTO	Fill0_60
+
+; page 03
+; 11
+		MOVLW	B'11111111'
+		MOVWF	WrkR2
+		MOVLW	B'00111100'
+		MOVWF	WrkR3
+		CALL	Proc1
+
+; 12
+		MOVLW	B'00110011'
+		MOVWF	WrkR3
+		CALL	Proc1
+
+; 13
+		MOVLW	B'00001111'
+		MOVWF	WrkR3
+		CALL	Proc1
+
+; 14
+		MOVLW	B'11111100'
+		MOVWF	WrkR0
+		CALL	Proc1
+
+		MOVLW	.26-.15
+		MOVWF	temp
+Fill1_15:
+		CALL	RL_Regs0_2
+		DECFSZ	temp,f
+		GOTO	Fill1_15
+
+; 26
+		MOVLW	B'11111111'
+		MOVWF	WrkR2
+		MOVLW	B'00001100'
+		MOVWF	WrkR3
+		CALL	Proc1
+
+; 27
+		MOVLW	B'00000011'
+		MOVWF	WrkR2
+		CALL	Proc1
+
+; 28
+		MOVLW	B'11111100'
+		MOVWF	WrkR0
+		CALL	Proc1
+
+		MOVLW	.40-.29
+		MOVWF	temp
+Fill1_29:
+		CALL	RL_Regs0_2
+		DECFSZ	temp,f
+		GOTO	Fill1_29
+
+; 40
+		MOVLW	B'11111111'
+		MOVWF	WrkR2
+		MOVLW	B'00000000'
+		MOVWF	WrkR3
+		CALL	Proc1
+
+; 41
+		MOVLW	B'11111100'
+		MOVWF	WrkR0
+		CALL	Proc1
+
+		MOVLW	.49-.42
+		MOVWF	temp
+Fill1_42:
+		CALL	RL_Regs0_1
+		DECFSZ	temp,f
+		GOTO	Fill1_42
+; 49
+		MOVLW	B'11111111'
+		MOVWF	WrkR1
+		MOVLW	B'11111100'
+		MOVWF	WrkR2
+		CALL	Proc1
+
+; 50
+		MOVLW	B'11110011'
+		MOVWF	WrkR2
+		CALL	Proc1
+
+; 51
+		MOVLW	B'11001111'
+		MOVWF	WrkR2
+		CALL	Proc1
+
+; 52
+		MOVLW	B'00111111'
+		MOVWF	WrkR2
+		CALL	Proc1
+
+; 53
+		MOVLW	B'11111100'
+		MOVWF	WrkR0
+		CALL	Proc1
+
+		MOVLW	.61-.54
+		MOVWF	temp
+Fill1_54:
+		CALL	RL_Regs0_1
+		DECFSZ	temp,f
+		GOTO	Fill1_54
+
+; page 04
+; 01
+		MOVLW	B'11111111'
+		MOVWF	WrkR1
+		MOVLW	B'00111100'
+		MOVWF	WrkR2
+		CALL	Proc1
+
+; 02
+		MOVLW	B'00110011'
+		MOVWF	WrkR2
+		CALL	Proc1
+
+; 03
+		MOVLW	B'00001111'
+		MOVWF	WrkR2
+		CALL	Proc1
+
+; 04
+		MOVLW	B'11111100'
+		MOVWF	WrkR0
+		CALL	Proc1
+
+		MOVLW	.12-.05
+		MOVWF	temp
+Fill4_05:
+		CALL	RL_Regs0_1
+		DECFSZ	temp,f
+		GOTO	Fill4_05
+
+; 12
+		MOVLW	B'11111111'
+		MOVWF	WrkR1
+		MOVLW	B'00001100'
+		MOVWF	WrkR2
+		CALL	Proc1
+
+; 13
+		MOVLW	B'11111100'
+		MOVWF	WrkR0
+		MOVLW	B'00000011'
+		MOVWF	WrkR2
+		CALL	Proc1
+
+		MOVLW	.21-.14
+		MOVWF	temp
+Fill4_14:
+		CALL	RL_Regs0_1
+		DECFSZ	temp,f
+		GOTO	Fill4_14
+
+; 21
+		MOVLW	B'11111111'
+		MOVWF	WrkR1
+		MOVLW	B'00000000'
+		MOVWF	WrkR2
+		CALL	Proc1
+
+; 22
+		MOVLW	B'11111100'
+		MOVWF	WrkR0
+		CALL	Proc1
+
+		MOVLW	.29-.23
+		MOVWF	temp
+Fill4_23:
+		CALL	RL_Regs0_1
+		DECFSZ	temp,f
+		GOTO	Fill4_23
+
+; 29
+		MOVLW	B'11111100'
+		MOVWF	WrkR0
+		MOVLW	B'00111111'
+		MOVWF	WrkR1
+		CALL	Proc1
+
+		MOVLW	.33-.30
+		MOVWF	temp
+Fill4_30:
+		CALL	RL_Reg0
+		DECFSZ	temp,f
+		GOTO	Fill4_30
+
+; 33
+		MOVLW	B'11111111'
+		MOVWF	WrkR0
+		MOVLW	B'00111100'
+		MOVWF	WrkR1
+		CALL	Proc1
+
+; 34
+		MOVLW	B'00110011'
+		MOVWF	WrkR1
+		CALL	Proc1
+
+; 35
+		MOVLW	B'11111100'
+		MOVWF	WrkR0
+		MOVLW	B'00001111'
+		MOVWF	WrkR1
+		CALL	Proc1
+
+; 36
+		CALL	RL_Reg0
+; 37
+		CALL	RL_Reg0
+; 38
+		CALL	RL_Reg0
+
+; 39
+		MOVLW	B'11111111'
+		MOVWF	WrkR0
+		MOVLW	B'00001100'
+		MOVWF	WrkR1
+		CALL	Proc1
+
+; 40
+		MOVLW	B'11111111'
+		MOVWF	WrkR0
+		MOVLW	B'00000011'
+		MOVWF	WrkR1
+		CALL	Proc1
+; 41
+		MOVLW	B'11111100'
+		MOVWF	WrkR0
+		CALL	Proc1
+; 42
+		CALL	RL_Reg0
+
+; 43
+		CALL	RL_Reg0
+; 44
+		CALL	RL_Reg0
+
+; 45
+		MOVLW	B'11111111'
+		MOVWF	WrkR0
+		MOVLW	B'00000000'
+		MOVWF	WrkR1
+		CALL	Proc1
+
+; 46
+		MOVLW	B'11111100'
+		MOVWF	WrkR0
+		CALL	Proc1
+
+; 47
+		CALL	RL_Reg0
+; 48
+		CALL	RL_Reg0
+; 49
+		CALL	RL_Reg0
+
+; 50
+		MOVLW	B'00111100'
+		MOVWF	WrkR0
+		CALL	Proc1
+
+; 51
+		MOVLW	B'00110011'
+		MOVWF	WrkR0
+		CALL	Proc1
+
+; 52
+		MOVLW	B'00001111'
+		MOVWF	WrkR0
+		CALL	Proc1
+
+; 53
+		MOVLW	B'00001100'
+		MOVWF	WrkR0
+		CALL	Proc1
+
+; 54
+		MOVLW	B'00000011'
+		MOVWF	WrkR0
+		CALL	Proc1
+
+; 55
+		MOVLW	B'00000000'
+		MOVWF	WrkR0
+		MOVLW	.6+.44
+		CALL	Proc
+; page 05
+; 45
+		MOVLW	B'00100000'
+		MOVWF	WrkR5
+		CALL	Proc2
+
+; 47
+		MOVLW	B'01000000'
+		MOVWF	WrkR5
+		CALL	Proc2
+
+; 49
+		MOVLW	B'10000000'
+		MOVWF	WrkR5
+		CALL	Proc2
+
+; 51
+		MOVLW	B'00100000'
+		MOVWF	WrkR5
+		CALL	Proc2
+
+; 53
+		MOVLW	B'01000000'
+		MOVWF	WrkR5
+		CALL	Proc2
+
+; 55
+		MOVLW	B'10000000'
+		MOVWF	WrkR5
+		CALL	Proc2
+
+; 57
+		MOVLW	B'00100000'
+		MOVWF	WrkR5
+		CALL	Proc2
+
+; 59
+		MOVLW	B'01000000'
+		MOVWF	WrkR5
+		CALL	Proc2
+
+; page 06
+; 01
+		MOVLW	B'10000000'
+		MOVWF	WrkR5
+		CALL	Proc2
+
+; 03
+		MOVLW	B'00100000'
+		MOVWF	WrkR5
+		CALL	Proc2
+
+; 05
+		MOVLW	B'01100000'
+		MOVWF	WrkR5
+		CALL	Proc2
+
+; 07
+		MOVLW	B'11100000'
+		MOVWF	WrkR5
+		CALL	Proc2
+
+; 09
+		MOVLW	B'00000001'
+		MOVWF	WrkR4
+		CALL	Proc2
+
+; 11
+		MOVLW	B'00000011'
+		MOVWF	WrkR4
+		CALL	Proc2
+
+; 13
+		MOVLW	B'00000111'
+		MOVWF	WrkR4
+		CALL	Proc2
+
+; 15
+		MOVLW	B'00001111'
+		MOVWF	WrkR4
+		CALL	Proc2
+
+; 17
+		MOVLW	B'00011111'
+		MOVWF	WrkR4
+		CALL	Proc2
+
+; 19
+		MOVLW	B'00111111'
+		MOVWF	WrkR4
+		CALL	Proc2
+
+; 21
+		MOVLW	B'01111111'
+		MOVWF	WrkR4
+		CALL	Proc2
+
+; 23
+		MOVLW	B'11111111'
+		MOVWF	WrkR4
+		CALL	Proc2
+
+; 25
+		MOVLW	B'11100001'
+		MOVWF	WrkR5
+		CALL	Proc2
+
+; 27
+		MOVLW	B'11100011'
+		MOVWF	WrkR5
+		CALL	Proc2
+
+; 29
+		MOVLW	B'11100111'
+		MOVWF	WrkR5
+		CALL	Proc2
+
+; 31
+		MOVLW	B'11101111'
+		MOVWF	WrkR5
+		CALL	Proc2
+
+; 33
+		MOVLW	B'11111111'
+		MOVWF	WrkR5
+		MOVLW	.64-.33
+		CALL	Proc
+
+; page 07
+; 04
+		MOVLW	B'00000001'
+		MOVWF	WrkR0
+		CALL	Proc1
+; 05
+		MOVLW	.35-.05
+		MOVWF	temp
+Fill7_05:
+		CALL	RL_Regs0_3F1
+		DECFSZ	temp,f
+		GOTO	Fill7_05
+; 35
+		CALL	RL_Regs0_3F1
+; 36
+		MOVLW	.65-.35
+		CALL	Proc
+; page 08
+
+		GOTO	Begin0
+
+;--------------------------------------------------------------------
+RL_Regs0_3F1:
+		GOTO	RL03
+		
+;--------------------------------------------------------------------
+RL_Reg0:
+; shift left reg 0 for 2 bits
+		CALL	RL00
+RL00:		BSF	STATUS,C
+		RLF	WrkR0,f
+		GOTO	Proc1
+
+;--------------------------------------------------------------------
+RL_Regs0_1:
+; shift left regs 0..1 for 2 bits
+		CALL	RL01
+RL01:		BSF	STATUS,C
+		RLF	WrkR0,f
+		RLF	WrkR1,f
+		GOTO	Proc1
+
+;--------------------------------------------------------------------
+RL_Regs0_2:
+; shift left regs 0..2 for 2 bits
+		CALL	RL02
+RL02:		BSF	STATUS,C
+		RLF	WrkR0,f
+		RLF	WrkR1,f
+		RLF	WrkR2,f
+		GOTO	Proc1
+
+;--------------------------------------------------------------------
+RL_Regs0_3:
+; shift left regs 0..3 for 2 bits
+		CALL	RL03
+RL03:		BSF	STATUS,C
+		RLF	WrkR0,f
+		RLF	WrkR1,f
+		RLF	WrkR2,f
+		RLF	WrkR3,f
+		GOTO	Proc1
+
+;--------------------------------------------------------------------
+Proc1:
+		MOVLW	.1
+Proc:
+		MOVWF	DelayValue
+		CALL	UpdateOutput
+		CALL	Delay
+		RETURN
+
+Proc2:
+		MOVLW	.2
+		GOTO	Proc
+;--------------------------------------------------------------------
+UpdateOutput:
+#if DEBUG
+		RETURN
+#endif
+; 
+		MOVLW	(1<<_EnableSelect)^0xFF
+		MOVWF	PORTA		; deselect registers
+
+; set data for reg0
+		MOVF	WrkR0,w
+;		BTFSC	PORTA,_Inversion
+;		XORLW	0xFF
+		MOVWF	PORTB
+; enable register0
+		MOVLW	0x00
+		MOVWF	RAMportA
+		MOVWF	PORTA
+; select register0
+		MOVLW	1<<_EnableSelect
+		IORWF	RAMportA,w
+		MOVWF	PORTA
+		
+; deselect registers
+		MOVLW	(1<<_EnableSelect)^0xFF
+		ANDWF	RAMportA,w
+		MOVWF	PORTA
+
+; set data for reg1
+		MOVF	WrkR1,w
+;		BTFSC	PORTA,_Inversion
+;		XORLW	0xFF
+		MOVWF	PORTB
+; enable register1
+		MOVLW	0x01
+		MOVWF	RAMportA
+		MOVWF	PORTA
+; select register1
+		MOVLW	1<<_EnableSelect
+		IORWF	RAMportA,w
+		MOVWF	PORTA
+; deselect registers
+		MOVLW	(1<<_EnableSelect)^0xFF
+		ANDWF	RAMportA,w
+		MOVWF	PORTA
+
+; set data for reg2
+		MOVF	WrkR2,w
+;		BTFSC	PORTA,_Inversion
+;		XORLW	0xFF
+		MOVWF	PORTB
+; enable register2
+		MOVLW	0x02
+		MOVWF	RAMportA
+		MOVWF	PORTA
+; select register2
+		MOVLW	1<<_EnableSelect
+		IORWF	RAMportA,w
+		MOVWF	PORTA
+; deselect registers
+		MOVLW	(1<<_EnableSelect)^0xFF
+		ANDWF	RAMportA,w
+		MOVWF	PORTA
+
+; set data for reg3
+		MOVF	WrkR3,w
+;		BTFSC	PORTA,_Inversion
+;		XORLW	0xFF
+		MOVWF	PORTB
+; enable register3
+		MOVLW	0x03
+		MOVWF	RAMportA
+		MOVWF	PORTA
+; select register3
+		MOVLW	1<<_EnableSelect
+		IORWF	RAMportA,w
+		MOVWF	PORTA
+; deselect registers
+		MOVLW	(1<<_EnableSelect)^0xFF
+		ANDWF	RAMportA,w
+		MOVWF	PORTA
+
+; set data for reg4
+		MOVF	WrkR4,w
+;		BTFSC	PORTA,_Inversion
+;		XORLW	0xFF
+		MOVWF	PORTB
+; enable register4
+		MOVLW	0x04
+		MOVWF	RAMportA
+		MOVWF	PORTA
+; select register4
+		MOVLW	1<<_EnableSelect
+		IORWF	RAMportA,w
+		MOVWF	PORTA
+; deselect registers
+		MOVLW	(1<<_EnableSelect)^0xFF
+		ANDWF	RAMportA,w
+		MOVWF	PORTA
+
+; set data for reg5
+		MOVF	WrkR5,w
+;		BTFSC	PORTA,_Inversion
+;		XORLW	0xFF
+		MOVWF	PORTB
+; enable register5
+		MOVLW	0x05
+		MOVWF	RAMportA
+		MOVWF	PORTA
+; select register5
+		MOVLW	1<<_EnableSelect
+		IORWF	RAMportA,w
+		MOVWF	PORTA
+; deselect registers
+		MOVLW	(1<<_EnableSelect)^0xFF
+		ANDWF	RAMportA,w
+		MOVWF	PORTA
+
+		RETURN
+		
+;--------------------------------------------------------------------
+Init:
+; Initialize variables
+		RETURN
+
+;--------------------------------------------------------------------
+PowerOnInit:
+; Set Page 0
+;		BCF	STATUS,RP0	; this seems to be unnecessary
+
+; Set Bank 1 (80h -ffh)
+		BSF	STATUS,RP0
+		MOVLW	_Init_A
+		MOVWF	PORTA		; Set data direction for PORTA
+		MOVLW	_Init_B
+		MOVWF	PORTB		; Set data direction for PORTB
+		BCF	STATUS,RP0
+
+; set prescaler to WDT, set 1:128 prescaler rate
+; 
+		CLRWDT
+		CLRF	TMR0
+		MOVLW	B'1000000'|(1<<PSA)+(1<<PS0)+(1<<PS1)+(1<<PS2)
+		MOVLW	OPTION_REG
+		CLRF	PORTA		; 
+		CLRF	PORTB		; turn off everything
+		RETURN
+
+;--------------------------------------------------------------------
+Delay:
+#if !DEBUG
+; Delay nn*100ms
+		MOVF	DelayValue,w
+		MOVWF	DelayVal
+DelayS1:
+; Delay100ms
+		MOVLW	.100
+		MOVWF	DelayInt
+DelayS2:
+		MOVLW	.100
+		MOVWF	temp
+Delay100ms01:
+		GOTO	$+1
+		GOTO	$+1
+		GOTO	$+1
+		NOP
+		DECFSZ	temp,f
+		GOTO	Delay100ms01	; 10mks for one cycle
+
+		DECFSZ	DelayInt,f
+		GOTO	DelayS2
+
+		DECFSZ	DelayVal,f
+		GOTO	DelayS1
+#endif
+		RETURN
+
+;--------------------------------------------------------------------
+		END
+

@@ -1,0 +1,62 @@
+; PIC16C622A
+; 20..7Fh
+Channel			EQU	0x20	; 00..02
+; port mirror variables 
+RAMportA		EQU	0x21	; Memory register for PortA
+RAMportB		EQU	0x22	; Memory register for PortB
+temp			EQU	0x23
+
+DATA00			EQU	0x24
+DATA01			EQU	0x25
+DATA02			EQU	0x26
+
+Offset			EQU	0x27
+
+Flag			EQU	0x28
+_Parity			EQU	0x0	; do not change
+_Exit			EQU	0x1
+_ToneGen		EQU	0x2
+_CheckDigitTimeout	EQU	0x3
+_CheckFor8		EQU	0x4
+
+DelayTemp1		EQU	0x29
+DelayTemp2		EQU	0x2A
+
+TempChar		EQU	0x2B
+RX_TempChar		EQU	0x2C	
+
+; communication variables
+PacketNumberW		EQU	0x2D
+PacketNumberR		EQU	0x2E
+ChecksumW		EQU	0x2F
+ChecksumR		EQU	0x30
+
+TimeoutG		EQU	0x31
+TimeoutH		EQU	0x32
+TimeoutL		EQU	0x33
+
+TxData			EQU	0x34
+
+KeepW			EQU	0x35
+State			EQU	0x36
+
+ElapsedTimeH		EQU	0x37
+ElapsedTimeL		EQU	0x38
+ElapsedTimeG		EQU	0x39
+
+TempCount		EQU	0x3A
+CurrentDigit		EQU	0x3B
+DigitsCounter		EQU	0x3C
+WaitCounter		EQU	0x3D
+
+FlashCountH		EQU	0x3E
+FlashCountL		EQU	0x3F
+
+NumberBuffer		EQU	0x40
+; for 7+3 digits
+_NumberBufferLength	EQU	D'10'	; do not change
+
+#if PIC16F877
+RAMportC		EQU	0x4A
+#endif
+

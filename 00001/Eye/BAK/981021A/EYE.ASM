@@ -1,0 +1,1265 @@
+; Date: 04-Oct-1998 18:30 Rev. A
+;------------------- Project 'EYE' --------------------
+; F=floating
+; RC=On, WDT=OFF
+
+		TITLE	"Project 'EYE'"
+		LIST P=16F84
+
+		INCLUDE	"PicReg.equ"
+		INCLUDE	"Ram.asm"
+		INCLUDE	"Pins.asm"
+		INCLUDE "Const.asm"
+
+		ORG	0000h
+
+		GOTO	Start		; 0000
+		NOP			; 0001
+		NOP			; 0002
+		NOP			; 0003
+		GOTO	IntHandle	; 0004
+
+;----------------- Initialization on power-on -------------------
+PowerOnInit:
+; Set Bank 0 (00h-7fh)
+		BCF	STATUS,RP1
+		BCF	STATUS,RP0
+
+; Set Bank 1 (80h -ffh)
+		BSF	STATUS,RP0
+		MOVLW	_Init_A
+		MOVWF	TRISA		;Set data direction for Port_A
+		MOVLW	_Init_B
+		MOVWF	TRISB		;Set data direction for Port_B
+		BCF	STATUS,RP0
+		CLRF	Port_B		;turn off LEDs
+		CLRF	PrescalerValue
+		BSF	Flag1,_RememberInitial
+		RETURN
+
+Start:
+; goto aaa
+		CALL	PowerOnInit
+		CALL	InitResultsOnReset
+;aa:
+; CALL Debug
+; goto aa
+		CALL	SelfTest
+
+		CALL	SetInterruptValues
+		CALL	PrepareForInterrupts
+
+		MOVLW	_Init
+		CALL	SetState
+Begin:
+	 	CALL	Branch
+		GOTO	Begin
+
+;-------------- Interrupts Handle -------------------
+IntHandle:
+; Disable Interrupts
+		BCF	INTCON,GIE	; Disable all interrupts
+
+; Keep WREG and STATUS register
+		MOVWF	KeepW
+		MOVF	STATUS,w
+		MOVWF	KeepSTATUS
+
+		BTFSC	INTCON,RTI_Flag	;	1 if timer overflow
+		CALL	HandleIntTimerOverflow
+
+; Check if finished
+		BTFSC	INTCON,INT_Flag	;	1 if interrupt on RB0
+		CALL	HandleIntFinished
+
+; Check if key pressed
+		BTFSC	INTCON,RBI_Flag	;	1 if interrupt on RB7
+		CALL	HandleIntKey
+IntRet:
+		MOVF	KeepSTATUS,w
+		MOVWF	STATUS
+		SWAPF	KeepW,f		; restore WREG
+		SWAPF	KeepW,w
+		RETFIE
+HandleIntFinished:
+; Prepare Results
+		MOVF	TMR0,w		; keep timer value in WREG
+		CLRF	TMR0
+
+		BCF	Flag1,_DataIsReady
+; Set Finish Flag
+		BSF	MeasureFlag,_Finished		
+		MOVWF	ChargeCounterL	; Get timer value
+; Discharge capacitor right here right now
+		BCF	RAMportA,_SetVoltage	; set low voltage (discharge)
+		CALL	UpdatePortA
+LH2L:
+		CLRF	TMR0
+		BTFSC	Port6,_GetVoltage
+		GOTO	LH2L			; if not discharged yet (this should be much faster than charge process)
+
+; Check for Measure Stop Flag
+		BTFSS	MeasureFlag,_HaltRequest
+		GOTO	HIntF1
+; Set Confirmation flag
+		BSF	MeasureFlag,_HaltConfirm
+		GOTO	WRM1	; exit
+
+HIntF1:
+; Get Raw Measured Values
+		MOVF	ChargeCounterL,w
+		MOVWF	MeasureL
+		MOVF	ChargeCounterH,w
+		MOVWF	MeasureH
+		BSF	Flag1,_DataIsReady
+WRM1:
+		INCF	MeasureCount,f
+; Clear interrupt flag
+		BCF	INTCON,INT_Flag	;	for RB0
+; Clear variables and timer
+		CLRF	ChargeCounterH
+		CLRF	TMR0
+		BSF	RAMportA,_SetVoltage	; set high voltage
+		CALL	UpdatePortA
+		RETURN
+HandleIntTimerOverflow:
+; LevelLow2High
+		MOVF	ChargeCounterH,w
+		ADDLW	1
+		BTFSC	STATUS,C
+		GOTO	IntResultOverflowError
+		MOVWF	ChargeCounterH
+; Clear timer interrupt flag
+		BCF	INTCON,RTI_Flag
+		BSF	RAMportA,_SetVoltage	; set high voltage
+		CALL	UpdatePortA
+		RETURN
+IntResultOverflowError:
+; Set Error Flag
+		BSF	MeasureFlag,_CriticalError
+		MOVLW	_MeasureError
+		GOTO	CriticalError
+HandleIntKey:
+; Clear keyb interrupt flag
+		BCF	INTCON,RBI_Flag
+		RETURN
+		
+;------------------- Disable Interrupts -----------------------
+DisableInterrupts:
+		CLRF	INTCON
+		MOVF	INTCON,f		; check for zero
+		BTFSS	STATUS,Z
+		GOTO	DisableInterrupts
+		RETURN
+
+SetInterruptValues:
+		BCF	INTCON,GIE	;Disable interrupts
+		CLRWDT
+		BSF	STATUS,RP0	; Bank 1
+; OPTION reg:
+; bit 7 - PORTB Pull-up Enable bit (1 - pull-ups are disabled)
+; bit 6 - INTEDG - Interrrupt Edge Select Bit
+;  1 = Interrupt on rising edge of RB0/INT
+;  0 = Interrupt on falling edge of RB0/INT
+; bit 5 T0CS: TMR0 Clock Source Select bit
+;  1 = Transition on RA4/T0CKI pin
+;  0 = Internal Instruction cycle clock (CLKOUT)
+; bits 0,1,2 - Set prescaler 1:2 for TMR0
+
+		MOVLW	B'11000000'
+		IORWF	PrescalerValue,w
+		MOVWF	OPTIONREG
+		BCF	STATUS,RP0	; Bank 0
+		BCF	INTCON,INT_Flag	; Clear int flag
+		BCF	INTCON,RTI_Flag	; Clear timer interrupt flag
+		RETURN
+
+EnableInterrupts:
+; Set GIE - Global interrupt Enable bit
+; Set T0IE - TMR0 overflow Interrupt Enable bit
+; Set INTE - RB0/INT Interrupt Enable bit
+		MOVLW	B'10110000'
+		MOVWF	INTCON
+		RETURN
+
+EnableKeyboardInterrupt:
+; Set GIE - Global interrupt Enable bit
+; Set T0IE - TMR0 overflow Interrupt Enable bit
+; Set INTE - RB0/INT Interrupt Enable bit
+		MOVLW	B'10001000'
+		MOVWF	INTCON
+		RETURN
+
+;----------- Set device to enable interrupts to be done automatically -----------
+PrepareForInterrupts:
+		CALL	DisableInterrupts	; for the case
+		BCF	MeasureFlag,_HaltRequest	;
+		BCF	MeasureFlag,_HaltConfirm	;
+		BCF	MeasureFlag,_EdgeSelect	; int. on rising edge
+;Clear Finish Flag
+		BCF	MeasureFlag,_Finished		
+; Make first measure cycle (charge/discharge) manually
+		BSF	RAMportA,_SetVoltage	; set high voltage (let it charge)
+		CALL	UpdatePortA
+PI1:
+		BTFSS	Port6,_GetVoltage
+		GOTO	PI1			; if not charged yet
+
+		BCF	RAMportA,_SetVoltage	; set low voltage (discharge)
+		CALL	UpdatePortA
+PI2:
+		BTFSC	Port6,_GetVoltage
+		GOTO	PI2			; if not discharged yet (this should be much faster than charge process)
+
+		CLRF	ChargeCounterH
+		CLRF	ChargeCounterL
+; Prepare to go
+		BCF	INTCON,INT_Flag	; Clear int flag
+		BCF	INTCON,RTI_Flag	; Clear timer interrupt flag
+		CALL	EnableInterrupts
+		BSF	RAMportA,_SetVoltage	; set high voltage
+		CALL	UpdatePortA
+		CLRF	TMR0
+		RETURN
+		
+InitResultsOnReset:
+		CALL	DisableInterrupts
+		CLRF	ResultH
+		CLRF	ResultL
+		CLRF	MeasureH
+		CLRF	MeasureL
+		BCF	MeasureFlag,_GetRawValues
+		RETURN
+InitResults:
+		CLRF	MeasureH
+		CLRF	MeasureL
+		RETURN
+
+;-------------- Branch - go to specified state ---------------------
+Branch:
+		MOVLW	_MaxNumberOfStates+1	;number of states
+		SUBWF	State,w			;W:=State-nn
+		BTFSC	STATUS,C
+		GOTO	BranchError		;C=0 if (-)
+		MOVF	State,w
+		MOVWF	Offset
+
+		MOVLW	LOW Branch_Table1	;
+		ADDWF	Offset,1		; Offset is [00..10h]
+		MOVLW	HIGH Branch_Table1
+		BTFSC	STATUS,C
+		ADDLW	1
+		MOVWF	PCLATH
+		MOVF	Offset,w		
+		MOVWF	PCL			; load computed offset in PCL
+BranchError:
+		MOVLW	_StateError
+		GOTO	CriticalError
+Branch_Table1:
+
+_Init			EQU	0
+			GOTO	Init			;0
+_Measure		EQU	1
+			GOTO	Measure			;1
+_CalculateResults	EQU	2
+			GOTO	CalculateResults	;2
+_DisplayResults		EQU	3
+			GOTO	DisplayResults		;3
+_DisplayResults1	EQU	4
+			GOTO	DisplayResults1		;4
+_Sleep			EQU	5
+			GOTO	SleepMode			;5
+_MaxNumberOfStates	EQU	5
+;Set the state specified in W register
+SetState:
+		MOVWF	State
+		RETURN
+
+;------------------ Hardware self-test ----------------------
+SelfTest:
+		CALL	SetTestTimeout
+;discharge test
+		CALL	ClearElapsedTime
+		CALL	ClearTimeToDischarge
+		BCF	RAMportA,_SetVoltage
+		CALL	UpdatePortA
+SelfTest1:	BTFSS	Port6,_GetVoltage
+		GOTO	SelfTest2	;Ok, continue
+		CALL	IncDischargeCounter
+		CALL	IncElapsedTime
+		CALL	TimeoutCheck
+		BTFSS	STATUS,Z
+		GOTO	SelfTest1
+;DischargeCounter overflow - error
+		MOVLW	_DischargeCounterOverflow
+		GOTO	CriticalError
+SelfTest2:
+;charge test
+		CALL	ClearElapsedTime
+		BSF	RAMportA,_SetVoltage
+		CALL	UpdatePortA
+SelfTest3:	BTFSC	Port6,_GetVoltage
+		GOTO	SelfTest4	;Ok, continue
+		CALL	IncElapsedTime
+		CALL	TimeoutCheck
+		BTFSS	STATUS,Z
+		GOTO	SelfTest3
+;ChargeCounter overflow - error
+		MOVLW	_ChargeCounterOverflow
+		GOTO	CriticalError
+SelfTest4:
+;--------- Get delay value based on clock frequency ------------
+;Discharge Capacitor
+		BCF	RAMportA,_SetVoltage	;set low voltage
+		CALL	UpdatePortA
+SelfTest5:
+		BTFSC	Port6,_GetVoltage
+		GOTO	SelfTest5
+;if discharge completed
+;Set Charge Voltage
+		CALL	ClearTimeToCharge
+		BSF	RAMportA,_SetVoltage
+		CALL	UpdatePortA
+ST_WaitForCharge:
+		BTFSS	Port6,_GetVoltage
+		GOTO	ST_NotChargedYet
+;Charged
+		RETURN		
+ST_NotChargedYet:
+		INCFSZ	TimeToChargeL,f
+		GOTO	ST_WaitForCharge
+		INCFSZ	TimeToChargeH,f
+		GOTO	ST_WaitForCharge
+		GOTO	ChargeError
+ChargeError:
+		MOVLW	_ChargeCounterOverflow
+		GOTO	CriticalError
+ClearTimeToCharge:
+		CLRF	TimeToChargeL
+		CLRF	TimeToChargeH
+		RETURN
+ClearTimeToDischarge:
+		CLRF	TimeToDischargeL
+		CLRF	TimeToDischargeH
+		RETURN
+IncDischargeCounter:
+		INCFSZ	TimeToDischargeL,f
+		GOTO	IncDischargeCounter0
+		INCFSZ	TimeToDischargeH,f
+		GOTO	IncDischargeCounter0
+		RETURN		
+IncDischargeCounter0:
+		RETURN
+
+CriticalError:
+		CALL	DisableInterrupts
+		GOTO	DisplayError
+DisplayError:
+		MOVWF	ErrorCode
+		BSF	RAMportA,_SelectHighSeg	; Deselect higher digit
+		CALL	UpdatePortA
+DisplayError1:
+		MOVLW	0Eh			;'E' symbol
+		MOVWF	Offset
+		CALL	LED1
+		MOVWF	LED_Digit
+		BSF	RAMportA,_SelectLowSeg	; Deselect lower digit
+		CALL	UpdatePortA
+		CALL	LED_OutDigit
+		BCF	RAMportA,_SelectHighSeg	; Select higher digit
+		CALL	UpdatePortA
+
+		MOVF	ErrorCode,w
+		MOVWF	Offset
+		CALL	LED1
+		MOVWF	LED_Digit
+		BSF	RAMportA,_SelectHighSeg	; Deselect higher digit
+		CALL	UpdatePortA
+		CALL	LED_OutDigit
+		BCF	RAMportA,_SelectLowSeg	; Select lower digit
+		CALL	UpdatePortA
+ 		GOTO	DisplayError1
+
+;------------------ Init -------------------------
+;Clear/set variables
+Init:
+		CALL	ClearElapsedTime
+		CALL	LED_Init
+		MOVLW	_Measure
+		CALL	SetState
+;		CALL	ClearChargeCounter
+;		CALL	ClearDischargeCounter
+		RETURN
+
+;DischargeCounter overflow - error
+DischargeError:
+		MOVLW	_DischargeCounterOverflow
+		GOTO	CriticalError
+
+;--------------------- Measure charge time ----------------------
+Measure:
+;		CALL	CR_GetChargeValue
+
+		MOVLW	_CalculateResults
+		CALL	SetState
+		RETURN
+MeasureError:
+		MOVLW	_MeasureErrorOnRise
+		GOTO	CriticalError
+
+;------------------ Calculate Results --------------------
+CalculateResults:
+;		CALL	CR_GetChargeValue	; Result: ChargeCounterH,L
+
+		CLRF	MeasureCount		; clear counter
+CR000:
+		CALL	GetData
+; Remember zero (initial) value (suppose sensor has not been touched)
+		MOVF	MeasureCount,w
+		SUBLW	_WarmUpCount
+		BTFSC	STATUS,C
+		GOTO	CR000		; continue measuring (warming up)
+
+;------ Store 'calm' value to InitialResult --------
+		BTFSS	Flag1,_RememberInitial
+		GOTO	SkipInitial
+		BCF	Flag1,_RememberInitial
+		MOVF	ResultL,w
+		MOVWF	InitialResultL
+		MOVF	ResultH,w
+		MOVWF	InitialResultH
+SkipInitial:
+		MOVF	ResultL,w
+		MOVWF	MaximumL
+		MOVF	ResultH,w
+		MOVWF	MaximumH
+;aaa:
+; movlw 001h
+; movwf InitialResultH
+; movlw 05Bh
+; movwf InitialResultL
+; movlw 001h
+; movwf MaximumH
+; movlw 05B
+; movwf MaximumL
+
+; movlw 001h
+; movwf ResultH
+; movlw 05Bh
+; movwf ResultL
+
+
+		BCF	Flag1,_RealMeasureIsOK
+FindMax:
+;---- Wait for real measured value (find a maximum) ----
+		CALL	GetData		; get Result (current measure)
+; Check if Result=InitialValue & _RealMeasureIsOk Flag is set
+; Finished measure then
+		BTFSS	Flag1,_RealMeasureIsOK
+		GOTO	FindMax1
+		MOVF	InitialResultH,W	;
+		SUBWF	ResultH,w		;
+		BTFSS	STATUS,Z
+		GOTO	FindMax1
+		MOVF	InitialResultL,W	;
+		SUBWF	ResultL,w		;
+		BTFSS	STATUS,Z
+		GOTO	FindMax1
+		GOTO	MeasureFinished
+FindMax1:
+; Compare higher bytes
+		MOVF	MaximumH,W		;
+		SUBWF	ResultH,w		;
+		BTFSS	STATUS,Z
+		GOTO	MCmpr_notz
+; Compare lower bytes if zero
+		MOVF	MaximumL,W		;
+		SUBWF	ResultL,w		;W:=ChargeCounterL-nn
+		BTFSC	STATUS,Z
+		GOTO	EndOfCompare	; nothing to do if values are equal
+MCmpr_notz:
+		BTFSS	STATUS,C		;C=0 of (-)
+		GOTO	ResultIsLess
+;If Result>Maximum then
+		MOVF	ResultL,w
+		MOVWF	MaximumL
+		MOVF	ResultH,w
+		MOVWF	MaximumH
+		GOTO	EndOfCompare
+ResultIsLess:
+; Do nothing
+EndOfCompare:
+		
+
+; check Maximum (it should be > InitialResult for at least 6.25% [1/16])
+; Maximum should be >=InitialResult at this point
+
+		MOVF	InitialResultH,w
+		MOVWF	TempH
+		MOVF	InitialResultL,w
+		MOVWF	TempL
+;Temp=InitialResult >>4
+		SWAPF	TempL,f
+		MOVLW	0Fh
+		ANDWF	TempL,f
+		SWAPF	TempH,w
+		ANDLW	0F0h
+		IORWF	TempL,f
+		SWAPF	TempH,w
+		ANDLW	0Fh
+		MOVWF	TempH
+;Temp=Temp+InitialResult
+		MOVF	InitialResultL,w
+		ADDWF	TempL,f
+		BTFSC	STATUS,C
+		INCF	TempH,f
+		MOVF	InitialResultH,w
+		ADDWF	TempH,f
+;----- Check if Maximum > Temp
+; Compare higher bytes
+		MOVF	MaximumH,W		;
+		SUBWF	TempH,w		;
+		BTFSS	STATUS,Z
+		GOTO	MCmpr_notz1
+; Compare lower bytes if zero
+		MOVF	MaximumL,W		;
+		SUBWF	TempL,w		;
+		BTFSC	STATUS,Z
+		GOTO	EndOfCompare1	; nothing to do if values are equal
+MCmpr_notz1:
+		BTFSC	STATUS,C		;C=0 of (-)
+		GOTO	ResultIsLess1
+;If Temp<Maximum then
+		BSF	Flag1,_RealMeasureIsOK
+	GOTO	MeasureFinished
+		GOTO	EndOfCompare
+ResultIsLess1:
+; Do nothing
+EndOfCompare1:
+
+;		GOTO	FindMax
+				
+MeasureFinished:
+		MOVF	InitialResultL,w	; Maximum-InitialResult->Result
+		SUBWF	MaximumL,w
+		BTFSS	STATUS,C
+		DECF	MaximumH,f
+		MOVWF	ResultL
+		MOVF	InitialResultH,w
+		SUBWF	MaximumH,w
+		MOVWF	ResultH
+
+;Convert Result (Low byte) to BCD [00.99]
+
+		MOVF	ResultL,w
+		CALL	Bin2BCD
+		MOVF	BCD_Result,w
+		MOVWF	ResultH
+		MOVWF	ResultL
+
+		CALL	SetLEDTimeoutCH
+		CALL	ClearElapsedTime
+		MOVLW	_DisplayResults
+		CALL	SetState
+		BCF	MeasureFlag,_ButtonPressed	; Reset button pressed flag
+		BCF	ButtonFlag,_ButtonDefinetlyPressed
+		RETURN
+
+;--------------------------------------------------------------
+GetData:
+;----------- Get NN measures and calculate average result---------
+		MOVLW	.16
+		MOVWF	TempCount
+
+		CLRF	SumH
+		CLRF	SumL
+CR1:
+		BTFSS	Flag1,_DataIsReady	; 
+		GOTO	CR1
+		MOVF	MeasureL,w
+		ADDWF	SumL,f
+		BTFSC	STATUS,C
+		INCF	SumH,f
+		MOVF	MeasureH,w
+		ADDWF	SumH,f
+
+		MOVF	MeasureCount,w
+		MOVWF	MeasureCountTemp
+; Wait for Next measure to complete
+CR1a:
+		MOVF	MeasureCountTemp,w
+		SUBWF	MeasureCount,w
+		BTFSC	STATUS,Z
+		GOTO	CR1a			; still waiting...
+
+		MOVF	MeasureCount,w		; remember new value of MeasureCount
+		MOVWF	MeasureCountTemp
+
+		DECFSZ	TempCount,f
+		GOTO	CR1
+
+; Calculate Sum=Sum/.16
+		RRF	SumL,f
+		BCF	SumL,7
+		RRF	SumH,f
+		BTFSC	STATUS,C
+		BSF	SumL,7
+		BCF	SumH,7
+
+		RRF	SumL,f
+		BCF	SumL,7
+		RRF	SumH,f
+		BTFSC	STATUS,C
+		BSF	SumL,7
+		BCF	SumH,7
+
+		RRF	SumL,f
+		BCF	SumL,7
+		RRF	SumH,f
+		BTFSC	STATUS,C
+		BSF	SumL,7
+		BCF	SumH,7
+
+		RRF	SumL,f
+		BCF	SumL,7
+		RRF	SumH,f
+		BTFSC	STATUS,C
+		BSF	SumL,7
+		BCF	SumH,7
+
+		MOVF	SumH,w
+		MOVWF	ResultH
+		MOVF	SumL,w
+		MOVWF	ResultL
+
+		RETURN
+
+
+;----------------- Bin to BCD Conversion ------------------
+Bin2BCD:
+		clrf	BCD_temp	;
+		call	Display_100
+		return
+Display_100
+		incf	BCD_temp,f
+		addlw	.156		; == -100
+		BTFSC	STATUS,C
+		GOTO	Display_100	
+		decf	BCD_temp,f
+		addlw	.100
+; error if WREG is not zero (overflow condition)
+
+		clrf	BCD_temp
+Display_10
+		incf	BCD_temp,f
+		addlw	.246		; == -10
+		BTFSC	STATUS,C
+		GOTO	Display_10
+		decf	BCD_temp,f
+		addlw	.10
+		call	OutHighNibble		
+		MOVWF	BCD_temp
+		call	OutLowNibble		
+		MOVF	BCD_Result,w
+		return
+OutHighNibble:	
+		MOVWF	temp
+		MOVF	BCD_temp,w
+		MOVWF	BCD_Result
+		ADDLW	0	; clear carry
+		RLF	BCD_Result,f
+		RLF	BCD_Result,f
+		RLF	BCD_Result,f
+		RLF	BCD_Result,f
+		MOVF	temp,w
+		RETURN
+OutLowNibble:	
+		MOVWF	temp
+		MOVF	BCD_temp,w
+		IORWF	BCD_Result,f
+		MOVF	temp,w
+		RETURN
+		
+
+;Check for BorderLow<=ChargeCounter<=BorderHigh
+BorderCheck:
+		MOVF	LowBorderH,w
+		SUBWF	ChargeCounterH,w	; check if LowBorder>ChargeCount
+		BTFSS	STATUS,Z
+		GOTO	BR1_notz
+		MOVF	LowBorderL,w
+		SUBWF	ChargeCounterL,w	; if msb equal then check lsb
+BR1_notz:
+		BTFSC	STATUS,C	; carry set if ChargeCount>LowBorder
+		GOTO	BrdChk1
+; if ChargeCount<LowBorder
+		MOVLW	_OutOfRange
+		GOTO	CriticalError
+BrdChk1:
+		MOVF	HighBorderH,w
+		SUBWF	ChargeCounterH,w	; check if HighBorder<ChargeCount
+		BTFSS	STATUS,Z
+		GOTO	BR2_notz
+		MOVF	HighBorderL,w
+		SUBWF	ChargeCounterL,w	; if msb equal then check lsb
+BR2_notz:
+		BTFSS	STATUS,C	; carry set if ChargeCount>HighBorder
+		GOTO	BrdChk2
+; if ChargeCount>LowBorder
+		MOVLW	_OutOfRange
+		GOTO	CriticalError
+BrdChk2:
+		RETURN
+
+;-------------------- Display Results ---------------------------
+DisplayResults:
+		CALL	IncElapsedTime
+		CALL	TimeoutCheck
+		BTFSC	STATUS,Z
+		GOTO	FinishDisp
+
+;	MOVLW	0
+;	MOVWF	EEADR
+;	CALL	EEPROMread	
+;	MOVWF	ResultH
+;	MOVLW	1
+;	MOVWF	EEADR
+;	CALL	EEPROMread	
+;	MOVWF	ResultL
+
+		MOVLW	_DisplayByteFlag
+		MOVWF	LED_Task
+		MOVF	ResultH,w
+		MOVWF	LED_Byte
+		CALL	LED_Display
+		RETURN
+FinishDisp:
+		CALL	LED_Init
+		CALL	ClearElapsedTime
+		MOVLW	_DisplayResults1
+		CALL	SetState
+
+;		CALL	SetMinusTimeout
+;		MOVLW	_DisplaySign
+;		CALL	SetState
+		RETURN
+
+DisplayResults1:
+		CALL	IncElapsedTime
+		CALL	TimeoutCheck
+		BTFSC	STATUS,Z
+		GOTO	FinishDisp1
+
+		MOVLW	_DisplayByteFlag
+		MOVWF	LED_Task
+		MOVF	ResultL,w
+		MOVWF	LED_Byte
+		CALL	LED_Display
+		RETURN
+FinishDisp1:
+		CALL	ClearElapsedTime
+		CALL	LED_Init
+		MOVLW	_Sleep
+		CALL	SetState
+		RETURN
+
+;--------------------------------------------------------------------
+LED_Display:
+					;MOVF	LED_DigitsCounter,w
+		SWAPF	LED_Flag,w	;SUBLW	0
+		ANDLW	03h		;
+		BTFSS	STATUS,Z
+		GOTO	LED_DisplayByte1
+;Light first (higher) digit
+; check what to display
+		MOVLW	_DisplayByteFlag
+		SUBWF	LED_Task,w
+		BTFSS	STATUS,Z
+		GOTO	LED_NextCheck1
+;Display byte (higher digit)
+		MOVF	LED_Byte,w
+		MOVWF	LED_Digit
+		SWAPF	LED_Digit,f
+		MOVLW	0Fh
+		ANDWF	LED_Digit,f
+		GOTO	LED_Disp
+LED_NextCheck1:
+		MOVLW	_DisplayMinusFlag
+		SUBWF	LED_Task,w
+		BTFSS	STATUS,Z
+		GOTO	LED_NextCheck2
+; Display Minus Here (higher digit)
+		MOVLW	_MinusSign	;Display '-'
+		MOVWF	LED_Digit
+		GOTO	LED_Disp
+LED_NextCheck2:
+		MOVLW	_DisplayCircleFlag
+		SUBWF	LED_Task,w
+		BTFSS	STATUS,Z
+		GOTO	LED_NextCheck3
+; Display 'o' Here (higher digit)
+		MOVLW	_O_Sign		;Display 'o'
+		MOVWF	LED_Digit
+		GOTO	LED_Disp
+LED_NextCheck3:
+; error state
+		MOVLW	_U_Sign		;Display 'U'
+		MOVWF	LED_Digit
+;		GOTO	LED_Disp
+LED_Disp:
+		BSF	RAMportA,_SelectHighSeg	; Deselect higher digit
+		CALL	UpdatePortA
+		BSF	RAMportA,_SelectLowSeg	; Deselect lower digit
+		CALL	UpdatePortA
+		BCF	LED_Flag,_LowerDigit
+		CALL	LED_DisplayDigit
+		BCF	RAMportA,_SelectHighSeg	; Select higher digit
+		CALL	UpdatePortA
+		BSF	RAMportA,_SelectLowSeg	;
+		CALL	UpdatePortA
+		GOTO	LED_DisplayByteRet
+LED_DisplayByte1:
+					;MOVF	LED_DigitsCounter,w
+		SWAPF	LED_Flag,w	;SUBLW	0
+		ANDLW	03h		;
+		SUBLW	1
+		BTFSS	STATUS,Z
+		GOTO	LED_DisplayByteRet
+
+; Light second (lower) digit
+; check what to display
+		MOVLW	_DisplayByteFlag
+		SUBWF	LED_Task,w
+		BTFSS	STATUS,Z
+		GOTO	LED_NextCheckL1
+;Display byte (lower digit)
+		MOVF	LED_Byte,w
+		ANDLW	0Fh
+		MOVWF	LED_Digit
+		GOTO	LED_DispL
+LED_NextCheckL1:
+		MOVLW	_DisplayMinusFlag
+		SUBWF	LED_Task,w
+		BTFSS	STATUS,Z
+		GOTO	LED_NextCheckL2
+; Display Minus Here (higher digit)
+		MOVLW	_MinusSign	;Display '-'
+		MOVWF	LED_Digit
+		GOTO	LED_DispL
+LED_NextCheckL2:
+		MOVLW	_DisplayCircleFlag
+		SUBWF	LED_Task,w
+		BTFSS	STATUS,Z
+		GOTO	LED_NextCheckL3
+; Display 'o' Here (higher digit)
+		MOVLW	_O_Sign		;Display 'o'
+		MOVWF	LED_Digit
+		GOTO	LED_DispL
+LED_NextCheckL3:
+; error state
+		MOVLW	_U_Sign		;Display 'U'
+		MOVWF	LED_Digit
+;		GOTO	LED_DispL
+LED_DispL:
+;Display lower digit
+		BSF	RAMportA,_SelectHighSeg	; Deselect higher digit
+		CALL	UpdatePortA
+		BSF	RAMportA,_SelectLowSeg	; Deselect lower digit
+		CALL	UpdatePortA
+		BSF	LED_Flag,_LowerDigit
+		CALL	LED_DisplayDigit
+		BSF	RAMportA,_SelectHighSeg	; Select lower digit
+		CALL	UpdatePortA
+		BCF	RAMportA,_SelectLowSeg	;
+		CALL	UpdatePortA
+;
+LED_DisplayByteRet:
+ ;inc LED digits counter
+		SWAPF	LED_Flag,w
+		ANDLW	03h
+		ADDLW	1
+		ANDLW	03h
+		MOVWF	temp
+		SWAPF	LED_Flag,w
+		ANDLW	B'11111100'
+		IORWF	temp,w
+		MOVWF	LED_Flag
+		SWAPF	LED_Flag,f
+	
+;LED digits counter
+		SWAPF	LED_Flag,w	;SUBLW	0
+		ANDLW	03h		;
+
+		SUBLW	1	;Max. number of digits
+		BTFSC	STATUS,C
+		GOTO	LED_Dsp_Ret
+		MOVLW	B'11001111'	; clear LED digits counter
+		ANDWF	LED_Flag,f
+LED_Dsp_Ret:
+		RETURN
+
+LED_Init:
+		MOVLW	B'11001111'
+		ANDWF	LED_Flag,f		;clear LED digits counter
+		BSF	RAMportA,_SelectHighSeg	; Deselect higher digit
+		CALL	UpdatePortA
+		BSF	RAMportA,_SelectLowSeg	; Deselect lower digit
+		CALL	UpdatePortA
+		CLRW
+		CALL	LED_OutDigit1
+		RETURN
+
+LED_DisplayDigit:
+		MOVF	LED_Digit,w		; check for range
+		SUBLW	LED_Table1_end-LED_Table1-1
+		BTFSS	STATUS,C
+		GOTO	LEDerror		;C=0 if (-)
+		MOVF	LED_Digit,w
+LEDok1:
+		MOVWF	Offset
+		CALL	LED1
+		MOVWF	LED_Digit
+		CALL	LED_OutDigit
+		RETURN	
+
+LEDerror:	MOVLW	LED_Table1_end-LED_Table1-1 ;last value from table
+		GOTO	LEDok1
+
+LED1:
+		MOVLW	LOW LED_Table1		;
+		ADDWF	Offset,f		; Offset is [00..10h]
+		MOVLW	HIGH LED_Table1
+		BTFSC	STATUS,C
+		ADDLW	1
+		MOVWF	PCLATH
+		MOVF	Offset,w		
+		MOVWF	PCL			; load computed offset in PCL
+LED_Table1:
+		RETLW	B'00111111'		; 0	00
+		RETLW	B'00000110'		; 1	01
+		RETLW	B'01011011'		; 2	02
+		RETLW	B'01001111'		; 3	03
+		RETLW	B'01100110'		; 4	04
+		RETLW	B'01101101'		; 5	05
+		RETLW	B'01111101'		; 6	06
+		RETLW	B'00100111'		; 7	07
+		RETLW	B'01111111'		; 8	08
+		RETLW	B'01101111'		; 9	09
+		RETLW	B'01110111'		; A	0A
+		RETLW	B'01111100'		; b	0B
+		RETLW	B'00111001'		; c	0C
+		RETLW	B'01011110'		; d	0D
+		RETLW	B'01111001'		; e	0E
+		RETLW	B'01110001'		; f	0F
+		RETLW	B'00000000'		; ' '	10
+		RETLW	B'01000000'		; '-'	11
+		RETLW	B'01011100'		; 'o'	12
+		RETLW	B'00111110'		; 'U'	13 Out of Range
+LED_Table1_end:
+_SpaceSign	EQU	10h			; ' '
+_MinusSign	EQU	11h			; '-'
+_O_Sign		EQU	12h			; 'o'
+_U_Sign		EQU	13h			; 'U'
+
+;--------------------------------------------------------------------------
+
+;Standard Procedure
+LED_OutDigit:
+		MOVF	LED_Digit,w
+LED_OutDigit1:
+		MOVWF	LED_Data
+		BTFSS	LED_Data,0	; segment A
+		GOTO	ResetA
+		GOTO	SetA
+ResetA:		BCF	RAMportA,_LED_SegA
+		CALL	UpdatePortA
+		GOTO	LED_OutDigit2
+SetA:		BSF	RAMportA,_LED_SegA
+		CALL	UpdatePortA
+LED_OutDigit2:
+
+		BTFSS	LED_Data,7	; segment H
+		GOTO	ResetSegH
+		GOTO	SetSegH
+ResetSegH:	BCF	RAMportA,_LED_SegH
+		CALL	UpdatePortA
+		GOTO	LED_OutDigit21
+SetSegH:	BSF	RAMportA,_LED_SegH
+		CALL	UpdatePortA
+LED_OutDigit21:
+
+; if button is pressed then light segment H in lower digit
+		BTFSS	LED_Flag,_LowerDigit	; 
+		GOTO	SkipSegH
+;		BTFSS	MeasureFlag,_ButtonCurrentlyPressed
+		BTFSS	ButtonFlag,_ButtonDefinetlyPressed
+		GOTO	ResetH
+		BSF	RAMportA,_LED_SegH
+		GOTO	LED_OutDigit2a
+ResetH:
+		BCF	RAMportA,_LED_SegH
+LED_OutDigit2a:
+		CALL	UpdatePortA
+SkipSegH:
+		MOVF	LED_Data,w
+		MOVWF	_LED_Data
+		CALL	ButtonCheck
+		RETURN
+
+;Light one single segment at a time
+;LED_OutDigit:
+;		MOVLW	1
+;		MOVWF	BitMask
+;LED_Cycle:	
+;		MOVF	LED_Digit,w
+;		ANDWF	BitMask,w		
+;		MOVWF	_LED_Data	;Light LED single segment
+;		NOP
+;		NOP
+;		NOP
+;		NOP
+;		RLF	BitMask,f
+;		BTFSS	STATUS,C
+;		GOTO	LED_Cycle
+;		CLRF	_LED_Data
+;		RETURN		
+
+;------- Update PortA based on memory mirror cell ------------
+UpdatePortA:
+		MOVWF	RAMportAtemp
+		MOVF	RAMportA,w
+		MOVWF	Port_A
+		MOVF	RAMportAtemp,w
+		RETURN
+
+;---------------- Sleep------------------------------------
+SleepMode:
+; Check if button is pressed then skip SLEEP procedure
+		BTFSC	MeasureFlag,_ButtonPressed
+		GOTO	SkipSleep
+;--------- Prepare for SLEEP Mode and wake-up on key pressed ------------
+
+		BSF	MeasureFlag,_HaltRequest
+WaitForHaltConfirm:
+		BTFSS	MeasureFlag,_HaltConfirm
+		GOTO	WaitForHaltConfirm
+	CLRF	Port_A	; turn off all segments
+	CLRF	Port_B
+		CALL	EnableKeyboardInterrupt
+		SLEEP
+; Wake up here
+		BCF	MeasureFlag,_HaltRequest
+		CALL	SetInterruptValues
+		CALL	PrepareForInterrupts
+
+; warm up
+		CLRF	MeasureCount
+WarmUp:
+		MOVF	MeasureCount,w
+		SUBLW	_WarmUpCount
+		BTFSC	STATUS,C
+		GOTO	WarmUp		; continue measuring (warming up)
+
+;----- Continue process --------------------------------------------------
+SkipSleep:	
+		CALL	ClearElapsedTime
+; Insert keyboard presses count check here
+
+	CALL	SetStandbyTimeout
+		MOVLW	_Init
+		CALL	SetState
+	CALL	ClearElapsedTime
+		RETURN
+
+;-------------------------- Set timeout --------------------------
+SetTestTimeout:
+		MOVLW	_TestTimeoutG
+		MOVWF	TimeoutG
+		MOVLW	_TestTimeoutH
+		MOVWF	TimeoutH
+		MOVLW	_TestTimeoutL
+		MOVWF	TimeoutL
+		RETURN
+
+; timeout for charge result
+SetLEDTimeoutCH:
+		MOVLW	_LEDTimeoutG_CH
+		MOVWF	TimeoutG
+		MOVLW	_LEDTimeoutH_CH
+		MOVWF	TimeoutH
+		MOVLW	_LEDTimeoutL_CH
+		MOVWF	TimeoutL
+		RETURN
+
+;timeout for displaying '--' sign
+SetMinusTimeout:
+		MOVLW	_MinusTimeoutG
+		MOVWF	TimeoutG
+		MOVLW	_MinusTimeoutH
+		MOVWF	TimeoutH
+		MOVLW	_MinusTimeoutL
+		MOVWF	TimeoutL
+		RETURN
+
+SetStandbyTimeout:
+		MOVLW	_StandbyTimeoutG
+		MOVWF	TimeoutG
+		MOVLW	_StandbyTimeoutH
+		MOVWF	TimeoutH
+		MOVLW	_StandbyTimeoutL
+		MOVWF	TimeoutL
+		RETURN
+
+;------------------ Clear Elapsed Time --------------------------
+ClearElapsedTime:
+		CLRF	ElapsedTimeL
+		CLRF	ElapsedTimeH
+		CLRF	ElapsedTimeG
+		RETURN
+
+;------------------ Increment Elapsed Time ---------------------
+IncElapsedTime:
+		INCFSZ	ElapsedTimeL,f
+		GOTO	IE0
+		INCFSZ	ElapsedTimeH,f
+		GOTO	IE0
+		INCF	ElapsedTimeG,f
+IE0:
+		RETURN
+
+;--------------------- Timeout Check --------------------------
+TimeoutCheck:
+;Compare ElapsedTime And specified Time
+;Compare highest bytes
+		MOVF	TimeoutG,W		;
+		SUBWF	ElapsedTimeG,w		;W:=ElapsedTimeG-nn
+		BTFSS	STATUS,Z
+		GOTO	Cmpr_notz
+;Compare higher bytes
+		MOVF	TimeoutH,W		;
+		SUBWF	ElapsedTimeH,w		;W:=ElapsedTimeH-nn
+		BTFSS	STATUS,Z
+		GOTO	Cmpr_notz
+;Compare lower bytes
+		MOVF	TimeoutL,W		;
+		SUBWF	ElapsedTimeL,w		;W:=ElapsedTimeL-nn
+Cmpr_notz:
+		BTFSS	STATUS,C		;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+		GOTO	TE_Exit
+;If ElapsedTime>Timeout Value then we're here
+Timeout:
+		RETLW	0			; Timeout has been reached
+TE_Exit:
+		RETLW	1			; Timeout hasn't been reached
+		RETURN
+
+
+;---------------- Keyboard routine ---------------------
+ButtonCheck:
+		BTFSS	_KeyPort,_GetKey
+		GOTO	Key1
+;Key0
+		MOVLW	0
+		BCF	MeasureFlag,_ButtonCurrentlyPressed
+		GOTO	Key2
+Key1:
+		MOVLW	1
+		BSF	MeasureFlag,_ButtonCurrentlyPressed
+		BSF	MeasureFlag,_ButtonPressed		; should be reset manually
+Key2:
+		RETURN
+
+;---------- EEPROM Data Read -----------------
+; in:	EEADR=address
+EEPROMread:
+		BCF	STATUS,RP0
+;		MOVLW	0		; Addr
+;		MOVWF	EEADR
+		BSF	STATUS,RP0	; bank 1
+		BSF	EECON1,RD	; EE Read
+		BCF	STATUS,RP0	; Bank 0
+		MOVF	EEDATA,w	;
+		RETURN
+
+;---------- EEPROM Data Write ----------------
+; in:	EEADR=address
+;	EEDATA=data to be written
+EEPROMwrite:
+;		MOVLW	0		; Set Addr
+;		MOVWF	EEADR
+;		MOVLW	20h		; Set Data
+;		MOVWF	EEDATA		;
+
+		BSF	STATUS,RP0	; bank 1
+		BCF	INTCON,GIE	; Disable interrupts
+		BSF	EECON1,WREN	; enable write
+		MOVLW	55h
+		MOVWF	EECON2
+		MOVLW	0AAh
+		MOVWF	EECON2
+		BSF	EECON1,WR
+		BSF	INTCON,GIE	; Enable Interrupts
+;- Write Verify -
+		BCF	STATUS,RP0
+		MOVF	EEDATA,w
+		BSF	STATUS,RP0	; bank 1
+		BSF	EECON1,RD	; Read the value written
+		BCF	STATUS,RP0	; bank 0
+; compare values in WREG and in EEDATA
+		SUBWF	EEDATA,w
+		BTFSS	STATUS,Z
+		GOTO	WriteError
+		RETURN
+
+WriteError:
+		MOVLW	_EEPROMwriteError
+		GOTO	CriticalError
+
+
+
+;---------- Test Procedure ----------------------------
+Debug:
+		BSF	Port5,_SetVoltage
+		CLRF	Offset
+DBG1:		DECFSZ	Offset,f
+		GOTO	DBG1
+				
+		BCF	Port5,_SetVoltage
+		CLRF	Offset
+DBG2:		DECFSZ	Offset,f
+		GOTO	DBG2
+
+		RETURN
+
+
+
+;++++++++++++++++++++++++++++++++++++++++++++++++++++++
+Test:
+		MOVLW	04h
+		MOVWF	ResultH
+		MOVLW	0A0h
+		MOVWF	ResultL
+
+		RRF	ResultL,f
+		BCF	ResultL,7
+		RRF	ResultH,f
+		BTFSC	STATUS,C
+		BSF	ResultL,7
+		BCF	ResultH,7
+
+		RRF	ResultL,f
+		BCF	ResultL,7
+		RRF	ResultH,f
+		BTFSC	STATUS,C
+		BSF	ResultL,7
+		BCF	ResultH,7
+
+HaltCycle:
+		GOTO	HaltCycle
+
+;++++++++++++++++++++++++++++++++++++++++++++++++++++++
+
+
+
+		END
+

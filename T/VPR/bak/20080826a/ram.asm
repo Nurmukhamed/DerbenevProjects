@@ -1,0 +1,72 @@
+#if PIC16F688
+; 20..5F - register file
+BASERAM			EQU	0x20
+
+#endif
+
+RAMportA		EQU	BASERAM+0x00
+RAMportC		EQU	BASERAM+0x01
+temp			EQU	BASERAM+0x02
+LED_Digit		EQU	BASERAM+0x03
+Offset			EQU	BASERAM+0x04
+RefreshCounter		EQU	BASERAM+0x05
+Digit0			EQU	BASERAM+0x06
+Digit1			EQU	BASERAM+0x07
+Digit2			EQU	BASERAM+0x08
+RefreshOffset		EQU	BASERAM+0x09
+
+ButtonStage		EQU	BASERAM+0x0A
+_ButtonPressed		EQU	4
+_ButtonCurrentlyPressed	EQU	5
+_ButtonReleased		EQU	6
+_ButtonTimeout		EQU	7
+
+ButtonFlags		EQU	ButtonStage
+ButtonCounterH		EQU	BASERAM+0x0B
+ButtonCounterL		EQU	BASERAM+0x0C
+ButtonMask		EQU	BASERAM+0x0D
+
+Button0_Stage		EQU	BASERAM+0x0E
+Button0_Flags		EQU	Button0_Stage
+Button0_CounterH	EQU	BASERAM+0x0F
+Button0_CounterL	EQU	BASERAM+0x10
+
+Button1_Stage		EQU	BASERAM+0x11
+Button1_Flags		EQU	Button1_Stage
+Button1_CounterH	EQU	BASERAM+0x12
+Button1_CounterL	EQU	BASERAM+0x13
+
+ButtonState		EQU	BASERAM+0x14
+
+ErrorCode		EQU	BASERAM+0x15
+
+ADC_DataH		EQU	BASERAM+0x16
+ADC_DataL		EQU	BASERAM+0x17
+
+;ADC_ResultG		EQU	BASERAM+0x18
+ADC_ResultH		EQU	BASERAM+0x19
+ADC_ResultL		EQU	BASERAM+0x1A
+
+ResultVoltage		EQU	BASERAM+0x1B
+;TempG			EQU	BASERAM+0x1C
+TempH			EQU	BASERAM+0x1D
+TempL			EQU	BASERAM+0x1E
+
+BinH			EQU	BASERAM+0x1F
+BinL			EQU	BASERAM+0x20
+bcd1			EQU	BASERAM+0x21
+bcd2			EQU	BASERAM+0x22
+bcd3			EQU	BASERAM+0x23
+
+ADC_CounterH		EQU	BASERAM+0x24
+ADC_CounterL		EQU	BASERAM+0x25
+ADC_MaxH		EQU	BASERAM+0x26
+ADC_MaxL		EQU	BASERAM+0x27
+
+ADC_State		EQU	BASERAM+0x28
+
+ADC_IntervalCounterH	EQU	BASERAM+0x29
+ADC_IntervalCounterL	EQU	BASERAM+0x2A
+
+EE_Address		EQU	BASERAM+0x2B
+EE_Data			EQU	BASERAM+0x2C

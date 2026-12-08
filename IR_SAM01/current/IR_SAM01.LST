@@ -1,0 +1,2186 @@
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE  1
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00001 ; Date: 2003-0412 Rev. A
+                      00002 ; <IR REMOTE CONTROL Decoder>
+                      00003 ; CK-5314M & UK-103P
+                      00004 ; Status: looks ok
+                      00005 
+                      00006 ; Schematics: N/A
+                      00007 
+                      00008 #define PIC12F675       1
+                      00009 
+                      00010 #define T_TX_INVERTED   0
+                      00011 
+                      00012 #define CLOCK   D'4000000'
+                      00013 #define DEBUG   0
+                      00014 
+                      00015 #define IR_SINGLE       1
+                      00016 ; 1: if a single keycode detected it is sent immediately, no wait for timeout
+                      00017 ; 0: keycode is sent only after timeout (no IR signal)
+                      00018 
+                      00019 ;                       TITLE   ""
+                      00020 
+                      00021                 LIST P=12F675
+                      00022 #include <p12f675.inc>        ; processor specific variable definitions
+                      00001         LIST
+                      00002 ; P12F675.INC  Standard Header File, Version 1.04    Microchip Technology, Inc.
+                      00250         LIST
+                      00023 ; here is bandgap values (bits 12,13) - they should be read from the actual PIC
+                      00024 ;       __CONFIG (0x01<<D'12')|0x1FF & _CP_OFF & _WDT_ON & _BODEN_OFF & _PWRTE_ON & _XT_OSC & _MCLRE_OFF
+2007   3F4A           00025         __CONFIG  _CP_ON & _WDT_ON & _BODEN_ON & _PWRTE_ON & _HS_OSC & _MCLRE_OFF
+                      00026 
+                      00027                         INCLUDE "Ram.asm"
+                      00001 ; PIC12F675
+                      00002 ; 20..5F - register file
+  00000020            00003 BASERAM                 EQU     0x20
+                      00004 
+  00000020            00005 TempChar                EQU     BASERAM+0x00
+                      00006 
+  00000021            00007 Offset                  EQU     BASERAM+0x01
+  00000022            00008 KeepW                   EQU     BASERAM+0x02
+  00000023            00009 KeepSTATUS              EQU     BASERAM+0x03
+                      00010 
+  00000024            00011 Flag                    EQU     BASERAM+0x04
+  00000000            00012 _LowLevel               EQU     0x0
+  00000001            00013 _UK103P                 EQU     0x1
+                      00014 #if IR_SINGLE
+  00000002            00015 _ValidIR_Code           EQU     0x2
+                      00016 #endif
+                      00017 
+  00000025            00018 temp                    EQU     BASERAM+0x05
+                      00019 
+                      00020 ; Variables for interrupt handle procedures
+  00000026            00021 RAM_GPIO                EQU     BASERAM+0x06    ; Memory register for GPIO
+  00000027            00022 RAM_GPIOtemp            EQU     BASERAM+0x07    ; temp for WREG
+                      00023 
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE  2
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+  0000002A            00024 DelayVal01              EQU     BASERAM+0x0A
+                      00025 
+  0000002B            00026 IR_KeyCode              EQU     BASERAM+0x0B
+  0000002C            00027 IR_LengthCounterL       EQU     BASERAM+0x0C
+  0000002D            00028 IR_LengthCounterH       EQU     BASERAM+0x0D
+                      00029 
+  0000002E            00030 ElapsedTimeG            EQU     BASERAM+0x0E
+  0000002F            00031 ElapsedTimeH            EQU     BASERAM+0x0F
+  00000030            00032 ElapsedTimeL            EQU     BASERAM+0x10
+                      00033 
+  00000031            00034 TimeoutG                EQU     BASERAM+0x11
+  00000032            00035 TimeoutH                EQU     BASERAM+0x12
+  00000033            00036 TimeoutL                EQU     BASERAM+0x13
+                      00037 
+  00000034            00038 State                   EQU     BASERAM+0x14
+  00000035            00039 RX_CharsCount           EQU     BASERAM+0x15
+                      00040 
+  00000036            00041 IR_BitCounter           EQU     BASERAM+0x16
+                      00042 
+  00000037            00043 CompareDataH            EQU     BASERAM+0x17
+  00000038            00044 CompareDataL            EQU     BASERAM+0x18
+  00000039            00045 IR_BitMask              EQU     BASERAM+0x19
+                      00046 
+                      00047 
+  0000003A            00048 IR_DataBuffer           EQU     BASERAM+0x1A
+                      00049 ;                       EQU     BASERAM+0x1B
+                      00050 ;                       EQU     BASERAM+0x1C
+                      00051 ;                       EQU     BASERAM+0x1D    ; *
+  00000004            00052 _IR_DataBufferLength    EQU     BASERAM+0x1D-IR_DataBuffer+1
+                      00053 
+                      00028                         INCLUDE "Pins.asm"
+                      00001 ;----------------- Pins descriptions --------------
+                      00002 
+                      00003 ;--------------------------------------------------------------------
+                      00004 ; GPIO
+  00000000            00005 _TX1            EQU     0x0     ; serial data output
+  00000001            00006 _AmberLED       EQU     0x1     ; out
+  00000002            00007 _RedLED         EQU     0x2     ; out
+  00000003            00008 _IR_Data        EQU     0x3     ; always in - active low level pulse at least 50mks
+  00000004            00009 _GP4            EQU     0x4
+                      00010 
+  00000018            00011 _Init_GPIO              EQU     (1<<_GP4)|(1<<_IR_Data)
+                      00012 
+                      00013 
+                      00029                         INCLUDE "Const.asm"
+                      00001 ;--------------------------------------------------------------------
+                      00002 ;--------- Constants -------------------
+  00000001            00003 TRUE    EQU     1
+  00000000            00004 FALSE   EQU     0
+                      00005 
+                      00006 ; For IR recognition
+  00005000            00007 _HighCountValue EQU     0x5000 ;2800h   ; 7FFEh
+                      00008 
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE  3
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00009 ; Start pulse parameters:
+                      00010 ; SAMSUNG TV CK-5314M remote control unit used
+                      00011 
+                      00012 ; D'317' +/- 30%
+  0000006F            00013 _StartPulseLengthL0     EQU     D'222'/2
+  000000CE            00014 _StartPulseLengthL1     EQU     D'412'/2
+                      00015 
+                      00016 ; D'283' +/- 30%
+  00000063            00017 _StartPulseLengthH0     EQU     D'198'/2
+  000000B8            00018 _StartPulseLengthH1     EQU     D'368'/2
+                      00019 
+                      00020 ; Data pulse parameters:
+                      00021 
+                      00022 ; D'51' +/- nn%
+  00000003            00023 _DataPulseLengthL0      EQU     D'7'/2
+  00000021            00024 _DataPulseLengthL1      EQU     D'66'/2
+                      00025 
+                      00026 ; D'98' +/- 30%
+  00000022            00027 _DataPulseLengthH0      EQU     D'69'/2
+  0000003F            00028 _DataPulseLengthH1      EQU     D'127'/2
+                      00029 
+                      00030 ; Key codes (newly assigned)
+                      00031 
+                      00032 ; Keyboard encoding:
+                      00033 ; SAMSUNG TV CK-5314M Remote control unit
+  0000E0E0            00034 _KeyPrefix              EQU     0xE0E0
+  000020DF            00035 _Key1                   EQU     0x20DF
+  0000A05F            00036 _Key2                   EQU     0xA05F
+  0000609F            00037 _Key3                   EQU     0x609F
+  000010EF            00038 _Key4                   EQU     0x10EF
+  0000906F            00039 _Key5                   EQU     0x906F
+  000050AF            00040 _Key6                   EQU     0x50AF
+  000030CF            00041 _Key7                   EQU     0x30CF
+  0000B04F            00042 _Key8                   EQU     0xB04F
+  0000708F            00043 _Key9                   EQU     0x708F
+  00008877            00044 _Key0                   EQU     0x8877
+  0000F807            00045 _RecallKey              EQU     0xF807
+  0000F00F            00046 _MuteKey                EQU     0xF00F
+  000040BF            00047 _PowerKey               EQU     0x40BF
+  000048B7            00048 _ChannelUpKey           EQU     0x48B7
+  000008F7            00049 _ChannelDownKey         EQU     0x08F7
+  0000E01F            00050 _VolumeUpKey            EQU     0xE01F
+  0000D02F            00051 _VolumeDownKey          EQU     0xD02F
+  000028D7            00052 _ChannelPlus10_Key      EQU     0x28D7
+  00007887            00053 _P_ModeKey              EQU     0x7887
+  000038C7            00054 _ModeDownKey            EQU     0x38C7
+  0000B847            00055 _ModeUpKey              EQU     0xB847
+  0000C837            00056 _StdKey                 EQU     0xC837
+  0000C03F            00057 _SleepKey               EQU     0xC03F
+  0000807F            00058 _TV_VideoKey            EQU     0x807F
+                      00059 
+                      00060 ; Key codes
+  00000081            00061 _Power                  EQU     0x81
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE  4
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+  00000082            00062 _Mute                   EQU     0x82
+  00000083            00063 _VolumeUp               EQU     0x83
+  00000084            00064 _ChannelUp              EQU     0x84
+  00000085            00065 _VolumeDown             EQU     0x85
+  00000086            00066 _ChannelDown            EQU     0x86
+  00000087            00067 _ChannelPlus10          EQU     0x87
+  00000088            00068 _Recall                 EQU     0x88
+  0000008A            00069 _P_Mode                 EQU     0x8A
+  0000008B            00070 _ModeDown               EQU     0x8B
+  0000008C            00071 _ModeUp                 EQU     0x8C
+  0000008D            00072 _Std                    EQU     0x8D
+  0000008E            00073 _Sleep                  EQU     0x8E
+  0000008F            00074 _TV_Video               EQU     0x8F
+                      00075 
+                      00076 ; "UK 103 P" remote control unit
+                      00077 ; D'36' +/- 30%
+  0000000C            00078 _StartPulseLengthL0a    EQU     D'25'/2
+  00000017            00079 _StartPulseLengthL1a    EQU     D'47'/2
+                      00080 
+                      00081 ; D'347' +/- nn%
+  0000007D            00082 _DataPulseLengthL0a     EQU     D'251'/2
+  000000DD            00083 _DataPulseLengthL1a     EQU     D'442'/2
+                      00084 
+                      00085 ; D'538' +/- nn%
+  000000DD            00086 _DataPulseLengthH0a     EQU     D'443'/2
+  0000013D            00087 _DataPulseLengthH1a     EQU     D'634'/2
+                      00088 
+                      00089 ; D'3445' +/- 30%
+  000004B6            00090 _FinishPulseLengthH0a   EQU     D'2412'/2
+  000008BF            00091 _FinishPulseLengthH1a   EQU     D'4479'/2
+                      00092 
+                      00093 ; Scan codes for "UK 103 P" remote
+  000000C5            00094 _UK_MuteKey             EQU     0xC5
+  000000DD            00095 _UK_PowerKey            EQU     0xDD
+  000000DF            00096 _UK_ChannelUpKey        EQU     0xDF
+  000000E0            00097 _UK_ChannelDownKey      EQU     0xE0
+  000000E9            00098 _UK_VolumeUpKey         EQU     0xE9
+  000000EA            00099 _UK_VolumeDownKey       EQU     0xEA
+                      00100 
+                      00030 
+                      00031 ;--------------------------------------------------------------------
+                      00032 
+0000                  00033                         ORG     0000h
+0000   018A           00034                         CLRF    PCLATH          ; ensure page bits are cleared
+0001   2805           00035                         GOTO    Start           ; 0001
+0002   0000           00036                         NOP                     ; 0002
+0003   0000           00037                         NOP                     ; 0003
+0004   282F           00038                         GOTO    IntHandle       ; 0004
+                      00039 
+                      00040 ;--------------------------------------------------------------------
+0005                  00041 Start:
+0005   2029           00042                         CALL    StartupDelay
+                      00043 
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE  5
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0006   236B           00044                         CALL    PowerOnInit
+                      00045 ; fash LED on startup
+0007   2353           00046                         CALL    RedLEDon
+0008   2026           00047                         CALL    Delay200ms
+0009   2026           00048                         CALL    Delay200ms
+000A   235F           00049                         CALL    AmberLEDon
+000B   2026           00050                         CALL    Delay200ms
+000C   2026           00051                         CALL    Delay200ms
+000D   2359           00052                         CALL    RedLEDoff
+000E   2026           00053                         CALL    Delay200ms
+000F   2026           00054                         CALL    Delay200ms
+0010   2365           00055                         CALL    AmberLEDoff
+0011   2026           00056                         CALL    Delay200ms
+0012   2026           00057                         CALL    Delay200ms
+                      00058 
+0013   2353           00059                         CALL    RedLEDon
+0014   235F           00060                         CALL    AmberLEDon
+0015   2026           00061                         CALL    Delay200ms
+0016   2026           00062                         CALL    Delay200ms
+0017   2026           00063                         CALL    Delay200ms
+0018   2026           00064                         CALL    Delay200ms
+0019   2359           00065                         CALL    RedLEDoff
+001A   2365           00066                         CALL    AmberLEDoff
+                      00067 
+001B   22ED           00068                         CALL    DisableInterrupts
+                      00069 ;--------------------------------------------------------------------
+001C                  00070 MainLoop:
+001C   2021           00071                         CALL    GetIR_DataW
+001D   2353           00072                         CALL    RedLEDon
+001E   2325           00073                         CALL    SendChar
+001F   2359           00074                         CALL    RedLEDoff
+0020   281C           00075                         GOTO    MainLoop
+                      00076 
+                      00077 ;--------------------------------------------------------------------
+0021                  00078 GetIR_DataW:
+0021   01B5           00079                         CLRF    RX_CharsCount
+0022   2048           00080                         CALL    GetIR_Data
+0023   1903           00081                         BTFSC   STATUS,Z
+0024   2821           00082                         GOTO    GetIR_DataW
+                      00083 ; valid key
+0025   0008           00084                         RETURN
+                      00085 
+                      00086 ;--------------------------------------------------------------------
+0026                  00087 Delay200ms:
+0026   3014           00088                         MOVLW   D'20'
+0027   00A1           00089                         MOVWF   Offset
+0028   282B           00090                         GOTO    StartupDelay01
+                      00091 ;--------------------------------------------------------------------
+                      00092 ; startup delay 500ms
+0029                  00093 StartupDelay:
+0029   3032           00094                         MOVLW   D'50'
+002A   00A1           00095                         MOVWF   Offset
+002B                  00096 StartupDelay01:
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE  6
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+002B   2301           00097                         CALL    Delay10ms
+002C   0BA1           00098                         DECFSZ  Offset,f
+002D   282B           00099                         GOTO    StartupDelay01
+002E   0008           00100                         RETURN
+                      00101 
+                      00102 ;--------------------------------------------------------------------
+002F                  00103 IntHandle:
+                      00104 ; Keep WREG and STATUS register
+002F   00A2           00105                         MOVWF   KeepW
+0030   0E03           00106                         SWAPF   STATUS,w
+0031   00A3           00107                         MOVWF   KeepSTATUS
+                      00108 ; Disable Interrupts
+0032   018B           00109                         CLRF    INTCON
+                      00110 ; restore registers
+0033   0EA3           00111                         SWAPF   KeepSTATUS,f
+0034   0E23           00112                         SWAPF   KeepSTATUS,w
+0035   0083           00113                         MOVWF   STATUS
+0036   0EA2           00114                         SWAPF   KeepW,f         ; restore WREG
+0037   0E22           00115                         SWAPF   KeepW,w
+0038   0009           00116                         RETFIE
+                      00117 
+                      00118 ;--------------------------------------------------------------------
+0039                  00119 GetIR_DataRet:
+                      00120 ; process final data
+0039   3001           00121                         MOVLW   0x1                     ; expected characters in RX buffer
+003A   0235           00122                         SUBWF   RX_CharsCount,w
+003B   1D03           00123                         BTFSS   STATUS,Z
+003C   283F           00124                         GOTO    GetIR_DataRet01
+003D   082B           00125                         MOVF    IR_KeyCode,w
+003E   2840           00126                         GOTO    GetIR_DataRetFin
+003F                  00127 GetIR_DataRet01:
+003F   3900           00128                         ANDLW   0x00    ; no data detected
+0040                  00129 GetIR_DataRetFin:
+0040   0008           00130                         RETURN
+                      00131 
+                      00132 ;--------------------------------------------------------------------
+0041                  00133 VarInit:
+                      00134 ; initialize variables
+0041   3000           00135                         MOVLW   _WaitForStartL
+0042   00B4           00136                         MOVWF   State
+                      00137 
+                      00138 #if _IR_DataBufferLength==4
+0043   01BA           00139                         CLRF    IR_DataBuffer+0
+0044   01BB           00140                         CLRF    IR_DataBuffer+1
+0045   01BC           00141                         CLRF    IR_DataBuffer+2
+0046   01BD           00142                         CLRF    IR_DataBuffer+3
+                      00143 #else
+                      00144                         ERROR   "Need corrections"
+                      00145 #endif
+                      00146 
+0047   0008           00147                         RETURN
+                      00148 
+                      00149 ;--------------------------------------------------------------------
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE  7
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00150 ; Designed for IR Remote from SAMSUNG TV CK-5314M
+                      00151 ; IR data contain 32 bits of data
+                      00152 ; Out: W=valid key code (Z=0)
+                      00153 ;      W=0 (Z=1) if no valid IR code detected
+0048                  00154 GetIR_Data:
+0048   2041           00155                         CALL    VarInit
+0049   22A3           00156                         CALL    SetWaitIR_Timeout
+004A   22B1           00157                         CALL    ClearElapsedTime
+                      00158 #if IR_SINGLE
+004B   1124           00159         BCF     Flag,_ValidIR_Code
+                      00160 #endif
+                      00161 
+                      00162 #if 1
+                      00163 ; LED initially off
+004C   10A6           00164                 BCF     RAM_GPIO,_AmberLED
+004D   0826           00165                 MOVF    RAM_GPIO,w
+004E   0085           00166                 MOVWF   GPIO
+                      00167 #endif
+                      00168 
+                      00169 ; waiting for the first IR pulse
+004F                  00170 WaitFirstPulse:
+004F   0064           00171                         CLRWDT
+                      00172 
+0050   22B5           00173                         CALL    IncElapsedTime
+0051   22C8           00174                         CALL    TimeoutCheck
+0052   1903           00175                         BTFSC   STATUS,Z
+0053   2839           00176                         GOTO    GetIR_DataRet   ; if timeout
+                      00177 
+0054   1985           00178                         BTFSC   GPIO,_IR_Data
+0055   284F           00179                         GOTO    WaitFirstPulse
+                      00180 
+0056   1424           00181                         BSF     Flag,_LowLevel
+0057   2876           00182                         GOTO    CountLowLevel
+                      00183 
+                      00184 ; This is level 1
+                      00185 ;----------------- HIGH LEVEL ---------------
+0058                  00186 CountHighLevel0a:
+0058   0064           00187                         CLRWDT
+                      00188 #if 1
+0059   14A6           00189                 BSF     RAM_GPIO,_AmberLED
+005A   0826           00190                 MOVF    RAM_GPIO,w
+005B   0085           00191                 MOVWF   GPIO
+                      00192 #else
+                      00193                         NOP
+                      00194                         GOTO    $+1
+                      00195 #endif
+005C   2860           00196                         GOTO    CountHighLevel0
+005D                  00197 CountHighLevel:
+                      00198 ; $$$
+                      00199 ; initialize counter
+005D   3001           00200                         MOVLW   .1      ; initial value
+005E   00AC           00201                         MOVWF   IR_LengthCounterL
+005F   01AD           00202                         CLRF    IR_LengthCounterH
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE  8
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0060                  00203 CountHighLevel0:
+                      00204 ; one internal cycle is 30
+                      00205 ; increment counter
+0060   0FAC           00206                         INCFSZ  IR_LengthCounterL,f
+0061   2863           00207                         GOTO    CountHighLevel1
+0062   0AAD           00208                         INCF    IR_LengthCounterH,f
+0063                  00209 CountHighLevel1:
+                      00210 ; check data for maximum allowable value
+0063   2296           00211                         CALL    CounterCheck    ; 14 CLK
+0064   3800           00212                         IORLW   0
+0065   1D03           00213                         BTFSS   STATUS,Z        ; overflow if Z
+0066   2868           00214                         GOTO    CountHighLevel2
+                      00215 ; Too long high-level pulse, it means the end of IR packet
+0067   2848           00216                         GOTO    GetIR_Data
+                      00217 
+0068                  00218 CountHighLevel2:
+                      00219 ; check if pulse is finished
+0068   1985           00220                         BTFSC   GPIO,_IR_Data
+0069   2858           00221                         GOTO    CountHighLevel0a
+                      00222 ; got low level - high-level pulse is finished
+                      00223 ; insert data process routine here
+006A   208D           00224                         CALL    ProcessIR_Data
+                      00225 #if IR_SINGLE
+006B   1D24           00226         BTFSS   Flag,_ValidIR_Code
+006C   286F           00227         GOTO    CountLowLevel0s
+                      00228 ; return code immediately
+006D   082B           00229         MOVF    IR_KeyCode,w
+006E   2840           00230         GOTO    GetIR_DataRetFin
+006F                  00231 CountLowLevel0s:
+                      00232 #endif
+006F   1424           00233                         BSF     Flag,_LowLevel
+0070   2876           00234                         GOTO    CountLowLevel
+                      00235 
+0071                  00236 CountLowLevel0a:
+0071   0064           00237                         CLRWDT
+                      00238 #if 1
+0072   10A6           00239                 BCF     RAM_GPIO,_AmberLED
+0073   0826           00240                 MOVF    RAM_GPIO,w
+0074   0085           00241                 MOVWF   GPIO
+                      00242 #else
+                      00243                         NOP
+                      00244                         GOTO    $+1
+                      00245 #endif
+0075   2879           00246                         GOTO    CountLowLevel0
+                      00247 
+                      00248 ;----------------- LOWER LEVEL ---------------
+0076                  00249 CountLowLevel:
+                      00250 ; $$$
+                      00251 ; initialize counter
+0076   3001           00252                         MOVLW   .1      ; initial value
+0077   00AC           00253                         MOVWF   IR_LengthCounterL
+0078   01AD           00254                         CLRF    IR_LengthCounterH
+0079                  00255 CountLowLevel0:
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE  9
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0079   0FAC           00256                         INCFSZ  IR_LengthCounterL,f
+007A   287C           00257                         GOTO    CountLowLevel1
+007B   0AAD           00258                         INCF    IR_LengthCounterH,f
+007C                  00259 CountLowLevel1:
+                      00260 ; check for maximum allowable value
+007C   2296           00261                         CALL    CounterCheck    ; 14 CLK
+007D   3800           00262                         IORLW   0
+007E   1D03           00263                         BTFSS   STATUS,Z        ; overflow if Z
+007F   2884           00264                         GOTO    CountLowLevel2
+                      00265 ; Too long low-level pulse, wait until it ends
+0080                  00266 WaitEndOfLowPulse:
+0080   0064           00267                         CLRWDT
+0081   1D85           00268                         BTFSS   GPIO,_IR_Data
+0082   2880           00269                         GOTO    WaitEndOfLowPulse
+                      00270 
+                      00271 ; overflow condition
+                      00272 ; try from the beginning
+0083   2848           00273                         GOTO    GetIR_Data
+0084                  00274 CountLowLevel2:
+                      00275 ; check if low level is finished
+0084   1D85           00276                         BTFSS   GPIO,_IR_Data
+0085   2871           00277                         GOTO    CountLowLevel0a
+                      00278 ; got high level - low-level pulse is finished
+                      00279 ; install process of data here
+0086   208D           00280                         CALL    ProcessIR_Data
+                      00281 #if IR_SINGLE
+0087   1D24           00282         BTFSS   Flag,_ValidIR_Code
+0088   288B           00283         GOTO    CountHighLevel0s
+                      00284 ; return code immediately
+0089   082B           00285         MOVF    IR_KeyCode,w
+008A   2840           00286         GOTO    GetIR_DataRetFin
+008B                  00287 CountHighLevel0s:
+                      00288 #endif
+                      00289 
+008B   1024           00290                         BCF     Flag,_LowLevel
+008C   285D           00291                         GOTO    CountHighLevel
+                      00292 
+                      00293 ;--------------------------------------------------------------------
+008D                  00294 ProcessIR_Data:
+008D   3005           00295                         MOVLW   _NumberOfStates
+008E   0234           00296                         SUBWF   State,w                 ; W:=State-nn
+008F   1803           00297                         BTFSC   STATUS,C
+0090   28A0           00298                         GOTO    BranchError             ; C=0 if (-)
+0091   0834           00299                         MOVF    State,w
+0092   00A1           00300                         MOVWF   Offset
+                      00301 
+0093   309B           00302                         MOVLW   LOW Branch_Table1               ;
+0094   07A1           00303                         ADDWF   Offset,f                ; Offset is [00..10h]
+0095   3000           00304                         MOVLW   HIGH Branch_Table1
+0096   1803           00305                         BTFSC   STATUS,C
+0097   3E01           00306                         ADDLW   1
+0098   008A           00307                         MOVWF   PCLATH
+0099   0821           00308                         MOVF    Offset,w                
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 10
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+009A   0082           00309                         MOVWF   PCL                     ; load computed offset in PCL
+009B                  00310 Branch_Table1:
+  00000000            00311 _WaitForStartL          EQU     0x00
+009B   28A1           00312                         GOTO    WaitForStartL_State             ; 1
+  00000001            00313 _WaitForStartH_SAMSUNG  EQU     0x01
+009C   28C6           00314                         GOTO    WaitForStartH_SAMSUNG_State             ; 2
+  00000002            00315 _WaitForStartH_UK103P   EQU     0x02
+009D   28DD           00316                         GOTO    WaitForStartH_UK103P_State              ; 3
+  00000003            00317 _GetCurrentBitSAMSUNG   EQU     0x03
+009E   28F5           00318                         GOTO    GetCurrentBitSAMSUNG_State              ; 4
+  00000004            00319 _GetCurrentBitUK103P    EQU     0x04
+009F   2938           00320                         GOTO    GetCurrentBitUK103P_State               ; 5
+  000000A0            00321 BranchTable1_End        EQU     $
+  00000005            00322 _NumberOfStates         EQU     BranchTable1_End-Branch_Table1
+00A0                  00323 BranchError:            
+                      00324 ; System error
+00A0   2AFB           00325                         GOTO    CriticalError
+                      00326 
+                      00327 ;--------------------------------------------------------------------
+00A1                  00328 WaitForStartL_State:
+                      00329 ; try to detect start pulse of SAMSUMG remote control unit
+00A1   1C24           00330                         BTFSS   Flag,_LowLevel
+00A2   28B3           00331                         GOTO    WaitForStartL_StateRet
+                      00332 ; check for valid range of start pulse
+00A3   3000           00333                         MOVLW   HIGH    _StartPulseLengthL0
+00A4   00B7           00334                         MOVWF   CompareDataH
+00A5   306F           00335                         MOVLW   LOW     _StartPulseLengthL0
+00A6   00B8           00336                         MOVWF   CompareDataL
+00A7   22BD           00337                         CALL    CheckIR_Range
+00A8   1D03           00338                         BTFSS   STATUS,Z
+00A9   28B5           00339                         GOTO    WaitForStartL_StateU01          ; wrong length
+                      00340 
+00AA   3000           00341                         MOVLW   HIGH    _StartPulseLengthL1
+00AB   00B7           00342                         MOVWF   CompareDataH
+00AC   30CE           00343                         MOVLW   LOW     _StartPulseLengthL1
+00AD   00B8           00344                         MOVWF   CompareDataL
+00AE   22BD           00345                         CALL    CheckIR_Range
+00AF   1903           00346                         BTFSC   STATUS,Z
+00B0   28B4           00347                         GOTO    WaitForStartL_StateRetEr        ; wrong length
+                      00348 ; tested ok so far
+                      00349 ; 013A sample here
+00B1   3001           00350                         MOVLW   _WaitForStartH_SAMSUNG
+00B2   00B4           00351                         MOVWF   State
+00B3                  00352 WaitForStartL_StateRet:
+00B3   0008           00353                         RETURN
+00B4                  00354 WaitForStartL_StateRetEr:
+00B4   2841           00355                         GOTO    VarInit
+                      00356 
+00B5                  00357 WaitForStartL_StateU01:
+                      00358 ; try to detect starting pulse of UK 103 remote control unit
+                      00359 ; check for valid range of start pulse
+00B5   3000           00360                         MOVLW   HIGH    _StartPulseLengthL0a
+00B6   00B7           00361                         MOVWF   CompareDataH
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 11
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00B7   300C           00362                         MOVLW   LOW     _StartPulseLengthL0a
+00B8   00B8           00363                         MOVWF   CompareDataL
+00B9   22BD           00364                         CALL    CheckIR_Range
+00BA   1D03           00365                         BTFSS   STATUS,Z
+00BB   28B4           00366                         GOTO    WaitForStartL_StateRetEr        ; wrong length
+                      00367 
+00BC   3000           00368                         MOVLW   HIGH    _StartPulseLengthL1a
+00BD   00B7           00369                         MOVWF   CompareDataH
+00BE   3017           00370                         MOVLW   LOW     _StartPulseLengthL1a
+00BF   00B8           00371                         MOVWF   CompareDataL
+00C0   22BD           00372                         CALL    CheckIR_Range
+00C1   1903           00373                         BTFSC   STATUS,Z
+00C2   28B4           00374                         GOTO    WaitForStartL_StateRetEr        ; wrong length
+                      00375 ; 
+                      00376 ; change state
+00C3   3002           00377                         MOVLW   _WaitForStartH_UK103P
+00C4   00B4           00378                         MOVWF   State
+                      00379 
+00C5   28B3           00380                         GOTO    WaitForStartL_StateRet
+                      00381 
+                      00382 ;--------------------------------------------------------------------
+00C6                  00383 WaitForStartH_SAMSUNG_State:
+00C6   1824           00384                         BTFSC   Flag,_LowLevel
+00C7   28DB           00385                         GOTO    WaitForStartH_SAMSUNG_StateRet
+00C8                  00386 WaitForStartH_SAMSUNG_State01:
+                      00387 ; check for valid range of start pulse
+00C8   3000           00388                         MOVLW   HIGH    _StartPulseLengthH0
+00C9   00B7           00389                         MOVWF   CompareDataH
+00CA   3063           00390                         MOVLW   LOW     _StartPulseLengthH0
+00CB   00B8           00391                         MOVWF   CompareDataL
+00CC   22BD           00392                         CALL    CheckIR_Range
+00CD   1D03           00393                         BTFSS   STATUS,Z
+00CE   28DC           00394                         GOTO    WaitForStartH_SAMSUNG_StateRetEr        ; wrong length
+                      00395 
+00CF   3000           00396                         MOVLW   HIGH    _StartPulseLengthH1
+00D0   00B7           00397                         MOVWF   CompareDataH
+00D1   30B8           00398                         MOVLW   LOW     _StartPulseLengthH1
+00D2   00B8           00399                         MOVWF   CompareDataL
+00D3   22BD           00400                         CALL    CheckIR_Range
+00D4   1903           00401                         BTFSC   STATUS,Z
+00D5   28DC           00402                         GOTO    WaitForStartH_SAMSUNG_StateRetEr        ; wrong length
+                      00403 ;
+                      00404 ; 011A sample here
+00D6   3003           00405                         MOVLW   _GetCurrentBitSAMSUNG
+00D7   00B4           00406                         MOVWF   State
+00D8   01B6           00407                         CLRF    IR_BitCounter
+00D9   3080           00408                         MOVLW   0x80
+00DA   00B9           00409                         MOVWF   IR_BitMask
+00DB                  00410 WaitForStartH_SAMSUNG_StateRet:
+00DB   0008           00411                         RETURN
+00DC                  00412 WaitForStartH_SAMSUNG_StateRetEr:
+00DC   2841           00413                         GOTO    VarInit
+                      00414 
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 12
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00415 ;--------------------------------------------------------------------
+00DD                  00416 WaitForStartH_UK103P_State:
+00DD   1824           00417                         BTFSC   Flag,_LowLevel
+00DE   28F3           00418                         GOTO    WaitForStartH_UK103P_StateRet
+00DF                  00419 WaitForStartH_UK103P_State01:
+                      00420 ; check for valid range of start pulse
+00DF   3000           00421                         MOVLW   HIGH    _DataPulseLengthH0a
+00E0   00B7           00422                         MOVWF   CompareDataH
+00E1   30DD           00423                         MOVLW   LOW     _DataPulseLengthH0a
+00E2   00B8           00424                         MOVWF   CompareDataL
+00E3   22BD           00425                         CALL    CheckIR_Range
+00E4   1D03           00426                         BTFSS   STATUS,Z
+00E5   28F4           00427                         GOTO    WaitForStartH_UK103P_StateRetEr ; wrong length
+                      00428 
+00E6   3001           00429                         MOVLW   HIGH    _DataPulseLengthH1a
+00E7   00B7           00430                         MOVWF   CompareDataH
+00E8   303D           00431                         MOVLW   LOW     _DataPulseLengthH1a
+00E9   00B8           00432                         MOVWF   CompareDataL
+00EA   22BD           00433                         CALL    CheckIR_Range
+00EB   1903           00434                         BTFSC   STATUS,Z
+00EC   28F4           00435                         GOTO    WaitForStartH_UK103P_StateRetEr ; wrong length
+                      00436 ;
+00ED   3004           00437                         MOVLW   _GetCurrentBitUK103P
+00EE   00B4           00438                         MOVWF   State
+                      00439 #if 1
+00EF   3006           00440                         MOVLW   0x6
+00F0   00B6           00441                         MOVWF   IR_BitCounter
+00F1   3002           00442                         MOVLW   0x02
+00F2   00B9           00443                         MOVWF   IR_BitMask
+                      00444 #else
+                      00445                         CLRF    IR_BitCounter
+                      00446                         MOVLW   0x80
+                      00447                         MOVWF   IR_BitMask
+                      00448 #endif
+                      00449 
+00F3                  00450 WaitForStartH_UK103P_StateRet:
+00F3   0008           00451                         RETURN
+00F4                  00452 WaitForStartH_UK103P_StateRetEr:
+00F4   2841           00453                         GOTO    VarInit
+                      00454 
+                      00455 ;--------------------------------------------------------------------
+00F5                  00456 GetCurrentBitSAMSUNG_State:
+00F5   1C24           00457                         BTFSS   Flag,_LowLevel
+00F6   2907           00458                         GOTO    GetCurrentBitSAMSUNG_StateHigh
+                      00459 ; process SAMSUNG codes
+                      00460 ; 0034h sample here
+                      00461 ; check for valid range of data pulse (low level)
+00F7   3000           00462                         MOVLW   HIGH    _DataPulseLengthL0
+00F8   00B7           00463                         MOVWF   CompareDataH
+00F9   3003           00464                         MOVLW   LOW     _DataPulseLengthL0
+00FA   00B8           00465                         MOVWF   CompareDataL
+00FB   22BD           00466                         CALL    CheckIR_Range
+00FC   1D03           00467                         BTFSS   STATUS,Z
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 13
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00FD   2906           00468                         GOTO    GetCurrentBitSAMSUNG_StateRetEr ; wrong length
+                      00469 
+00FE   3000           00470                         MOVLW   HIGH    _DataPulseLengthL1
+00FF   00B7           00471                         MOVWF   CompareDataH
+0100   3021           00472                         MOVLW   LOW     _DataPulseLengthL1
+0101   00B8           00473                         MOVWF   CompareDataL
+0102   22BD           00474                         CALL    CheckIR_Range
+0103   1903           00475                         BTFSC   STATUS,Z
+0104   2906           00476                         GOTO    GetCurrentBitSAMSUNG_StateRetEr ; wrong length
+                      00477 ; tested ok so far
+0105                  00478 GetCurrentBitSAMSUNG_StateRet:
+0105   0008           00479                         RETURN
+0106                  00480 GetCurrentBitSAMSUNG_StateRetEr:
+0106   2841           00481                         GOTO    VarInit
+0107                  00482 GetCurrentBitSAMSUNG_StateHigh:
+                      00483 ; check for valid range of data pulse (high level)
+                      00484 ; check for 2 possible valid ranges
+0107   3000           00485                         MOVLW   HIGH    _DataPulseLengthH0
+0108   00B7           00486                         MOVWF   CompareDataH
+0109   3022           00487                         MOVLW   LOW     _DataPulseLengthH0
+010A   00B8           00488                         MOVWF   CompareDataL
+010B   22BD           00489                         CALL    CheckIR_Range
+010C   1D03           00490                         BTFSS   STATUS,Z
+010D   2929           00491                         GOTO    GetCurrentBitSAMSUNG_StateHigh01        ; try the other possiblity
+                      00492 
+010E   3000           00493                         MOVLW   HIGH    _DataPulseLengthH1
+010F   00B7           00494                         MOVWF   CompareDataH
+0110   303F           00495                         MOVLW   LOW     _DataPulseLengthH1
+0111   00B8           00496                         MOVWF   CompareDataL
+0112   22BD           00497                         CALL    CheckIR_Range
+0113   1903           00498                         BTFSC   STATUS,Z
+0114   2906           00499                         GOTO    GetCurrentBitSAMSUNG_StateRetEr ; wrong length
+                      00500 ; length is ok - current bit is 1
+                      00501 ; calculate address in buffer
+0115   0C36           00502                         RRF     IR_BitCounter,w
+0116   00A5           00503                         MOVWF   temp
+0117   0CA5           00504                         RRF     temp,f
+0118   0CA5           00505                         RRF     temp,f
+0119   3003           00506                         MOVLW   0x03
+011A   0525           00507                         ANDWF   temp,w
+011B   3E3A           00508                         ADDLW   IR_DataBuffer
+011C   0084           00509                         MOVWF   FSR
+                      00510 ; update current bit
+011D   0839           00511                         MOVF    IR_BitMask,w
+011E   0480           00512                         IORWF   INDF,f
+                      00513 ; 
+011F                  00514 GetCurrentBitSAMSUNG_StateHigh00:
+011F   1003           00515                         BCF     STATUS,C
+0120   1839           00516                         BTFSC   IR_BitMask,0
+0121   1403           00517                         BSF     STATUS,C
+0122   0CB9           00518                         RRF     IR_BitMask,f
+                      00519 
+0123   0AB6           00520                         INCF    IR_BitCounter,f
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 14
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0124   3020           00521                         MOVLW   D'32'                   ; IR packet length in bits
+0125   0236           00522                         SUBWF   IR_BitCounter,w
+0126   1903           00523                         BTFSC   STATUS,Z
+0127   2A68           00524                         GOTO    ValidateDataSAMSUNG
+0128   2905           00525                         GOTO    GetCurrentBitSAMSUNG_StateRet
+0129                  00526 GetCurrentBitSAMSUNG_StateHigh01:
+0129   3000           00527                         MOVLW   HIGH    _DataPulseLengthL0
+012A   00B7           00528                         MOVWF   CompareDataH
+012B   3003           00529                         MOVLW   LOW     _DataPulseLengthL0
+012C   00B8           00530                         MOVWF   CompareDataL
+012D   22BD           00531                         CALL    CheckIR_Range
+012E   1D03           00532                         BTFSS   STATUS,Z
+012F   2906           00533                         GOTO    GetCurrentBitSAMSUNG_StateRetEr ; wrong length
+                      00534 
+0130   3000           00535                         MOVLW   HIGH    _DataPulseLengthL1
+0131   00B7           00536                         MOVWF   CompareDataH
+0132   3021           00537                         MOVLW   LOW     _DataPulseLengthL1
+0133   00B8           00538                         MOVWF   CompareDataL
+0134   22BD           00539                         CALL    CheckIR_Range
+0135   1903           00540                         BTFSC   STATUS,Z
+0136   2906           00541                         GOTO    GetCurrentBitSAMSUNG_StateRetEr ; wrong length
+                      00542 ; length is ok - current bit is 0
+0137   291F           00543                         GOTO    GetCurrentBitSAMSUNG_StateHigh00
+                      00544 
+                      00545 ;--------------------------------------------------------------------
+0138                  00546 GetCurrentBitUK103P_State:
+0138   1C24           00547                         BTFSS   Flag,_LowLevel
+0139   294A           00548                         GOTO    GetCurrentBitUK103P_StateHigh
+                      00549 ; process UK103P codes
+                      00550 ; check for valid range of data pulse (low level)
+013A   3000           00551                         MOVLW   HIGH    _StartPulseLengthL0a
+013B   00B7           00552                         MOVWF   CompareDataH
+013C   300C           00553                         MOVLW   LOW     _StartPulseLengthL0a
+013D   00B8           00554                         MOVWF   CompareDataL
+013E   22BD           00555                         CALL    CheckIR_Range
+013F   1D03           00556                         BTFSS   STATUS,Z
+0140   2949           00557                         GOTO    GetCurrentBitUK103P_StateRetEr  ; wrong length
+                      00558 
+0141   3000           00559                         MOVLW   HIGH    _StartPulseLengthL1a
+0142   00B7           00560                         MOVWF   CompareDataH
+0143   3017           00561                         MOVLW   LOW     _StartPulseLengthL1a
+0144   00B8           00562                         MOVWF   CompareDataL
+0145   22BD           00563                         CALL    CheckIR_Range
+0146   1903           00564                         BTFSC   STATUS,Z
+0147   2949           00565                         GOTO    GetCurrentBitUK103P_StateRetEr  ; wrong length
+                      00566 ; tested ok so far
+0148                  00567 GetCurrentBitUK103P_StateRet:
+0148   0008           00568                         RETURN
+0149                  00569 GetCurrentBitUK103P_StateRetEr:
+0149   2841           00570                         GOTO    VarInit
+014A                  00571 GetCurrentBitUK103P_StateHigh:
+                      00572 ; check for valid range of data pulse (high level)
+                      00573 ; check for 2 possible valid ranges
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 15
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+014A   3000           00574                         MOVLW   HIGH    _DataPulseLengthH0a
+014B   00B7           00575                         MOVWF   CompareDataH
+014C   30DD           00576                         MOVLW   LOW     _DataPulseLengthH0a
+014D   00B8           00577                         MOVWF   CompareDataL
+014E   22BD           00578                         CALL    CheckIR_Range
+014F   1D03           00579                         BTFSS   STATUS,Z
+0150   296C           00580                         GOTO    GetCurrentBitUK103P_StateHigh01 ; try the other possiblity
+                      00581 
+0151   3001           00582                         MOVLW   HIGH    _DataPulseLengthH1a
+0152   00B7           00583                         MOVWF   CompareDataH
+0153   303D           00584                         MOVLW   LOW     _DataPulseLengthH1a
+0154   00B8           00585                         MOVWF   CompareDataL
+0155   22BD           00586                         CALL    CheckIR_Range
+0156   1903           00587                         BTFSC   STATUS,Z
+0157   2949           00588                         GOTO    GetCurrentBitUK103P_StateRetEr  ; wrong length
+                      00589 ; length is ok - current bit is 1
+                      00590 ; calculate address in buffer
+0158   0C36           00591                         RRF     IR_BitCounter,w
+0159   00A5           00592                         MOVWF   temp
+015A   0CA5           00593                         RRF     temp,f
+015B   0CA5           00594                         RRF     temp,f
+015C   3003           00595                         MOVLW   0x03
+015D   0525           00596                         ANDWF   temp,w
+015E   3E3A           00597                         ADDLW   IR_DataBuffer
+015F   0084           00598                         MOVWF   FSR
+                      00599 ; update current bit
+0160   0839           00600                         MOVF    IR_BitMask,w
+0161   0480           00601                         IORWF   INDF,f
+                      00602 ; 
+0162                  00603 GetCurrentBitUK103P_StateHigh00:
+0162   1003           00604                         BCF     STATUS,C
+0163   1839           00605                         BTFSC   IR_BitMask,0
+0164   1403           00606                         BSF     STATUS,C
+0165   0CB9           00607                         RRF     IR_BitMask,f
+                      00608 
+0166   0AB6           00609                         INCF    IR_BitCounter,f
+0167   3010           00610                         MOVLW   0x6+D'10'                       ; IR packet length in bits, addind initi
+                            al bit position
+0168   0236           00611                         SUBWF   IR_BitCounter,w
+0169   1903           00612                         BTFSC   STATUS,Z
+016A   2A7A           00613                         GOTO    ValidateDataUK103P
+016B   2948           00614                         GOTO    GetCurrentBitUK103P_StateRet
+016C                  00615 GetCurrentBitUK103P_StateHigh01:
+016C   3000           00616                         MOVLW   HIGH    _DataPulseLengthL0a
+016D   00B7           00617                         MOVWF   CompareDataH
+016E   307D           00618                         MOVLW   LOW     _DataPulseLengthL0a
+016F   00B8           00619                         MOVWF   CompareDataL
+0170   22BD           00620                         CALL    CheckIR_Range
+0171   1D03           00621                         BTFSS   STATUS,Z
+0172   2949           00622                         GOTO    GetCurrentBitUK103P_StateRetEr  ; wrong length
+                      00623 
+0173   3000           00624                         MOVLW   HIGH    _DataPulseLengthL1a
+0174   00B7           00625                         MOVWF   CompareDataH
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 16
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0175   30DD           00626                         MOVLW   LOW     _DataPulseLengthL1a
+0176   00B8           00627                         MOVWF   CompareDataL
+0177   22BD           00628                         CALL    CheckIR_Range
+0178   1903           00629                         BTFSC   STATUS,Z
+0179   2949           00630                         GOTO    GetCurrentBitUK103P_StateRetEr  ; wrong length
+                      00631 ; length is ok - current bit is 0
+017A   2962           00632                         GOTO    GetCurrentBitUK103P_StateHigh00
+                      00633 
+                      00634 ;--------------------------------------------------------------------
+017B                  00635 IR_toDigitSAMSUNG:
+                      00636 ; verify first 2 bytes
+017B   30E0           00637                         MOVLW   HIGH    _KeyPrefix
+017C   023A           00638                         SUBWF   IR_DataBuffer+0,w
+017D   1D03           00639                         BTFSS   STATUS,Z
+017E   2A43           00640                         GOTO    IR_toDigitErr
+017F   30E0           00641                         MOVLW   LOW     _KeyPrefix
+0180   023B           00642                         SUBWF   IR_DataBuffer+1,w
+0181   1D03           00643                         BTFSS   STATUS,Z
+0182   2A43           00644                         GOTO    IR_toDigitErr
+                      00645 ; verify second 2 bytes
+0183   3020           00646                         MOVLW   HIGH    _Key1
+0184   023C           00647                         SUBWF   IR_DataBuffer+2,w
+0185   1D03           00648                         BTFSS   STATUS,Z
+0186   298B           00649                         GOTO    IR_toDigit01
+0187   30DF           00650                         MOVLW   LOW     _Key1
+0188   023D           00651                         SUBWF   IR_DataBuffer+3,w
+0189   1903           00652                         BTFSC   STATUS,Z
+018A   3431           00653                         RETLW   '1'
+018B                  00654 IR_toDigit01:
+018B   30A0           00655                         MOVLW   HIGH    _Key2
+018C   023C           00656                         SUBWF   IR_DataBuffer+2,w
+018D   1D03           00657                         BTFSS   STATUS,Z
+018E   2993           00658                         GOTO    IR_toDigit02
+018F   305F           00659                         MOVLW   LOW     _Key2
+0190   023D           00660                         SUBWF   IR_DataBuffer+3,w
+0191   1903           00661                         BTFSC   STATUS,Z
+0192   3432           00662                         RETLW   '2'
+0193                  00663 IR_toDigit02:
+0193   3060           00664                         MOVLW   HIGH    _Key3
+0194   023C           00665                         SUBWF   IR_DataBuffer+2,w
+0195   1D03           00666                         BTFSS   STATUS,Z
+0196   299B           00667                         GOTO    IR_toDigit03
+0197   309F           00668                         MOVLW   LOW     _Key3
+0198   023D           00669                         SUBWF   IR_DataBuffer+3,w
+0199   1903           00670                         BTFSC   STATUS,Z
+019A   3433           00671                         RETLW   '3'
+019B                  00672 IR_toDigit03:
+019B   3010           00673                         MOVLW   HIGH    _Key4
+019C   023C           00674                         SUBWF   IR_DataBuffer+2,w
+019D   1D03           00675                         BTFSS   STATUS,Z
+019E   29A3           00676                         GOTO    IR_toDigit04
+019F   30EF           00677                         MOVLW   LOW     _Key4
+01A0   023D           00678                         SUBWF   IR_DataBuffer+3,w
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 17
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01A1   1903           00679                         BTFSC   STATUS,Z
+01A2   3434           00680                         RETLW   '4'
+01A3                  00681 IR_toDigit04:
+01A3   3090           00682                         MOVLW   HIGH    _Key5
+01A4   023C           00683                         SUBWF   IR_DataBuffer+2,w
+01A5   1D03           00684                         BTFSS   STATUS,Z
+01A6   29AB           00685                         GOTO    IR_toDigit05
+01A7   306F           00686                         MOVLW   LOW     _Key5
+01A8   023D           00687                         SUBWF   IR_DataBuffer+3,w
+01A9   1903           00688                         BTFSC   STATUS,Z
+01AA   3435           00689                         RETLW   '5'
+01AB                  00690 IR_toDigit05:
+01AB   3050           00691                         MOVLW   HIGH    _Key6
+01AC   023C           00692                         SUBWF   IR_DataBuffer+2,w
+01AD   1D03           00693                         BTFSS   STATUS,Z
+01AE   29B3           00694                         GOTO    IR_toDigit06
+01AF   30AF           00695                         MOVLW   LOW     _Key6
+01B0   023D           00696                         SUBWF   IR_DataBuffer+3,w
+01B1   1903           00697                         BTFSC   STATUS,Z
+01B2   3436           00698                         RETLW   '6'
+01B3                  00699 IR_toDigit06:
+01B3   3030           00700                         MOVLW   HIGH    _Key7
+01B4   023C           00701                         SUBWF   IR_DataBuffer+2,w
+01B5   1D03           00702                         BTFSS   STATUS,Z
+01B6   29BB           00703                         GOTO    IR_toDigit07
+01B7   30CF           00704                         MOVLW   LOW     _Key7
+01B8   023D           00705                         SUBWF   IR_DataBuffer+3,w
+01B9   1903           00706                         BTFSC   STATUS,Z
+01BA   3437           00707                         RETLW   '7'
+01BB                  00708 IR_toDigit07:
+01BB   30B0           00709                         MOVLW   HIGH    _Key8
+01BC   023C           00710                         SUBWF   IR_DataBuffer+2,w
+01BD   1D03           00711                         BTFSS   STATUS,Z
+01BE   29C3           00712                         GOTO    IR_toDigit08
+01BF   304F           00713                         MOVLW   LOW     _Key8
+01C0   023D           00714                         SUBWF   IR_DataBuffer+3,w
+01C1   1903           00715                         BTFSC   STATUS,Z
+01C2   3438           00716                         RETLW   '8'
+01C3                  00717 IR_toDigit08:
+01C3   3070           00718                         MOVLW   HIGH    _Key9
+01C4   023C           00719                         SUBWF   IR_DataBuffer+2,w
+01C5   1D03           00720                         BTFSS   STATUS,Z
+01C6   29CB           00721                         GOTO    IR_toDigit09
+01C7   308F           00722                         MOVLW   LOW     _Key9
+01C8   023D           00723                         SUBWF   IR_DataBuffer+3,w
+01C9   1903           00724                         BTFSC   STATUS,Z
+01CA   3439           00725                         RETLW   '9'
+01CB                  00726 IR_toDigit09:
+01CB   3088           00727                         MOVLW   HIGH    _Key0
+01CC   023C           00728                         SUBWF   IR_DataBuffer+2,w
+01CD   1D03           00729                         BTFSS   STATUS,Z
+01CE   29D3           00730                         GOTO    IR_toDigit10
+01CF   3077           00731                         MOVLW   LOW     _Key0
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 18
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01D0   023D           00732                         SUBWF   IR_DataBuffer+3,w
+01D1   1903           00733                         BTFSC   STATUS,Z
+01D2   3430           00734                         RETLW   '0'
+01D3                  00735 IR_toDigit10:
+01D3   3040           00736                         MOVLW   HIGH    _PowerKey
+01D4   023C           00737                         SUBWF   IR_DataBuffer+2,w
+01D5   1D03           00738                         BTFSS   STATUS,Z
+01D6   29DB           00739                         GOTO    IR_toDigit11
+01D7   30BF           00740                         MOVLW   LOW     _PowerKey
+01D8   023D           00741                         SUBWF   IR_DataBuffer+3,w
+01D9   1903           00742                         BTFSC   STATUS,Z
+01DA   3481           00743                         RETLW   _Power
+01DB                  00744 IR_toDigit11:
+01DB   30F0           00745                         MOVLW   HIGH    _MuteKey
+01DC   023C           00746                         SUBWF   IR_DataBuffer+2,w
+01DD   1D03           00747                         BTFSS   STATUS,Z
+01DE   29E3           00748                         GOTO    IR_toDigit12
+01DF   300F           00749                         MOVLW   LOW     _MuteKey
+01E0   023D           00750                         SUBWF   IR_DataBuffer+3,w
+01E1   1903           00751                         BTFSC   STATUS,Z
+01E2   3482           00752                         RETLW   _Mute
+01E3                  00753 IR_toDigit12:
+01E3   30E0           00754                         MOVLW   HIGH    _VolumeUpKey
+01E4   023C           00755                         SUBWF   IR_DataBuffer+2,w
+01E5   1D03           00756                         BTFSS   STATUS,Z
+01E6   29EB           00757                         GOTO    IR_toDigit13
+01E7   301F           00758                         MOVLW   LOW     _VolumeUpKey
+01E8   023D           00759                         SUBWF   IR_DataBuffer+3,w
+01E9   1903           00760                         BTFSC   STATUS,Z
+01EA   3483           00761                         RETLW   _VolumeUp
+01EB                  00762 IR_toDigit13:
+01EB   3048           00763                         MOVLW   HIGH    _ChannelUpKey
+01EC   023C           00764                         SUBWF   IR_DataBuffer+2,w
+01ED   1D03           00765                         BTFSS   STATUS,Z
+01EE   29F3           00766                         GOTO    IR_toDigit14
+01EF   30B7           00767                         MOVLW   LOW     _ChannelUpKey
+01F0   023D           00768                         SUBWF   IR_DataBuffer+3,w
+01F1   1903           00769                         BTFSC   STATUS,Z
+01F2   3484           00770                         RETLW   _ChannelUp
+01F3                  00771 IR_toDigit14:
+01F3   30D0           00772                         MOVLW   HIGH    _VolumeDownKey
+01F4   023C           00773                         SUBWF   IR_DataBuffer+2,w
+01F5   1D03           00774                         BTFSS   STATUS,Z
+01F6   29FB           00775                         GOTO    IR_toDigit15
+01F7   302F           00776                         MOVLW   LOW     _VolumeDownKey
+01F8   023D           00777                         SUBWF   IR_DataBuffer+3,w
+01F9   1903           00778                         BTFSC   STATUS,Z
+01FA   3485           00779                         RETLW   _VolumeDown
+01FB                  00780 IR_toDigit15:
+01FB   3008           00781                         MOVLW   HIGH    _ChannelDownKey
+01FC   023C           00782                         SUBWF   IR_DataBuffer+2,w
+01FD   1D03           00783                         BTFSS   STATUS,Z
+01FE   2A03           00784                         GOTO    IR_toDigit16
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 19
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01FF   30F7           00785                         MOVLW   LOW     _ChannelDownKey
+0200   023D           00786                         SUBWF   IR_DataBuffer+3,w
+0201   1903           00787                         BTFSC   STATUS,Z
+0202   3486           00788                         RETLW   _ChannelDown
+0203                  00789 IR_toDigit16:
+0203   3028           00790                         MOVLW   HIGH    _ChannelPlus10_Key
+0204   023C           00791                         SUBWF   IR_DataBuffer+2,w
+0205   1D03           00792                         BTFSS   STATUS,Z
+0206   2A0B           00793                         GOTO    IR_toDigit17
+0207   30D7           00794                         MOVLW   LOW     _ChannelPlus10_Key
+0208   023D           00795                         SUBWF   IR_DataBuffer+3,w
+0209   1903           00796                         BTFSC   STATUS,Z
+020A   3487           00797                         RETLW   _ChannelPlus10
+020B                  00798 IR_toDigit17:
+020B   30F8           00799                         MOVLW   HIGH    _RecallKey
+020C   023C           00800                         SUBWF   IR_DataBuffer+2,w
+020D   1D03           00801                         BTFSS   STATUS,Z
+020E   2A13           00802                         GOTO    IR_toDigit18
+020F   3007           00803                         MOVLW   LOW     _RecallKey
+0210   023D           00804                         SUBWF   IR_DataBuffer+3,w
+0211   1903           00805                         BTFSC   STATUS,Z
+0212   3488           00806                         RETLW   _Recall
+0213                  00807 IR_toDigit18:
+0213   3078           00808                         MOVLW   HIGH    _P_ModeKey
+0214   023C           00809                         SUBWF   IR_DataBuffer+2,w
+0215   1D03           00810                         BTFSS   STATUS,Z
+0216   2A1B           00811                         GOTO    IR_toDigit19
+0217   3087           00812                         MOVLW   LOW     _P_ModeKey
+0218   023D           00813                         SUBWF   IR_DataBuffer+3,w
+0219   1903           00814                         BTFSC   STATUS,Z
+021A   348A           00815                         RETLW   _P_Mode
+021B                  00816 IR_toDigit19:
+021B   3038           00817                         MOVLW   HIGH    _ModeDownKey
+021C   023C           00818                         SUBWF   IR_DataBuffer+2,w
+021D   1D03           00819                         BTFSS   STATUS,Z
+021E   2A23           00820                         GOTO    IR_toDigit20
+021F   30C7           00821                         MOVLW   LOW     _ModeDownKey
+0220   023D           00822                         SUBWF   IR_DataBuffer+3,w
+0221   1903           00823                         BTFSC   STATUS,Z
+0222   348B           00824                         RETLW   _ModeDown
+0223                  00825 IR_toDigit20:
+0223   30B8           00826                         MOVLW   HIGH    _ModeUpKey
+0224   023C           00827                         SUBWF   IR_DataBuffer+2,w
+0225   1D03           00828                         BTFSS   STATUS,Z
+0226   2A2B           00829                         GOTO    IR_toDigit21
+0227   3047           00830                         MOVLW   LOW     _ModeUpKey
+0228   023D           00831                         SUBWF   IR_DataBuffer+3,w
+0229   1903           00832                         BTFSC   STATUS,Z
+022A   348C           00833                         RETLW   _ModeUp
+022B                  00834 IR_toDigit21:
+022B   30C8           00835                         MOVLW   HIGH    _StdKey
+022C   023C           00836                         SUBWF   IR_DataBuffer+2,w
+022D   1D03           00837                         BTFSS   STATUS,Z
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 20
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+022E   2A33           00838                         GOTO    IR_toDigit22
+022F   3037           00839                         MOVLW   LOW     _StdKey
+0230   023D           00840                         SUBWF   IR_DataBuffer+3,w
+0231   1903           00841                         BTFSC   STATUS,Z
+0232   348D           00842                         RETLW   _Std
+0233                  00843 IR_toDigit22:
+0233   30C0           00844                         MOVLW   HIGH    _SleepKey
+0234   023C           00845                         SUBWF   IR_DataBuffer+2,w
+0235   1D03           00846                         BTFSS   STATUS,Z
+0236   2A3B           00847                         GOTO    IR_toDigit23
+0237   303F           00848                         MOVLW   LOW     _SleepKey
+0238   023D           00849                         SUBWF   IR_DataBuffer+3,w
+0239   1903           00850                         BTFSC   STATUS,Z
+023A   348E           00851                         RETLW   _Sleep
+023B                  00852 IR_toDigit23:
+023B   3080           00853                         MOVLW   HIGH    _TV_VideoKey
+023C   023C           00854                         SUBWF   IR_DataBuffer+2,w
+023D   1D03           00855                         BTFSS   STATUS,Z
+023E   2A43           00856                         GOTO    IR_toDigitErr
+023F   307F           00857                         MOVLW   LOW     _TV_VideoKey
+0240   023D           00858                         SUBWF   IR_DataBuffer+3,w
+0241   1903           00859                         BTFSC   STATUS,Z
+0242   348F           00860                         RETLW   _TV_Video
+0243                  00861 IR_toDigitErr:
+0243   34FF           00862                         RETLW   0xFF
+                      00863 
+                      00864 ;--------------------------------------------------------------------
+0244                  00865 IR_toDigitUK103P:
+0244   3001           00866                         MOVLW   0x01
+0245   053A           00867                         ANDWF   IR_DataBuffer+0,w
+0246   3C01           00868                         SUBLW   0x01
+0247   1D03           00869                         BTFSS   STATUS,Z
+0248   2A67           00870                         GOTO    IR_toDigitUK103P_Err
+                      00871 
+0249   30DD           00872                         MOVLW   _UK_PowerKey
+024A   023B           00873                         SUBWF   IR_DataBuffer+1,w
+024B   1D03           00874                         BTFSS   STATUS,Z
+024C   2A4E           00875                         GOTO    IR_toDigitUK103P_01
+024D   3481           00876                         RETLW   _Power
+024E                  00877 IR_toDigitUK103P_01:
+024E   30C5           00878                         MOVLW   _UK_MuteKey
+024F   023B           00879                         SUBWF   IR_DataBuffer+1,w
+0250   1D03           00880                         BTFSS   STATUS,Z
+0251   2A53           00881                         GOTO    IR_toDigitUK103P_02
+0252   3482           00882                         RETLW   _Mute
+0253                  00883 IR_toDigitUK103P_02:
+0253   30DF           00884                         MOVLW   _UK_ChannelUpKey
+0254   023B           00885                         SUBWF   IR_DataBuffer+1,w
+0255   1D03           00886                         BTFSS   STATUS,Z
+0256   2A58           00887                         GOTO    IR_toDigitUK103P_03
+0257   3484           00888                         RETLW   _ChannelUp
+0258                  00889 IR_toDigitUK103P_03:
+0258   30E0           00890                         MOVLW   _UK_ChannelDownKey
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 21
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0259   023B           00891                         SUBWF   IR_DataBuffer+1,w
+025A   1D03           00892                         BTFSS   STATUS,Z
+025B   2A5D           00893                         GOTO    IR_toDigitUK103P_04
+025C   3486           00894                         RETLW   _ChannelDown
+025D                  00895 IR_toDigitUK103P_04:
+025D   30E9           00896                         MOVLW   _UK_VolumeUpKey
+025E   023B           00897                         SUBWF   IR_DataBuffer+1,w
+025F   1D03           00898                         BTFSS   STATUS,Z
+0260   2A62           00899                         GOTO    IR_toDigitUK103P_05
+0261   3483           00900                         RETLW   _VolumeUp
+0262                  00901 IR_toDigitUK103P_05:
+0262   30EA           00902                         MOVLW   _UK_VolumeDownKey
+0263   023B           00903                         SUBWF   IR_DataBuffer+1,w
+0264   1D03           00904                         BTFSS   STATUS,Z
+0265   2A67           00905                         GOTO    IR_toDigitUK103P_06
+0266   3485           00906                         RETLW   _VolumeDown
+0267                  00907 IR_toDigitUK103P_06:
+                      00908 
+0267                  00909 IR_toDigitUK103P_Err:
+0267   34FF           00910                         RETLW   0xFF
+                      00911 
+                      00912 ;--------------------------------------------------------------------
+0268                  00913 ValidateDataSAMSUNG:
+0268   217B           00914                         CALL    IR_toDigitSAMSUNG
+0269   00AB           00915                         MOVWF   IR_KeyCode
+026A   3CFF           00916                         SUBLW   0xFF
+026B   1903           00917                         BTFSC   STATUS,Z
+026C   2A77           00918                         GOTO    ValidateDataErr         ; it's not one of valid buttons
+                      00919 #if IR_SINGLE
+026D   1524           00920         BSF     Flag,_ValidIR_Code
+                      00921 #endif
+                      00922 ; 
+026E   0835           00923                         MOVF    RX_CharsCount,w
+026F   1D03           00924                         BTFSS   STATUS,Z
+0270   2A74           00925                         GOTO    ValidateData01
+                      00926 ; First character 
+0271   0AB5           00927                         INCF    RX_CharsCount,f
+0272   082B           00928                         MOVF    IR_KeyCode,w
+0273   2A77           00929                         GOTO    ValidateDataRet
+0274                  00930 ValidateData01:
+                      00931 ; got extra characters - ignore them
+0274                  00932 ValidateData02:
+0274   30FF           00933                         MOVLW   0xFF    ; invalid value
+0275   00B5           00934                         MOVWF   RX_CharsCount
+0276   2A77           00935                         GOTO    ValidateDataErr
+                      00936 
+0277                  00937 ValidateDataRet:
+                      00938 ; $$$
+0277                  00939 ValidateDataErr:
+0277   3000           00940                         MOVLW   _WaitForStartL
+0278   00B4           00941                         MOVWF   State
+0279   0008           00942                         RETURN
+                      00943 
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 22
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00944 ;--------------------------------------------------------------------
+027A                  00945 ValidateDataUK103P:
+                      00946 ; wait for IR to stop
+027A   22AA           00947                         CALL    SetClearIR_Timeout
+027B   22B1           00948                         CALL    ClearElapsedTime
+                      00949 ; waiting for clear state
+027C                  00950 WC1:
+027C   0064           00951                         CLRWDT
+027D   1D85           00952                         BTFSS   GPIO,_IR_Data
+027E   22B1           00953                         CALL    ClearElapsedTime
+                      00954 
+027F   22B5           00955                         CALL    IncElapsedTime
+0280   22C8           00956                         CALL    TimeoutCheck
+0281   1903           00957                         BTFSC   STATUS,Z
+0282   2A84           00958                         GOTO    WC1_R   ; if timeout
+0283   2A7C           00959                         GOTO    WC1
+0284                  00960 WC1_R:
+0284   2244           00961                         CALL    IR_toDigitUK103P
+0285   00AB           00962                         MOVWF   IR_KeyCode
+0286   3CFF           00963                         SUBLW   0xFF
+0287   1903           00964                         BTFSC   STATUS,Z
+0288   2A93           00965                         GOTO    ValidateDataUK103P_Err          ; it's not one of valid buttons
+                      00966 #if IR_SINGLE
+0289   1524           00967         BSF     Flag,_ValidIR_Code
+                      00968 #endif
+                      00969 ; 
+028A   0835           00970                         MOVF    RX_CharsCount,w
+028B   1D03           00971                         BTFSS   STATUS,Z
+028C   2A90           00972                         GOTO    ValidateDataUK103P_01
+                      00973 ; First character 
+028D   0AB5           00974                         INCF    RX_CharsCount,f
+028E   082B           00975                         MOVF    IR_KeyCode,w
+028F   2A93           00976                         GOTO    ValidateDataUK103P_Ret
+0290                  00977 ValidateDataUK103P_01:
+                      00978 ; got extra characters - ignore them
+0290                  00979 ValidateDataUK103P_02:
+0290   30FF           00980                         MOVLW   0xFF    ; invalid value
+0291   00B5           00981                         MOVWF   RX_CharsCount
+0292   2A93           00982                         GOTO    ValidateDataUK103P_Err
+                      00983 
+0293                  00984 ValidateDataUK103P_Ret:
+0293                  00985 ValidateDataUK103P_Err:
+0293   3000           00986                         MOVLW   _WaitForStartL
+0294   00B4           00987                         MOVWF   State
+0295   0008           00988                         RETURN
+                      00989 
+                      00990 ;--------------------------------------------------------------------
+                      00991 ; 14 clocks (including call)
+0296                  00992 CounterCheck:
+                      00993 ; Compare higher bytes
+0296   3050           00994                         MOVLW   HIGH _HighCountValue
+0297   022D           00995                         SUBWF   IR_LengthCounterH,w             ;
+0298   1D03           00996                         BTFSS   STATUS,Z
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 23
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0299   2AA2           00997                         GOTO    Cmpr_notz1
+                      00998 ; Compare lower bytes
+029A   0000           00999                         NOP
+029B   3000           01000                         MOVLW   LOW _HighCountValue
+029C   022C           01001                         SUBWF   IR_LengthCounterL,w             ;
+029D                  01002 Cmpr_notz:
+029D   1C03           01003                         BTFSS   STATUS,C                ;
+029E   2AA1           01004                         GOTO    CC_Exit
+029F   0000           01005                         NOP
+                      01006 ; Counter is more or equal than max. value
+02A0   3400           01007                         RETLW   0                       ;
+02A1                  01008 CC_Exit:
+02A1   3401           01009                         RETLW   1                       ;
+02A2                  01010 Cmpr_notz1:
+02A2   2A9D           01011                         GOTO    Cmpr_notz
+                      01012 
+                      01013 ;--------------------------------------------------------------------
+  000003E8            01014 _WaitIR_Timeout         EQU     D'1000'         ;
+  00000000            01015 _WaitIR_TimeoutG        EQU     D'0'            ; about 3 seconds
+02A3                  01016 SetWaitIR_Timeout:
+02A3   3000           01017                         MOVLW   _WaitIR_TimeoutG
+02A4   00B1           01018                         MOVWF   TimeoutG
+02A5   3003           01019                         MOVLW   HIGH    _WaitIR_Timeout
+02A6   00B2           01020                         MOVWF   TimeoutH
+02A7   30E8           01021                         MOVLW   LOW     _WaitIR_Timeout
+02A8   00B3           01022                         MOVWF   TimeoutL
+02A9   0008           01023                         RETURN
+                      01024 ;--------------------------------------------------------------------
+  00001388            01025 _ClearIR_Timeout        EQU     D'5000'         ;
+  00000000            01026 _ClearIR_TimeoutG       EQU     D'0'            ;
+02AA                  01027 SetClearIR_Timeout:
+02AA   3000           01028                         MOVLW   _ClearIR_TimeoutG
+02AB   00B1           01029                         MOVWF   TimeoutG
+02AC   3013           01030                         MOVLW   HIGH    _ClearIR_Timeout
+02AD   00B2           01031                         MOVWF   TimeoutH
+02AE   3088           01032                         MOVLW   LOW     _ClearIR_Timeout
+02AF   00B3           01033                         MOVWF   TimeoutL
+02B0   0008           01034                         RETURN
+                      01035 ;--------------------------------------------------------------------
+                      01036 ; Timing: 7 (including CALL)
+02B1                  01037 ClearElapsedTime:
+02B1   01AE           01038                         CLRF    ElapsedTimeG
+02B2   01AF           01039                         CLRF    ElapsedTimeH
+02B3   01B0           01040                         CLRF    ElapsedTimeL
+02B4   0008           01041                         RETURN
+                      01042 
+                      01043 ;--------------------------------------------------------------------
+                      01044 ; Timing: 9 commands (incl. CALL)
+02B5                  01045 IncElapsedTime:
+02B5   0FB0           01046                         INCFSZ  ElapsedTimeL,f
+02B6   2ABB           01047                         GOTO    IE0
+02B7   0FAF           01048                         INCFSZ  ElapsedTimeH,f
+02B8   2ABC           01049                         GOTO    IncElapsedTimeRet
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 24
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+02B9   0AAE           01050                         INCF    ElapsedTimeG,f
+02BA   0008           01051                         RETURN
+02BB                  01052 IE0:
+02BB   2ABC           01053                         GOTO    IncElapsedTimeRet
+02BC                  01054 IncElapsedTimeRet:
+02BC   0008           01055                         RETURN
+                      01056 
+                      01057 ;--------------------------------------------------------------------
+                      01058 ; 
+02BD                  01059 CheckIR_Range:
+02BD   0837           01060                         MOVF    CompareDataH,w          ;
+02BE   022D           01061                         SUBWF   IR_LengthCounterH,w             ; W:=ElapsedTimeH-nn
+02BF   1C03           01062                         BTFSS   STATUS,C
+02C0   2ADE           01063                         GOTO    TE_Exit01               ; C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+02C1   1D03           01064                         BTFSS   STATUS,Z
+02C2   2AE7           01065                         GOTO    Timeout         ; ElapsedTimeH>SpecifiedTimeH
+                      01066 ; Compare lower bytes
+02C3   0838           01067                         MOVF    CompareDataL,W          ;
+02C4   022C           01068                         SUBWF   IR_LengthCounterL,w             ;W:=ElapsedTimeL-nn
+02C5   1C03           01069                         BTFSS   STATUS,C                ;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+02C6   2AEA           01070                         GOTO    TE_Exit
+02C7   2AE7           01071                         GOTO    Timeout
+                      01072 
+                      01073 ;--------------------------------------------------------------------
+                      01074 ; Fixed timing: 25 cycles (incl. CALL)
+02C8                  01075 TimeoutCheck:
+                      01076 ; Compare ElapsedTime And specified Time
+                      01077 ; Compare highest bytes
+02C8   0831           01078                         MOVF    TimeoutG,w              ;
+02C9   022E           01079                         SUBWF   ElapsedTimeG,w          ; W:=ElapsedTimeG-nn
+02CA   1C03           01080                         BTFSS   STATUS,C
+02CB   2AD9           01081                         GOTO    TE_ExitG                ; C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+02CC   1D03           01082                         BTFSS   STATUS,Z
+02CD   2AD8           01083                         GOTO    TE_TimeoutG             ; ElapsedTimeH>SpecifiedTimeH
+02CE   0000           01084                         NOP
+                      01085 ; Compare higher bytes
+                      01086 ; 18 cycles (incl. CALL)
+                      01087 ;TimeoutCheck:
+02CF   0832           01088                         MOVF    TimeoutH,w              ;
+02D0   022F           01089                         SUBWF   ElapsedTimeH,w          ; W:=ElapsedTimeH-nn
+02D1   1C03           01090                         BTFSS   STATUS,C
+02D2   2ADE           01091                         GOTO    TE_Exit01               ; C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+02D3   1903           01092                         BTFSC   STATUS,Z
+02D4   2AE2           01093                         GOTO    CompareL
+02D5   2AD6           01094                         GOTO    Timeout01               ; ElapsedTimeH>SpecifiedTimeH
+02D6                  01095 Timeout01:
+02D6   2AD7           01096                         GOTO    $+1
+02D7   2AE7           01097                         GOTO    Timeout
+02D8                  01098 TE_TimeoutG:
+02D8   2AD9           01099                         GOTO    $+1
+02D9                  01100 TE_ExitG:
+02D9   2ADA           01101                         GOTO    $+1
+02DA   2ADB           01102                         GOTO    $+1
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 25
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+02DB   2ADC           01103                         GOTO    $+1
+02DC   2ADD           01104                         GOTO    $+1
+02DD   0000           01105                         NOP
+02DE                  01106 TE_Exit01:
+02DE   2ADF           01107                         GOTO    $+1
+02DF   2AE0           01108                         GOTO    $+1
+02E0   0000           01109                         NOP
+02E1   2AEA           01110                         GOTO    TE_Exit
+02E2                  01111 CompareL:
+                      01112 ; Compare lower bytes
+02E2   0833           01113                         MOVF    TimeoutL,W              ;
+02E3   0230           01114                         SUBWF   ElapsedTimeL,w          ;W:=ElapsedTimeL-nn
+02E4   1C03           01115                         BTFSS   STATUS,C                ;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+02E5   2AEA           01116                         GOTO    TE_Exit
+02E6   0000           01117                         NOP
+                      01118 ; If ElapsedTime>Timeout Value then we're here
+02E7                  01119 Timeout:
+02E7   0000           01120                         NOP
+02E8   3900           01121                         ANDLW   0x00
+02E9   0008           01122                         RETURN                  ; Timeout has been reached
+02EA                  01123 TE_Exit:
+02EA   3001           01124                         MOVLW   0x01
+02EB   3800           01125                         IORLW   0x00            ; Timeout hasn't been reached
+02EC   0008           01126                         RETURN
+                      01127 
+                      01128 ;--------------------------------------------------------------------
+02ED                  01129 DisableInterrupts:
+02ED   018B           01130                         CLRF    INTCON
+02EE   088B           01131                         MOVF    INTCON,f
+02EF   1D03           01132                         BTFSS   STATUS,Z
+02F0   018B           01133                         CLRF    INTCON
+02F1   0008           01134                         RETURN
+                      01135 
+                      01136 ;--------------------------------------------------------------------
+                      01137 ;------- Update GPIO based on memory mirror cell ------------
+02F2                  01138 UpdateGPIO:
+02F2   00A7           01139                         MOVWF   RAM_GPIOtemp
+02F3   0826           01140                         MOVF    RAM_GPIO,w
+02F4   0085           01141                         MOVWF   GPIO
+02F5   0827           01142                         MOVF    RAM_GPIOtemp,w
+02F6   0008           01143                         RETURN
+                      01144 
+                      01145 ;--------------------------------------------------------------------
+02F7                  01146 ReturnZero:
+02F7   3900           01147                         ANDLW   0x00    ; set zero flag
+02F8   0008           01148                         RETURN
+                      01149                         
+                      01150 ;--------------------------------------------------------------------
+02F9                  01151 ReturnOne:
+02F9   1103           01152                         BCF             STATUS,Z
+02FA   3401           01153                         RETLW   0x01
+                      01154 
+                      01155 ;--------------------------------------------------------------------
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 26
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+02FB                  01156 CriticalError:
+02FB                  01157 CriticalError00:
+02FB   0064           01158                         CLRWDT
+02FC   2353           01159                         CALL    RedLEDon
+02FD   2026           01160                         CALL    Delay200ms
+02FE   2359           01161                         CALL    RedLEDoff
+02FF   2026           01162                         CALL    Delay200ms
+0300   2AFB           01163                         GOTO    CriticalError00
+                      01164 
+                      01165 ;--------------------------------------------------------------------
+0301                  01166 Delay10ms:
+0301   230B           01167                         CALL    Delay1ms
+0302   230B           01168                         CALL    Delay1ms
+0303   230B           01169                         CALL    Delay1ms
+0304   230B           01170                         CALL    Delay1ms
+0305   230B           01171                         CALL    Delay1ms
+0306   230B           01172                         CALL    Delay1ms
+0307   230B           01173                         CALL    Delay1ms
+0308   230B           01174                         CALL    Delay1ms
+0309   230B           01175                         CALL    Delay1ms
+030A   2B0B           01176                         GOTO    Delay1ms
+                      01177 
+                      01178 ;--------------------------------------------------------------------
+030B                  01179 Delay1ms:
+                      01180 #if CLOCK==D'4000000'
+                      01181 ; 1000 cycles
+030B   3063           01182                         MOVLW   D'99'
+030C   00AA           01183                         MOVWF   DelayVal01
+030D                  01184 Delay1ms1:
+030D   0064           01185                         CLRWDT
+030E   2B0F           01186                         GOTO    $+1
+030F   2B10           01187                         GOTO    $+1
+0310   2B11           01188                         GOTO    $+1
+0311   0BAA           01189                         DECFSZ  DelayVal01,f
+0312   2B0D           01190                         GOTO    Delay1ms1       ; *10
+0313   0000           01191                         NOP
+                      01192 
+0314   2B15           01193                         GOTO    $+1
+0315   2B16           01194                         GOTO    $+1
+                      01195 #else
+                      01196         ERROR   "Need corrections"
+                      01197 #endif
+0316   0008           01198                         RETURN
+                      01199 
+                      01200 ;--------------------------------------------------------------------
+0317                  01201 RS232_Delay2:
+                      01202 ; delay full period of required frequency
+                      01203 ; Period T=1000000/9600=104.166mks
+                      01204 #if CLOCK==D'4000000'
+                      01205 ; OK
+                      01206 #else
+                      01207         Error "Different Clock Speed"
+                      01208 #endif
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 27
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      01209 ; period == 208 commands ;
+0317   3008           01210                         MOVLW   D'19'-D'11'
+0318   00A5           01211                         MOVWF   temp
+0319                  01212 RS232_Delay2_01:
+0319   2B1A           01213                         GOTO    $+1     ; 2
+031A   2B1B           01214                         GOTO    $+1     ; 2
+031B   2B1C           01215                         GOTO    $+1     ; 2
+031C   0000           01216                         NOP             ; 1
+031D   0BA5           01217                         DECFSZ  temp,f  ; 3
+031E   2B19           01218                         GOTO    RS232_Delay2_01 ;
+031F   0000           01219                         NOP             ;
+                      01220 
+0320   2B21           01221                         GOTO    $+1
+                      01222 
+0321   2B22           01223                         GOTO    $+1
+0322   2B23           01224                         GOTO    $+1
+0323   2B24           01225                         GOTO    $+1
+0324   0008           01226                         RETURN
+                      01227 
+                      01228 ;--------------------------------------------------------------------
+                      01229 ; send char to serial port
+0325                  01230 SendChar:
+                      01231 ; software implemented serial communications
+0325   00A0           01232                         MOVWF   TempChar        ; remember value
+                      01233 ; assume that TX is 1 initially
+                      01234 
+                      01235 ; Send 'Start' bit
+0326   3900           01236                         ANDLW   0x00
+0327   2348           01237                         CALL    TX_Out_
+                      01238 
+0328   3001           01239                         MOVLW   0x01
+0329   0520           01240                         ANDWF   TempChar,w
+032A   2348           01241                         CALL    TX_Out_
+032B   3002           01242                         MOVLW   0x02
+032C   0520           01243                         ANDWF   TempChar,w
+032D   2348           01244                         CALL    TX_Out_
+032E   3004           01245                         MOVLW   0x04
+032F   0520           01246                         ANDWF   TempChar,w
+0330   2348           01247                         CALL    TX_Out_
+0331   3008           01248                         MOVLW   0x08
+0332   0520           01249                         ANDWF   TempChar,w
+0333   2348           01250                         CALL    TX_Out_
+0334   3010           01251                         MOVLW   0x10
+0335   0520           01252                         ANDWF   TempChar,w
+0336   2348           01253                         CALL    TX_Out_
+0337   3020           01254                         MOVLW   0x20
+0338   0520           01255                         ANDWF   TempChar,w
+0339   2348           01256                         CALL    TX_Out_
+033A   3040           01257                         MOVLW   0x40
+033B   0520           01258                         ANDWF   TempChar,w
+033C   2348           01259                         CALL    TX_Out_
+033D   3080           01260                         MOVLW   0x80
+033E   0520           01261                         ANDWF   TempChar,w
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 28
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+033F   2348           01262                         CALL    TX_Out_
+                      01263 
+                      01264 ; Send 'Stop' bit
+0340   0103           01265                         CLRW
+0341   3E01           01266                         ADDLW   0x01
+0342   2348           01267                         CALL    TX_Out_
+                      01268 ; set TX back to 1
+0343   0103           01269                         CLRW
+0344   3E01           01270                         ADDLW   0x01
+0345   2348           01271                         CALL    TX_Out_
+                      01272 
+0346   0820           01273                         MOVF    TempChar,w
+0347   0008           01274                         RETURN
+                      01275 
+                      01276 ;--------------------------------------------------------------------
+0348                  01277 TX_Out_:
+                      01278 #if T_TX_INVERTED
+                      01279                         BTFSC   STATUS,Z                ; *
+                      01280 #else
+0348   1D03           01281                         BTFSS   STATUS,Z                ; *
+                      01282 #endif
+0349   2B4F           01283                         GOTO    TX_OUT01_
+034A   0000           01284                         NOP
+034B   1026           01285                         BCF             RAM_GPIO,_TX1
+034C   0826           01286                         MOVF    RAM_GPIO,w
+034D   0085           01287                         MOVWF   GPIO
+034E   2B17           01288                         GOTO    RS232_Delay2
+034F                  01289 TX_OUT01_:              
+034F   1426           01290                         BSF             RAM_GPIO,_TX1
+0350   0826           01291                         MOVF    RAM_GPIO,w
+0351   0085           01292                         MOVWF   GPIO
+0352   2B17           01293                         GOTO    RS232_Delay2
+                      01294 
+                      01295 ;--------------------------------------------------------------------
+0353                  01296 RedLEDon:
+0353   00A7           01297                         MOVWF   RAM_GPIOtemp
+0354   1526           01298                         BSF             RAM_GPIO,_RedLED
+0355   0826           01299                         MOVF    RAM_GPIO,w
+0356   0085           01300                         MOVWF   GPIO
+0357   0827           01301                         MOVF    RAM_GPIOtemp,w
+0358   0008           01302                         RETURN
+                      01303 ;--------------------------------------------------------------------
+0359                  01304 RedLEDoff:
+0359   00A7           01305                         MOVWF   RAM_GPIOtemp
+035A   1126           01306                         BCF     RAM_GPIO,_RedLED
+035B   0826           01307                         MOVF    RAM_GPIO,w
+035C   0085           01308                         MOVWF   GPIO
+035D   0827           01309                         MOVF    RAM_GPIOtemp,w
+035E   0008           01310                         RETURN
+                      01311 
+                      01312 ;--------------------------------------------------------------------
+035F                  01313 AmberLEDon:
+035F   00A7           01314                         MOVWF   RAM_GPIOtemp
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 29
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0360   14A6           01315                         BSF             RAM_GPIO,_AmberLED
+0361   0826           01316                         MOVF    RAM_GPIO,w
+0362   0085           01317                         MOVWF   GPIO
+0363   0827           01318                         MOVF    RAM_GPIOtemp,w
+0364   0008           01319                         RETURN
+                      01320 ;--------------------------------------------------------------------
+0365                  01321 AmberLEDoff:
+0365   00A7           01322                         MOVWF   RAM_GPIOtemp
+0366   10A6           01323                         BCF             RAM_GPIO,_AmberLED
+0367   0826           01324                         MOVF    RAM_GPIO,w
+0368   0085           01325                         MOVWF   GPIO
+0369   0827           01326                         MOVF    RAM_GPIOtemp,w
+036A   0008           01327                         RETURN
+                      01328 
+                      01329 ;--------------------------------------------------------------------
+036B                  01330 PowerOnInit:
+036B   3000           01331                         MOVLW   0x00
+036C   00A6           01332                         MOVWF   RAM_GPIO
+                      01333 #if T_TX_INVERTED
+                      01334                         BCF     RAM_GPIO,_TX1
+                      01335 #else
+036D   1426           01336                         BSF     RAM_GPIO,_TX1
+                      01337 #endif
+036E   0826           01338                         MOVF    RAM_GPIO,w
+036F   0085           01339                         MOVWF   GPIO
+                      01340 
+                      01341 ; turn off comparators (use digital I/O)
+0370   3007           01342                         MOVLW   (1<<CM0)|(1<<CM1)|(1<<CM2)
+0371   0099           01343                         MOVWF   CMCON
+                      01344 
+                      01345 ; Set Bank 1 (80h -ffh)
+0372   1683           01346                         BSF     STATUS,RP0
+                      01347 ; set GPIO to digital operations
+0373   30F0           01348                         MOVLW   ((1<<ANS3)|(1<<ANS2)|(1<<ANS1)|(1<<ANS0))^0xFF
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0374   059F           01349                         ANDWF   ANSEL,f
+                      01350 
+0375   3018           01351                         MOVLW   _Init_GPIO
+0376   0085           01352                         MOVWF   GPIO    ;TRISIO         ; Set data direction for GPIO
+0377   1283           01353                         BCF     STATUS,RP0
+                      01354 ; set interrupt values
+0378   138B           01355                         BCF     INTCON,GIE
+0379   0064           01356                         CLRWDT
+037A   1683           01357                         BSF     STATUS,RP0
+037B   309F           01358                         MOVLW   (1<<NOT_GPPU)|(1<<PSA)|(1<<PS2)|(1<<PS1)|(1<<PS0)|(1<<T0SE)
+037C   0081           01359                         MOVWF   OPTION_REG & 0x7F       ; OPTION_REG
+037D   1283           01360                         BCF     STATUS,RP0
+                      01361 
+                      01362 ; reset flag
+037E   01A4           01363                         CLRF    Flag
+037F   0008           01364                         RETURN
+                      01365 ;--------------------------------------------------------------------
+                      01366 
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 30
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      01367 ;--------------------------------------------------------------------
+03FF                  01368                         ORG             0x3FF
+03FF   34C0           01369                         RETLW   0xC0    ; place calibration value here
+                      01370                         END
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 31
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+ADCON0                            0000001F
+ADCS0                             00000004
+ADCS1                             00000005
+ADCS2                             00000006
+ADFM                              00000007
+ADIE                              00000006
+ADIF                              00000006
+ADON                              00000000
+ADRESH                            0000001E
+ADRESL                            0000009E
+ANS0                              00000000
+ANS1                              00000001
+ANS2                              00000002
+ANS3                              00000003
+ANSEL                             0000009F
+AmberLEDoff                       00000365
+AmberLEDon                        0000035F
+BASERAM                           00000020
+BranchError                       000000A0
+BranchTable1_End                  000000A0
+Branch_Table1                     0000009B
+C                                 00000000
+CAL0                              00000002
+CAL1                              00000003
+CAL2                              00000004
+CAL3                              00000005
+CAL4                              00000006
+CAL5                              00000007
+CC_Exit                           000002A1
+CHS0                              00000002
+CHS1                              00000003
+CINV                              00000004
+CIS                               00000003
+CLOCK                             D'4000000'
+CM0                               00000000
+CM1                               00000001
+CM2                               00000002
+CMCON                             00000019
+CMIE                              00000003
+CMIF                              00000003
+COUT                              00000006
+CheckIR_Range                     000002BD
+ClearElapsedTime                  000002B1
+Cmpr_notz                         0000029D
+Cmpr_notz1                        000002A2
+CompareDataH                      00000037
+CompareDataL                      00000038
+CompareL                          000002E2
+CountHighLevel                    0000005D
+CountHighLevel0                   00000060
+CountHighLevel0a                  00000058
+CountHighLevel0s                  0000008B
+CountHighLevel1                   00000063
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 32
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+CountHighLevel2                   00000068
+CountLowLevel                     00000076
+CountLowLevel0                    00000079
+CountLowLevel0a                   00000071
+CountLowLevel0s                   0000006F
+CountLowLevel1                    0000007C
+CountLowLevel2                    00000084
+CounterCheck                      00000296
+CriticalError                     000002FB
+CriticalError00                   000002FB
+DC                                00000001
+DEBUG                             0
+Delay10ms                         00000301
+Delay1ms                          0000030B
+Delay1ms1                         0000030D
+Delay200ms                        00000026
+DelayVal01                        0000002A
+DisableInterrupts                 000002ED
+EEADR                             0000009B
+EECON1                            0000009C
+EECON2                            0000009D
+EEDATA                            0000009A
+EEIE                              00000007
+EEIF                              00000007
+ElapsedTimeG                      0000002E
+ElapsedTimeH                      0000002F
+ElapsedTimeL                      00000030
+F                                 00000001
+FALSE                             00000000
+FSR                               00000004
+Flag                              00000024
+GIE                               00000007
+GO                                00000001
+GO_DONE                           00000001
+GPIE                              00000003
+GPIF                              00000000
+GPIO                              00000005
+GetCurrentBitSAMSUNG_State        000000F5
+GetCurrentBitSAMSUNG_StateHigh    00000107
+GetCurrentBitSAMSUNG_StateHigh00  0000011F
+GetCurrentBitSAMSUNG_StateHigh01  00000129
+GetCurrentBitSAMSUNG_StateRet     00000105
+GetCurrentBitSAMSUNG_StateRetEr   00000106
+GetCurrentBitUK103P_State         00000138
+GetCurrentBitUK103P_StateHigh     0000014A
+GetCurrentBitUK103P_StateHigh00   00000162
+GetCurrentBitUK103P_StateHigh01   0000016C
+GetCurrentBitUK103P_StateRet      00000148
+GetCurrentBitUK103P_StateRetEr    00000149
+GetIR_Data                        00000048
+GetIR_DataRet                     00000039
+GetIR_DataRet01                   0000003F
+GetIR_DataRetFin                  00000040
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 33
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+GetIR_DataW                       00000021
+IE0                               000002BB
+INDF                              00000000
+INTCON                            0000000B
+INTE                              00000004
+INTEDG                            00000006
+INTF                              00000001
+IOC                               00000096
+IOCB                              00000096
+IRP                               00000007
+IR_BitCounter                     00000036
+IR_BitMask                        00000039
+IR_DataBuffer                     0000003A
+IR_KeyCode                        0000002B
+IR_LengthCounterH                 0000002D
+IR_LengthCounterL                 0000002C
+IR_SINGLE                         1
+IR_toDigit01                      0000018B
+IR_toDigit02                      00000193
+IR_toDigit03                      0000019B
+IR_toDigit04                      000001A3
+IR_toDigit05                      000001AB
+IR_toDigit06                      000001B3
+IR_toDigit07                      000001BB
+IR_toDigit08                      000001C3
+IR_toDigit09                      000001CB
+IR_toDigit10                      000001D3
+IR_toDigit11                      000001DB
+IR_toDigit12                      000001E3
+IR_toDigit13                      000001EB
+IR_toDigit14                      000001F3
+IR_toDigit15                      000001FB
+IR_toDigit16                      00000203
+IR_toDigit17                      0000020B
+IR_toDigit18                      00000213
+IR_toDigit19                      0000021B
+IR_toDigit20                      00000223
+IR_toDigit21                      0000022B
+IR_toDigit22                      00000233
+IR_toDigit23                      0000023B
+IR_toDigitErr                     00000243
+IR_toDigitSAMSUNG                 0000017B
+IR_toDigitUK103P                  00000244
+IR_toDigitUK103P_01               0000024E
+IR_toDigitUK103P_02               00000253
+IR_toDigitUK103P_03               00000258
+IR_toDigitUK103P_04               0000025D
+IR_toDigitUK103P_05               00000262
+IR_toDigitUK103P_06               00000267
+IR_toDigitUK103P_Err              00000267
+IncElapsedTime                    000002B5
+IncElapsedTimeRet                 000002BC
+IntHandle                         0000002F
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 34
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+KeepSTATUS                        00000023
+KeepW                             00000022
+MainLoop                          0000001C
+NOT_BOD                           00000000
+NOT_DONE                          00000001
+NOT_GPPU                          00000007
+NOT_PD                            00000003
+NOT_POR                           00000001
+NOT_T1SYNC                        00000002
+NOT_TO                            00000004
+OPTION_REG                        00000081
+OSCCAL                            00000090
+Offset                            00000021
+PCL                               00000002
+PCLATH                            0000000A
+PCON                              0000008E
+PEIE                              00000006
+PIC12F675                         1
+PIE1                              0000008C
+PIR1                              0000000C
+PS0                               00000000
+PS1                               00000001
+PS2                               00000002
+PSA                               00000003
+PowerOnInit                       0000036B
+ProcessIR_Data                    0000008D
+RAM_GPIO                          00000026
+RAM_GPIOtemp                      00000027
+RD                                00000000
+RP0                               00000005
+RP1                               00000006
+RS232_Delay2                      00000317
+RS232_Delay2_01                   00000319
+RX_CharsCount                     00000035
+RedLEDoff                         00000359
+RedLEDon                          00000353
+ReturnOne                         000002F9
+ReturnZero                        000002F7
+STATUS                            00000003
+SendChar                          00000325
+SetClearIR_Timeout                000002AA
+SetWaitIR_Timeout                 000002A3
+Start                             00000005
+StartupDelay                      00000029
+StartupDelay01                    0000002B
+State                             00000034
+T0CS                              00000005
+T0IE                              00000005
+T0IF                              00000002
+T0SE                              00000004
+T1CKPS0                           00000004
+T1CKPS1                           00000005
+T1CON                             00000010
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 35
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+T1IE                              00000000
+T1IF                              00000000
+T1OSCEN                           00000003
+TE_Exit                           000002EA
+TE_Exit01                         000002DE
+TE_ExitG                          000002D9
+TE_TimeoutG                       000002D8
+TMR0                              00000001
+TMR1CS                            00000001
+TMR1GE                            00000006
+TMR1H                             0000000F
+TMR1IE                            00000000
+TMR1IF                            00000000
+TMR1L                             0000000E
+TMR1ON                            00000000
+TRISIO                            00000085
+TRUE                              00000001
+TX_OUT01_                         0000034F
+TX_Out_                           00000348
+T_TX_INVERTED                     0
+TempChar                          00000020
+Timeout                           000002E7
+Timeout01                         000002D6
+TimeoutCheck                      000002C8
+TimeoutG                          00000031
+TimeoutH                          00000032
+TimeoutL                          00000033
+UpdateGPIO                        000002F2
+VCFG                              00000006
+VR0                               00000000
+VR1                               00000001
+VR2                               00000002
+VR3                               00000003
+VRCON                             00000099
+VREN                              00000007
+VRR                               00000005
+ValidateData01                    00000274
+ValidateData02                    00000274
+ValidateDataErr                   00000277
+ValidateDataRet                   00000277
+ValidateDataSAMSUNG               00000268
+ValidateDataUK103P                0000027A
+ValidateDataUK103P_01             00000290
+ValidateDataUK103P_02             00000290
+ValidateDataUK103P_Err            00000293
+ValidateDataUK103P_Ret            00000293
+VarInit                           00000041
+W                                 00000000
+WC1                               0000027C
+WC1_R                             00000284
+WPU                               00000095
+WR                                00000001
+WREN                              00000002
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 36
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+WRERR                             00000003
+WaitEndOfLowPulse                 00000080
+WaitFirstPulse                    0000004F
+WaitForStartH_SAMSUNG_State       000000C6
+WaitForStartH_SAMSUNG_State01     000000C8
+WaitForStartH_SAMSUNG_StateRet    000000DB
+WaitForStartH_SAMSUNG_StateRetEr  000000DC
+WaitForStartH_UK103P_State        000000DD
+WaitForStartH_UK103P_State01      000000DF
+WaitForStartH_UK103P_StateRet     000000F3
+WaitForStartH_UK103P_StateRetEr   000000F4
+WaitForStartL_State               000000A1
+WaitForStartL_StateRet            000000B3
+WaitForStartL_StateRetEr          000000B4
+WaitForStartL_StateU01            000000B5
+Z                                 00000002
+_AmberLED                         00000001
+_BODEN_OFF                        00003FBF
+_BODEN_ON                         00003FFF
+_CPD_OFF                          00003FFF
+_CPD_ON                           00003EFF
+_CP_OFF                           00003FFF
+_CP_ON                            00003F7F
+_ChannelDown                      00000086
+_ChannelDownKey                   000008F7
+_ChannelPlus10                    00000087
+_ChannelPlus10_Key                000028D7
+_ChannelUp                        00000084
+_ChannelUpKey                     000048B7
+_ClearIR_Timeout                  00001388
+_ClearIR_TimeoutG                 00000000
+_DataPulseLengthH0                00000022
+_DataPulseLengthH0a               000000DD
+_DataPulseLengthH1                0000003F
+_DataPulseLengthH1a               0000013D
+_DataPulseLengthL0                00000003
+_DataPulseLengthL0a               0000007D
+_DataPulseLengthL1                00000021
+_DataPulseLengthL1a               000000DD
+_EC_OSC                           00003FFB
+_EXTRC_OSC_CLKOUT                 00003FFF
+_EXTRC_OSC_NOCLKOUT               00003FFE
+_FinishPulseLengthH0a             000004B6
+_FinishPulseLengthH1a             000008BF
+_GP4                              00000004
+_GetCurrentBitSAMSUNG             00000003
+_GetCurrentBitUK103P              00000004
+_HS_OSC                           00003FFA
+_HighCountValue                   00005000
+_INTRC_OSC_CLKOUT                 00003FFD
+_INTRC_OSC_NOCLKOUT               00003FFC
+_IR_Data                          00000003
+_IR_DataBufferLength              00000004
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 37
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+_Init_GPIO                        00000018
+_Key0                             00008877
+_Key1                             000020DF
+_Key2                             0000A05F
+_Key3                             0000609F
+_Key4                             000010EF
+_Key5                             0000906F
+_Key6                             000050AF
+_Key7                             000030CF
+_Key8                             0000B04F
+_Key9                             0000708F
+_KeyPrefix                        0000E0E0
+_LP_OSC                           00003FF8
+_LowLevel                         00000000
+_MCLRE_OFF                        00003FDF
+_MCLRE_ON                         00003FFF
+_ModeDown                         0000008B
+_ModeDownKey                      000038C7
+_ModeUp                           0000008C
+_ModeUpKey                        0000B847
+_Mute                             00000082
+_MuteKey                          0000F00F
+_NumberOfStates                   00000005
+_PWRTE_OFF                        00003FFF
+_PWRTE_ON                         00003FEF
+_P_Mode                           0000008A
+_P_ModeKey                        00007887
+_Power                            00000081
+_PowerKey                         000040BF
+_Recall                           00000088
+_RecallKey                        0000F807
+_RedLED                           00000002
+_Sleep                            0000008E
+_SleepKey                         0000C03F
+_StartPulseLengthH0               00000063
+_StartPulseLengthH1               000000B8
+_StartPulseLengthL0               0000006F
+_StartPulseLengthL0a              0000000C
+_StartPulseLengthL1               000000CE
+_StartPulseLengthL1a              00000017
+_Std                              0000008D
+_StdKey                           0000C837
+_TV_Video                         0000008F
+_TV_VideoKey                      0000807F
+_TX1                              00000000
+_UK103P                           00000001
+_UK_ChannelDownKey                000000E0
+_UK_ChannelUpKey                  000000DF
+_UK_MuteKey                       000000C5
+_UK_PowerKey                      000000DD
+_UK_VolumeDownKey                 000000EA
+_UK_VolumeUpKey                   000000E9
+_ValidIR_Code                     00000002
+MPASM 03.20.02 Released      IR_SAM01.ASM   4-12-2003  22:54:00         PAGE 38
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+_VolumeDown                       00000085
+_VolumeDownKey                    0000D02F
+_VolumeUp                         00000083
+_VolumeUpKey                      0000E01F
+_WDT_OFF                          00003FF7
+_WDT_ON                           00003FFF
+_WaitForStartH_SAMSUNG            00000001
+_WaitForStartH_UK103P             00000002
+_WaitForStartL                    00000000
+_WaitIR_Timeout                   000003E8
+_WaitIR_TimeoutG                  00000000
+_XT_OSC                           00003FF9
+__12F675                          00000001
+temp                              00000025
+
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+0000 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0040 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0080 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+00C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0100 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0140 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0180 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+01C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0200 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0240 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0280 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+02C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0300 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0340 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+03C0 : ---------------- ---------------- ---------------- ---------------X
+2000 : -------X-------- ---------------- ---------------- ----------------
+
+All other memory blocks unused.
+
+Program Memory Words Used:   897
+Program Memory Words Free:   127
+
+
+Errors   :     0
+Warnings :     0 reported,     0 suppressed
+Messages :     1 reported,     0 suppressed
+
+

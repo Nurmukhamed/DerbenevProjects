@@ -1,0 +1,148 @@
+_00
+			INCF	PDU_DataBufferPointerL,f
+			BTFSC	STATUS,Z
+			INCF	PDU_DataBufferPointerH,f
+SMSR_ParsePDU_00:
+; compare
+			MOVLW	HIGH	(PDU_BinaryDataBuffer+_PDU_BinaryDataBufferLength)
+			SUBWF	PDU_DataBufferPointerH,w
+			BNZ	PDU_NotZ
+			MOVLW	LOW	(PDU_BinaryDataBuffer+_PDU_BinaryDataBufferLength)
+			SUBWF	PDU_DataBufferPointerL,w
+PDU_NotZ:		BNC	SMSR_ParsePDU_01
+;
+		DECF	PDU_DataBufferPointerL,f
+			MOVLW	_PDU_ReadBufferOverflow
+			CALL	CriticalError
+			BRA	SMSR_ParsePDU_Ret
+SMSR_ParsePDU_NotHEX_Error:
+			MOVLW	_SMSR_ParsePDU_NotHEX_Error
+			CALL	CriticalError
+			BRA	SMSR_ParsePDU_Ret
+SMSR_ParsePDU_01:
+			BRA	SMSR_ParsePDU_Ret
+; all parsing finished
+SMSR_ParsePDU_FinAll:
+; zero-terminate buffer
+			MOVF	PDU_DataBufferPointerH,w
+			MOVWF	FSR2H
+			MOVF	PDU_DataBufferPointerL,w
+			MOVWF	FSR2L
+			MOVLW	0x00
+			MOVWF	INDF2
+
+			MOVLW	_SMSR_ParseFinished
+			MOVWF	SMSR_ParseState
+			BRA	SMSR_ParsePDU_Ret
+SMSR_ParsePDU_Ret:
+			RETURN
+;--------------------------------------------------------------------
+SMSR_ParseFinished:
+			RETURN
+;--------------------------------------------------------------------
+SMSR_ParseFinishedAll:
+			RETURN
+;--------------------------------------------------------------------
+SMSR_ParseFinishedErr:
+			RETURN
+;--------------------------------------------------------------------
+ME_ParseSMS_StorageInit:
+			MOVLW	_SMSS_ParsePrefix
+			MOVWF	SMSS_ParseState
+			CLRF	SMSS_CharOffset
+			CLRF	SMSS_Mem1_Used
+			CLRF	SMSS_Mem1_Total
+			CLRF	SMSS_Mem2_Used
+			CLRF	SMSS_Mem2_Total
+			CLRF	SMSS_Mem3_Used
+			CLRF	SMSS_Mem3_Total
+			RETURN
+;--------------------------------------------------------------------
+; Parse answer of this type:
+; +CPMS: "SM",4,10,"SM",4,10,"SM",4,10
+ME_ParseSMS_Storage:
+; keep char
+			MOVWF	SMSS_TempChar
+			CALL	ME_ParseSMSS_Br
+; verify result
+			MOVLW	_SMSS_ParseFinished
+			SUBWF	SMSS_ParseState,w
+			BZ	ParseSMSS_01
+			MOVLW	_SMSS_ParseFinishedAll
+			SUBWF	SMSS_ParseState,w
+			BZ	ParseSMSS_01
+; result is unsuccessful
+ParseSMSS_NA:
+; restore char
+			MOVF	SMSS_TempChar,w
+			BCF	STATUS,Z
+			RETURN
+ParseSMSS_01:
+; verify parameters
+; for the case of "SM" type memory for Mem1,Mem2,Mem3
+; SMSS_Mem1_Used==SMSS_Mem2_Used==SMSS_Mem3_Used
+			MOVF	SMSS_Mem1_Used,w
+			SUBWF	SMSS_Mem2_Used,w
+			BNZ	ParseSMSS_NA
+			MOVF	SMSS_Mem1_Used,w
+			SUBWF	SMSS_Mem3_Used,w
+			BNZ	ParseSMSS_NA
+; SMSS_Mem1_Total==SMSS_Mem2_Total==SMSS_Mem3_Total==D'10
+			MOVF	SMSS_Mem1_Total,w
+			SUBWF	SMSS_Mem2_Total,w
+			BNZ	ParseSMSS_NA
+			MOVF	SMSS_Mem1_Total,w
+			SUBWF	SMSS_Mem3_Total,w
+			BNZ	ParseSMSS_NA
+; capacity of "SM"
+_SIM_CardSMS_Capacity	EQU	D'10'
+			MOVLW	_SIM_CardSMS_Capacity
+			SUBWF	SMSS_Mem1_Total,w
+			BNZ	SMSS_UnsupportedSIM_Capacity
+; MemUsed<=MemTotal
+			MOVF	SMSS_Mem1_Used,w
+			SUBWF	SMSS_Mem1_Total,w
+			BNC	ParseSMSS_RangeError
+			BRA	ParseSMSS_RetOk
+SMSS_UnsupportedSIM_Capacity:
+			MOVLW	_SMSS_UnsupportedSIM_Capacity
+			CALL	CriticalError
+			BRA	ParseSMSS_NA
+ParseSMSS_RangeError:
+			MOVLW	_ParseSMSS_RangeError
+			CALL	CriticalError
+			BRA	ParseSMSS_NA
+ParseSMSS_RetOk:
+			MOVF	SMSS_TempChar,w
+			BSF	STATUS,Z
+			RETURN
+;--------------------------------------------------------------------
+ME_ParseSMSS_Br:
+			MOVLW	_NumberOfSMSS_ProcessStates
+			SUBWF	SMSS_ParseState,w			; W:=State-nn
+			BTFSC	STATUS,C
+			BRA	SMSS_BranchError		; C=0 if (-)
+			MOVF	SMSS_ParseState,w
+#if _NEXT_CMD_REL==2
+			ADDWF	SMSS_ParseState,w
+#else
+	ERROR
+#endif
+			MOVWF	Offset
+
+			MOVLW	LOW SMSS_Branch_Table	;
+			ADDWF	Offset,f		;
+			MOVLW	HIGH SMSS_Branch_Table
+			BTFSC	STATUS,C
+			ADDLW	1
+			MOVWF	PCLATH
+			MOVF	Offset,w		
+			MOVWF	PCL			; load computed offset in PCL
+SMSS_Branch_Table:
+_SMSS_ParsePrefix	EQU	($-SMSS_Branch_Table)/_NEXT_CMD_REL
+			BRA	SMSS_ParsePrefix
+_SMSS_ParseMem1_Type	EQU	($-SMSS_Branch_Table)/_NEXT_CMD_REL
+			BRA	SMSS_ParseMem1_Type
+_SMSS_ParseMem1_Used	EQU	($-SMSS_Branch_Table)/_NEXT_CMD_REL
+			BRA	SMSS_ParseMem1_Used
+_SMSS_ParseMem1_

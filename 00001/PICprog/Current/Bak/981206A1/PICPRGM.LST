@@ -1,0 +1,2636 @@
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE  1
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00001 ;Date: 06-Dec-1998 20:00 Rev. A
+                    00002 ;----- Project 'PIC 16F84 Programmer' -----
+                    00003 ;
+                    00004 ; F=
+                    00005 ; Notes:
+                    00006 
+  007A1200          00007 _ClkIn          equ     .8000000         ; Input Clock Frequency is 8 Mhz
+  00000960          00008 _BaudRate       set     .2400            ; Baud Rate (bits per second) is
+                    00009 ; .2400 is maximum for .3580000Hz resonator
+                    00010 
+                    00011         TITLE   "PIC 16F84 Programmer"
+                    00012         LIST P=16F84
+                    00013 
+                    00014         INCLUDE "PicReg.equ"
+                    00074                 list
+                    00015         INCLUDE "Ram.asm"
+                    00001 ;PIC 16F84
+                    00002 ;0C..4F - register file
+                    00003 
+                    00004 ; Variables
+  0000000C          00005 RAMportA                EQU     0Ch     ; Memory register for PortA
+  0000000D          00006 RAMportB                EQU     0Dh     ; Memory register for PortA
+  0000000E          00007 RAMportTemp             EQU     0Eh     ; temp register for WREG, used by Delay5ms,
+                    00008 
+  0000000F          00009 CommandWord             EQU     0Fh     ;
+                    00010 
+                    00011 ; Used
+  00000010          00012 Dly_temp                EQU     10h
+  00000011          00013 Offset1:                EQU     11h
+  00000012          00014 temp1                   EQU     12h
+                    00015 
+                    00016 ; Used by Delay
+  00000013          00017 DelayValue              EQU     13h     ; delay value
+                    00018 
+  00000014          00019 Count                   EQU     14h
+                    00020 
+                    00021                 CBLOCK  0x15
+  00000015          00022                         TxReg                   ; Transmit Data Holding/Shift Reg
+  00000016          00023                         RxReg                   ; Rcv Data Holding Reg
+  00000017          00024                         RxTemp
+  00000018          00025                         SerialStatus            ; Txmt & Rev Status/Control Reg
+  00000019          00026                         BitCount
+  0000001A          00027                         ExtraBitCount           ; Parity & Stop Bit Count
+  0000001B          00028                         SaveWReg                ; temp hold reg of WREG on INT
+  0000001C          00029                         SaveStatus              ; temp hold reg of STATUS Reg on INT
+                    00030                 ENDC
+                    00031 
+  0000001D          00032 DataL                   EQU     1Dh     ;
+  0000001E          00033 DataH                   EQU     1Eh     ;
+                    00034 
+  0000001F          00035 ReadDataL               EQU     1Fh     ;
+  00000020          00036 ReadDataH               EQU     20h     ;
+                    00037 
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE  2
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+  00000021          00038 RxCounter               EQU     21h     ; Received bytes counter
+  00000022          00039 RxCheckSum              EQU     22h     ; 
+                    00040 
+  00000023          00041 ErrorCode               EQU     23h
+                    00042 
+  00000024          00043 AddressCounterH         EQU     24h
+  00000025          00044 AddressCounterL         EQU     25h
+  00000026          00045 CheckSumH               EQU     26h
+  00000027          00046 CheckSumL               EQU     27h
+                    00047 
+  00000028          00048 CommandCode             EQU     28h
+  00000029          00049 Offset                  EQU     29h
+  0000002A          00050 Flag                    EQU     2Ah
+  00000000          00051 _AdvancedMode           EQU     0       ; bit 1
+  00000001          00052 _RxError                EQU     1
+  00000002          00053 _Echo                   EQU     2
+                    00054 
+  0000002B          00055 DataTempH               EQU     2Bh
+  0000002C          00056 DataTempL               EQU     2Ch
+  0000002D          00057 BitCounter              EQU     2Dh
+                    00058 
+  00000030          00059 DataBuf:                EQU     30h     ; 30-3Fh
+  00000006          00060 _DataBufLength          EQU     .6
+                    00061 
+                    00016         INCLUDE "Pins.asm"
+                    00001 ;----------------- Pins descriptions --------------
+                    00002 
+                    00003 ;Port_A
+                    00004 
+  00000006          00005 _SerialPortTX   EQU     Port_B
+  00000000          00006 _TX             EQU     0       ; serial output transmit signal
+                    00007 
+  00000010          00008 _Init_A         EQU     B'00010000'     ; RX-in (a4)
+                    00009 
+                    00010 ;Port_B
+  00000002          00011 _GreenLEDon     EQU     2       ; out (Green LED indicator)
+  00000001          00012 _RedLEDon       EQU     1       ; out (Red LED indicator)
+  00000005          00013 _ProgVoltage    EQU     5       ; out (Programming Voltage 13V) Active LOW
+  00000007          00014 _ProgrData      EQU     7       ; in/out data
+  00000006          00015 _ProgrClock     EQU     6       ; out
+  00000004          00016 _Vss            EQU     4       ; Vss (Ground) on
+  00000003          00017 _Vdd            EQU     3       ; Vdd (+5V) power
+                    00018 
+                    00019 
+  00000000          00020 _Init_B0        EQU     B'00000000'     ; for Out
+  00000080          00021 _Init_B1        EQU     B'10000000'     ; for Read Mode
+                    00022 ;**************************************************************************************************
+                    00023 ;                       Pin Assignements
+                    00024 ;**************************************************************************************************
+                    00025 #define RX_MASK 0x10            ; RX pin is connected to RA4, ie. bit 4
+                    00026 #define RX_Pin  Port_A,4        ; RX Pin : RA4
+                    00027 #define RX      RxTemp,4
+                    00028 
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE  3
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00029 #define _txmtProgress   SerialStatus,0
+                    00030 #define _txmtEnable     SerialStatus,1
+                    00031 
+                    00032 #define _rcvProgress    SerialStatus,2
+                    00033 #define _rcvOver        SerialStatus,3
+                    00034 #define _ParityErr      SerialStatus,4
+                    00035 #define _FrameErr       SerialStatus,5
+                    00036 
+                    00037 #define _parityBit      SerialStatus,7
+                    00038 
+                    00039 
+                    00017         INCLUDE "Const.asm"
+                    00001 ;PIC 16F84
+                    00002 
+  0000000D          00003 _CR     EQU     0Dh     ; Carriage return
+                    00004 
+                    00018 
+  00000000          00019 _ResetVector    set     00h
+  00000004          00020 _IntVector      set     04h
+                    00021 
+  00000001          00022 TRUE    equ     1
+  00000000          00023 FALSE   equ     0
+                    00024 
+  00000000          00025 DEBUG_MODE      set     FALSE
+0000                00026         ORG     _ResetVector
+0000 22D0           00027         CALL    PowerOnInit
+0001 233F           00028         CALL    InitSerialPort
+0002 2805           00029         GOTO    Start
+                    00030 
+0004                00031         ORG     _IntVector
+0004 2B2F           00032         goto    Interrupt
+                    00033 
+                    00034 ;--------------------- Main program ---------------------------------
+0005                00035 Start:
+                    00036 ;--------- Debug -------------------
+                    00037 ; if (DEBUG_MODE)
+                    00038 ; call aa
+0005                00039 MainCycle:
+0005 2008           00040         CALL    GetCommand              ; get command from PC
+0006 20D8           00041         CALL    DoCommand
+                    00042 
+0007 2805           00043         GOTO    MainCycle
+                    00044 
+                    00045 ;-------------- Get a command from PC ---------------
+0008                00046 GetCommand:
+0008 01A1           00047         CLRF    RxCounter
+0009 3030           00048         MOVLW   DataBuf
+000A 0084           00049         MOVWF   FSR     
+000B 182A           00050         BTFSC   Flag,_AdvancedMode
+000C 2815           00051         GOTO    WaitForCurrentByte
+                    00052 ; ClearBuffer:
+000D                00053 ClrBuf:
+000D 0180           00054         CLRF    INDF0
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE  4
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+000E 0A84           00055         INCF    FSR,f
+000F 3036           00056         MOVLW   DataBuf+_DataBufLength
+0010 0204           00057         SUBWF   FSR,w
+0011 1C03           00058         BTFSS   STATUS,C
+0012 280D           00059         GOTO    ClrBuf  
+                    00060 
+0013 3030           00061         MOVLW   DataBuf
+0014 0084           00062         MOVWF   FSR     
+                    00063 
+0015                00064 WaitForCurrentByte:
+0015 23A2           00065         CALL    WaitForChar
+0016 1A98           00066         BTFSC   _FrameErr
+0017 282B           00067         GOTO    RxError
+0018 0816           00068         MOVF    RxReg,w
+0019 0080           00069         MOVWF   INDF0
+001A 192A           00070         BTFSC   Flag,_Echo
+001B 234B           00071         CALL    RS232_PutChar1
+001C 182A           00072         BTFSC   Flag,_AdvancedMode
+001D 2831           00073         GOTO    ParseCommand
+                    00074         
+001E 0A21           00075         INCF    RxCounter,w
+001F 3C06           00076         SUBLW   _DataBufLength          ;.6
+0020 1803           00077         BTFSC   STATUS,C
+0021 2823           00078         GOTO    GC1
+0022 2A04           00079         GOTO    CommandBufOverflowError
+0023                00080 GC1:
+0023 0AA1           00081         INCF    RxCounter,f
+0024 300D           00082         MOVLW   _CR
+0025 0200           00083         SUBWF   INDF0,w         ; is this CR symbol?
+0026 1D03           00084         BTFSS   STATUS,Z
+0027 2829           00085         GOTO    GC2
+0028 2831           00086         GOTO    ParseCommand
+0029                00087 GC2:
+0029 0A84           00088         INCF    FSR,f
+002A 2815           00089         GOTO    WaitForCurrentByte
+002B                00090 RxError:
+002B 22E2           00091         CALL    RedLEDon
+002C 30FF           00092         MOVLW   .255
+002D 0093           00093         MOVWF   DelayValue
+002E 2304           00094         CALL    Dly
+002F 22E5           00095         CALL    RedLEDoff
+0030 2815           00096         GOTO    WaitForCurrentByte
+                    00097 
+                    00098 ;---------------------------------------------------------------------------
+0031                00099 ParseCommand:
+0031 3030           00100                 MOVLW   DataBuf+0
+0032 0084           00101                 MOVWF   FSR
+0033 182A           00102                 BTFSC   Flag,_AdvancedMode
+0034 2888           00103                 GOTO    ParseAdvancedCommands
+0035 3041           00104                 MOVLW   'A'
+0036 0200           00105                 SUBWF   INDF0,w
+0037 1D03           00106                 BTFSS   STATUS,Z
+0038 283B           00107                 GOTO    Parse1
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE  5
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0039 3005           00108                 MOVLW   _SetAdvancedMode
+003A 284C           00109                 GOTO    ParseRet
+003B                00110 Parse1:
+003B 3045           00111                 MOVLW   'E'
+003C 0200           00112                 SUBWF   INDF0,w
+003D 1903           00113                 BTFSC   STATUS,Z
+003E 284E           00114                 GOTO    DoCom_E
+003F 3056           00115                 MOVLW   'V'
+0040 0200           00116                 SUBWF   INDF0,w
+0041 1903           00117                 BTFSC   STATUS,Z
+0042 285C           00118                 GOTO    DoCom_V
+0043 3052           00119                 MOVLW   'R'
+0044 0200           00120                 SUBWF   INDF0,w
+0045 1903           00121                 BTFSC   STATUS,Z
+0046 285E           00122                 GOTO    DoCom_R
+0047 3050           00123                 MOVLW   'P'
+0048 0200           00124                 SUBWF   INDF0,w
+0049 1903           00125                 BTFSC   STATUS,Z
+004A 2874           00126                 GOTO    DoCom_P
+004B 2872           00127                 GOTO    ParseError
+                    00128 
+004C                00129 ParseRet:
+004C 00A8           00130                 MOVWF   CommandCode             
+004D 0008           00131                 RETURN
+004E                00132 DoCom_E:
+004E 0A84           00133                 INCF    FSR,f
+004F 3030           00134                 MOVLW   '0'
+0050 0200           00135                 SUBWF   INDF0,w
+0051 1D03           00136                 BTFSS   STATUS,Z
+0052 2855           00137                 GOTO    DoC_E1
+0053 3000           00138                 MOVLW   _EchoOff
+0054 284C           00139                 GOTO    ParseRet
+0055                00140 DoC_E1:
+0055 3031           00141                 MOVLW   '1'
+0056 0200           00142                 SUBWF   INDF0,w
+0057 1D03           00143                 BTFSS   STATUS,Z
+0058 285B           00144                 GOTO    DoC_E2
+0059 3001           00145                 MOVLW   _EchoOn
+005A 284C           00146                 GOTO    ParseRet
+005B                00147 DoC_E2:
+005B 2872           00148                 GOTO    ParseError
+005C                00149 DoCom_V:
+005C 300A           00150                 MOVLW   _DisplayVersionInfo
+005D 284C           00151                 GOTO    ParseRet
+005E                00152 DoCom_R:
+005E 0A84           00153                 INCF    FSR,f
+005F 3044           00154                 MOVLW   'D'
+0060 0200           00155                 SUBWF   INDF0,w
+0061 1D03           00156                 BTFSS   STATUS,Z
+0062 2865           00157                 GOTO    DoC_R1
+0063 3003           00158                 MOVLW   _ReadDataArea
+0064 284C           00159                 GOTO    ParseRet
+0065                00160 DoC_R1:
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE  6
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0065 3050           00161                 MOVLW   'P'
+0066 0200           00162                 SUBWF   INDF0,w
+0067 1D03           00163                 BTFSS   STATUS,Z
+0068 286B           00164                 GOTO    DoC_R2
+0069 3002           00165                 MOVLW   _ReadProgArea
+006A 284C           00166                 GOTO    ParseRet
+006B                00167 DoC_R2:
+006B 3046           00168                 MOVLW   'F'
+006C 0200           00169                 SUBWF   INDF0,w
+006D 1D03           00170                 BTFSS   STATUS,Z
+006E 286B           00171                 GOTO    DoC_R2
+006F 3004           00172                 MOVLW   _ReadFusesArea
+0070 284C           00173                 GOTO    ParseRet
+0071                00174 DoC_R3:
+0071 2872           00175                 GOTO    ParseError
+0072                00176 ParseError:     
+0072 2208           00177                 CALL    SendParseError
+0073 2808           00178                 GOTO    GetCommand
+0074                00179 DoCom_P:
+0074 0A84           00180                 INCF    FSR,f
+0075 3044           00181                 MOVLW   'D'
+0076 0200           00182                 SUBWF   INDF0,w
+0077 1D03           00183                 BTFSS   STATUS,Z
+0078 287B           00184                 GOTO    DoC_P1
+0079 3007           00185                 MOVLW   _ProgramDataArea
+007A 284C           00186                 GOTO    ParseRet
+007B                00187 DoC_P1:
+007B 3043           00188                 MOVLW   'C'
+007C 0200           00189                 SUBWF   INDF0,w
+007D 1D03           00190                 BTFSS   STATUS,Z
+007E 2881           00191                 GOTO    DoC_P2
+007F 3006           00192                 MOVLW   _ProgramProgArea
+0080 284C           00193                 GOTO    ParseRet
+0081                00194 DoC_P2:
+0081 3046           00195                 MOVLW   'F'
+0082 0200           00196                 SUBWF   INDF0,w
+0083 1D03           00197                 BTFSS   STATUS,Z
+0084 2887           00198                 GOTO    DoC_P3
+0085 3008           00199                 MOVLW   _ProgramFusesArea
+0086 284C           00200                 GOTO    ParseRet
+0087                00201 DoC_P3:
+0087 2872           00202                 GOTO    ParseError
+                    00203 
+0088                00204 ParseAdvancedCommands:
+0088 3041           00205                 MOVLW   'A'
+0089 0200           00206                 SUBWF   INDF0,w
+008A 1D03           00207                 BTFSS   STATUS,Z
+008B 288E           00208                 GOTO    Pa1
+008C 300B           00209                 MOVLW   _SetA
+008D 284C           00210                 GOTO    ParseRet
+008E                00211 Pa1:            
+008E 3061           00212                 MOVLW   'a'
+008F 0200           00213                 SUBWF   INDF0,w
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE  7
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0090 1D03           00214                 BTFSS   STATUS,Z
+0091 2894           00215                 GOTO    Pa2
+0092 300C           00216                 MOVLW   _ResetA
+0093 284C           00217                 GOTO    ParseRet
+0094                00218 Pa2:            
+0094 3042           00219                 MOVLW   'B'
+0095 0200           00220                 SUBWF   INDF0,w
+0096 1D03           00221                 BTFSS   STATUS,Z
+0097 289A           00222                 GOTO    Pa3
+0098 300D           00223                 MOVLW   _SetB
+0099 284C           00224                 GOTO    ParseRet
+009A                00225 Pa3:            
+009A 3062           00226                 MOVLW   'b'
+009B 0200           00227                 SUBWF   INDF0,w
+009C 1D03           00228                 BTFSS   STATUS,Z
+009D 28A0           00229                 GOTO    Pa4
+009E 300E           00230                 MOVLW   _ResetB
+009F 284C           00231                 GOTO    ParseRet
+00A0                00232 Pa4:            
+00A0 3043           00233                 MOVLW   'C'
+00A1 0200           00234                 SUBWF   INDF0,w
+00A2 1D03           00235                 BTFSS   STATUS,Z
+00A3 28A6           00236                 GOTO    Pa5
+00A4 300F           00237                 MOVLW   _SetC
+00A5 284C           00238                 GOTO    ParseRet
+00A6                00239 Pa5:            
+00A6 3063           00240                 MOVLW   'c'
+00A7 0200           00241                 SUBWF   INDF0,w
+00A8 1D03           00242                 BTFSS   STATUS,Z
+00A9 28AC           00243                 GOTO    Pa6
+00AA 3010           00244                 MOVLW   _ResetC
+00AB 284C           00245                 GOTO    ParseRet
+00AC                00246 Pa6:
+00AC 3044           00247                 MOVLW   'D'
+00AD 0200           00248                 SUBWF   INDF0,w
+00AE 1D03           00249                 BTFSS   STATUS,Z
+00AF 28B2           00250                 GOTO    Pa7
+00B0 3011           00251                 MOVLW   _SetD
+00B1 284C           00252                 GOTO    ParseRet
+00B2                00253 Pa7:            
+00B2 3064           00254                 MOVLW   'd'
+00B3 0200           00255                 SUBWF   INDF0,w
+00B4 1D03           00256                 BTFSS   STATUS,Z
+00B5 28B8           00257                 GOTO    Pa8
+00B6 3012           00258                 MOVLW   _ResetD
+00B7 284C           00259                 GOTO    ParseRet
+00B8                00260 Pa8:            
+00B8 3045           00261                 MOVLW   'E'
+00B9 0200           00262                 SUBWF   INDF0,w
+00BA 1D03           00263                 BTFSS   STATUS,Z
+00BB 28BE           00264                 GOTO    Pa9
+00BC 3013           00265                 MOVLW   _SetE
+00BD 284C           00266                 GOTO    ParseRet
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE  8
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00BE                00267 Pa9:
+00BE 3065           00268                 MOVLW   'e'
+00BF 0200           00269                 SUBWF   INDF0,w
+00C0 1D03           00270                 BTFSS   STATUS,Z
+00C1 28C4           00271                 GOTO    Pa10
+00C2 3014           00272                 MOVLW   _ResetE
+00C3 284C           00273                 GOTO    ParseRet
+00C4                00274 Pa10:
+00C4 3052           00275                 MOVLW   'R'
+00C5 0200           00276                 SUBWF   INDF0,w
+00C6 1D03           00277                 BTFSS   STATUS,Z
+00C7 28CA           00278                 GOTO    Pa11
+00C8 3015           00279                 MOVLW   _SetReadMode
+00C9 284C           00280                 GOTO    ParseRet
+00CA                00281 Pa11:           
+00CA 3057           00282                 MOVLW   'W'
+00CB 0200           00283                 SUBWF   INDF0,w
+00CC 1D03           00284                 BTFSS   STATUS,Z
+00CD 28D0           00285                 GOTO    Pa12
+00CE 3016           00286                 MOVLW   _SetWriteMode
+00CF 284C           00287                 GOTO    ParseRet
+00D0                00288 Pa12:           
+00D0 3047           00289                 MOVLW   'G'
+00D1 0200           00290                 SUBWF   INDF0,w
+00D2 1D03           00291                 BTFSS   STATUS,Z
+00D3 28D6           00292                 GOTO    Pa13
+00D4 3017           00293                 MOVLW   _ReadPin
+00D5 284C           00294                 GOTO    ParseRet
+00D6                00295 Pa13:
+00D6 3018           00296                 MOVLW   _QuitAdvancedMode
+00D7 284C           00297                 GOTO    ParseRet
+                    00298 ;               GOTO    ParseError
+                    00299 ;----------------------------------------------------------------
+00D8                00300 DoCommand:
+00D8 28D9           00301                 GOTO    Branch
+                    00302 ;-------------- Branch - go to specified state ---------------------
+00D9                00303 Branch:
+00D9 3019           00304                 MOVLW   _MaxNumberOfStates+1    ;number of states
+00DA 0228           00305                 SUBWF   CommandCode,w                   ;W:=State-nn
+00DB 1803           00306                 BTFSC   STATUS,C
+00DC 2ACB           00307                 GOTO    CriticalError           ;C=0 if (-)
+00DD 0828           00308                 MOVF    CommandCode,w
+00DE 00A9           00309                 MOVWF   Offset
+                    00310 
+00DF 30E7           00311                 MOVLW   LOW Branch_Table1       ;
+00E0 07A9           00312                 ADDWF   Offset,f                ; Offset is [00..10h]
+00E1 3000           00313                 MOVLW   HIGH Branch_Table1
+00E2 1803           00314                 BTFSC   STATUS,C
+00E3 3E01           00315                 ADDLW   1
+00E4 008A           00316                 MOVWF   PCLATH
+00E5 0829           00317                 MOVF    Offset,w                
+00E6 0082           00318                 MOVWF   PCL                     ; load computed offset in PCL
+00E7                00319 Branch_Table1:
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE  9
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00320 
+  00000000          00321 _EchoOff                EQU     0
+00E7 2900           00322                         GOTO    EchoOff                 ;0
+  00000001          00323 _EchoOn                 EQU     1
+00E8 2903           00324                         GOTO    EchoOn                  ;1
+  00000002          00325 _ReadProgArea           EQU     2
+00E9 2906           00326                         GOTO    ReadProgArea            ;2
+  00000003          00327 _ReadDataArea           EQU     3
+00EA 291A           00328                         GOTO    ReadDataArea            ;3
+  00000004          00329 _ReadFusesArea          EQU     4
+00EB 292E           00330                         GOTO    ReadFusesArea           ;4
+  00000005          00331 _SetAdvancedMode        EQU     5
+00EC 2963           00332                         GOTO    SetAdvancedMode         ;5
+  00000006          00333 _ProgramProgArea        EQU     6
+00ED 2965           00334                         GOTO    ProgramProgArea         ;6
+  00000007          00335 _ProgramDataArea        EQU     7
+00EE 29A4           00336                         GOTO    ProgramDataArea         ;7
+  00000008          00337 _ProgramFusesArea       EQU     8
+00EF 29A5           00338                         GOTO    ProgramFusesArea        ;8
+  00000009          00339 _RemoveProtection       EQU     9
+00F0 29A6           00340                         GOTO    RemoveProtection        ;9
+  0000000A          00341 _DisplayVersionInfo     EQU     .10
+00F1 29CB           00342                         GOTO    DisplayVersionInfo      ;10
+  0000000B          00343 _SetA                   EQU     .11
+00F2 29A8           00344                         GOTO    SetA                    ;11
+  0000000C          00345 _ResetA                 EQU     .12
+00F3 29AA           00346                         GOTO    ResetA                  ;12
+  0000000D          00347 _SetB                   EQU     .13
+00F4 29AC           00348                         GOTO    SetB                    ;13
+  0000000E          00349 _ResetB                 EQU     .14
+00F5 29AE           00350                         GOTO    ResetB                  ;14
+  0000000F          00351 _SetC                   EQU     .15
+00F6 29B0           00352                         GOTO    Set_C                   ;15
+  00000010          00353 _ResetC                 EQU     .16
+00F7 29B2           00354                         GOTO    ResetC                  ;16
+  00000011          00355 _SetD                   EQU     .17
+00F8 29B6           00356                         GOTO    ResetD                  ;18
+  00000012          00357 _ResetD                 EQU     .18
+00F9 29B6           00358                         GOTO    ResetD                  ;
+  00000013          00359 _SetE                   EQU     .19
+00FA 29A8           00360                         GOTO    SetA                    ;
+  00000014          00361 _ResetE                 EQU     .20
+00FB 29AA           00362                         GOTO    ResetA                  ;
+  00000015          00363 _SetReadMode            EQU     .21
+00FC 29BC           00364                         GOTO    SetReadMode             ;
+  00000016          00365 _SetWriteMode           EQU     .22
+00FD 29C0           00366                         GOTO    SetWriteMode            ;
+  00000017          00367 _ReadPin                EQU     .23
+00FE 29C4           00368                         GOTO    ReadPin                 ;
+  00000018          00369 _QuitAdvancedMode       EQU     .24
+00FF 29C9           00370                         GOTO    QuitAdvancedMode        ;
+                    00371 
+  00000018          00372 _MaxNumberOfStates      EQU     .24
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 10
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00373 ;----------------------------------------------------------------
+0100                00374 EchoOff:
+0100 112A           00375                 BCF     Flag,_Echo
+0101 2216           00376                 CALL    SendOK
+0102 0008           00377                 RETURN
+                    00378 
+                    00379 ;----------------------------------------------------------------
+0103                00380 EchoOn:
+0103 152A           00381                 BSF     Flag,_Echo
+0104 2216           00382                 CALL    SendOK
+0105 0008           00383                 RETURN
+                    00384 
+                    00385 ;----------------------------------------------------------------
+0106                00386 ReadProgArea:
+0106 22E2           00387                 CALL    RedLEDon
+0107 22E8           00388                 CALL    GreenLEDon
+                    00389                 
+                    00390 ;----- Read program code area -----
+0108 2148           00391                 CALL    ClearCheckSum
+                    00392 
+0109 2254           00393                 CALL    SetProgramMode
+                    00394                 
+010A 215C           00395                 CALL    ClearAddressCounter
+010B                00396 ReadProgAreaCycle:
+                    00397 ;------------
+010B 2242           00398                 CALL    ReadDataFromProgramMemory
+                    00399 
+010C 214B           00400                 CALL    CheckSumAdd
+010D 2152           00401                 CALL    SendDataToPC
+                    00402 
+010E 2250           00403                 CALL    IncAddress
+010F 215F           00404                 CALL    IncAddressCounter
+                    00405 
+0110 0824           00406                 MOVF    AddressCounterH,w
+0111 3C03           00407                 SUBLW   3h
+0112 1803           00408                 BTFSC   STATUS,C
+0113 290B           00409                 GOTO    ReadProgAreaCycle
+                    00410                 
+0114 2261           00411                 CALL    FinishProgramMode
+                    00412 
+0115 22E5           00413                 CALL    RedLEDoff
+0116 22EB           00414                 CALL    GreenLEDoff
+0117 2216           00415                 CALL    SendOK
+                    00416 
+0118 2157           00417                 CALL    SendChecksumToPC
+0119 0008           00418                 RETURN
+                    00419 
+                    00420 ;----------------------------------------------------------------
+011A                00421 ReadDataArea:
+011A 22E2           00422                 CALL    RedLEDon
+011B 22E8           00423                 CALL    GreenLEDon
+                    00424                 
+                    00425 ;----- Read data area -----
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 11
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+011C 2254           00426                 CALL    SetProgramMode
+                    00427                 
+011D 2148           00428                 CALL    ClearCheckSum
+                    00429 
+011E 215C           00430                 CALL    ClearAddressCounter
+011F                00431 ReadDataAreaCycle:
+011F 2247           00432                 CALL    ReadDataFromDataMemory
+                    00433                 
+0120 214B           00434                 CALL    CheckSumAdd
+                    00435 
+0121 01A0           00436                 CLRF    ReadDataH
+                    00437 ; only 8 bits are valid
+0122 2152           00438                 CALL    SendDataToPC
+                    00439 
+0123 215F           00440                 CALL    IncAddressCounter
+                    00441 
+0124 0825           00442                 MOVF    AddressCounterL,w
+0125 3C3F           00443                 SUBLW   3Fh
+0126 1803           00444                 BTFSC   STATUS,C
+0127 291F           00445                 GOTO    ReadDataAreaCycle
+                    00446 
+                    00447 ;-------------------------
+0128 2261           00448                 CALL    FinishProgramMode
+0129 22E5           00449                 CALL    RedLEDoff
+012A 22EB           00450                 CALL    GreenLEDoff
+012B 2216           00451                 CALL    SendOK
+                    00452 
+012C 2157           00453                 CALL    SendChecksumToPC
+012D 0008           00454                 RETURN
+                    00455 
+                    00456 ;----------------------------------------------------------------
+012E                00457 ReadFusesArea:
+012E 22E2           00458                 CALL    RedLEDon
+012F 22E8           00459                 CALL    GreenLEDon
+                    00460 
+0130 2148           00461                 CALL    ClearCheckSum
+0131 2254           00462                 CALL    SetProgramMode
+                    00463 ; Read Configuration Words
+0132 3000           00464                 MOVLW   .0
+0133 009E           00465                 MOVWF   DataH
+0134 3000           00466                 MOVLW   .0
+0135 009D           00467                 MOVWF   DataL
+0136 2238           00468                 CALL    LoadConfiguration       ; sets the address 2000h
+                    00469 ; increment to the address 2007H
+0137 2250           00470                 CALL    IncAddress      ; 1
+0138 2250           00471                 CALL    IncAddress      ; 2
+0139 2250           00472                 CALL    IncAddress      ; 3
+013A 2250           00473                 CALL    IncAddress      ; 4
+013B 2250           00474                 CALL    IncAddress      ; 5
+013C 2250           00475                 CALL    IncAddress      ; 6
+013D 2250           00476                 CALL    IncAddress      ; 7
+                    00477 
+013E 2242           00478                 CALL    ReadDataFromProgramMemory
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 12
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+013F 303F           00479                 MOVLW   3Fh
+0140 05A0           00480                 ANDWF   ReadDataH,f
+                    00481 
+0141 214B           00482                 CALL    CheckSumAdd
+                    00483 
+0142 2152           00484                 CALL    SendDataToPC
+                    00485 
+0143 2261           00486                 CALL    FinishProgramMode
+                    00487 
+0144 22E5           00488                 CALL    RedLEDoff
+0145 22EB           00489                 CALL    GreenLEDoff
+                    00490 
+0146 2157           00491                 CALL    SendChecksumToPC
+0147 0008           00492                 RETURN
+                    00493 ;-------------------------------------------------------
+0148                00494 ClearCheckSum:
+0148 01A6           00495                 CLRF    CheckSumH
+0149 01A7           00496                 CLRF    CheckSumL
+014A 0008           00497                 RETURN
+                    00498 
+                    00499 ;--- CheckSum:=CheckSum+ReadData
+014B                00500 CheckSumAdd:
+014B 081F           00501                 MOVF    ReadDataL,w     ; Checksum calculations
+014C 07A7           00502                 ADDWF   CheckSumL,f
+014D 1803           00503                 BTFSC   STATUS,C
+014E 0AA6           00504                 INCF    CheckSumH,f
+014F 0820           00505                 MOVF    ReadDataH,w
+0150 07A6           00506                 ADDWF   CheckSumH,f
+0151 0008           00507                 RETURN
+                    00508 
+0152                00509 SendDataToPC:
+0152 0820           00510                 MOVF    ReadDataH,w
+0153 234B           00511                 CALL    RS232_PutChar1
+0154 081F           00512                 MOVF    ReadDataL,w
+0155 234B           00513                 CALL    RS232_PutChar1
+0156 0008           00514                 RETURN
+                    00515 
+0157                00516 SendChecksumToPC:
+0157 0826           00517                 MOVF    CheckSumH,w
+0158 234B           00518                 CALL    RS232_PutChar1
+0159 0827           00519                 MOVF    CheckSumL,w
+015A 234B           00520                 CALL    RS232_PutChar1
+015B 0008           00521                 RETURN
+                    00522 
+015C                00523 ClearAddressCounter:
+015C 01A4           00524                 CLRF    AddressCounterH
+015D 01A5           00525                 CLRF    AddressCounterL
+015E 0008           00526                 RETURN
+015F                00527 IncAddressCounter:
+015F 0AA5           00528                 INCF    AddressCounterL,f
+0160 1903           00529                 BTFSC   STATUS,Z
+0161 0AA4           00530                 INCF    AddressCounterH,f
+                    00531 
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 13
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0162 0008           00532                 RETURN
+                    00533 
+                    00534 ;----------------------------------------------------------------
+0163                00535 SetAdvancedMode:
+0163 142A           00536                 BSF     Flag,_AdvancedMode
+0164 0008           00537                 RETURN
+                    00538 
+                    00539 ;----------------------------------------------------------------
+0165                00540 ProgramProgArea:
+0165 22E2           00541                 CALL    RedLEDon
+0166 22EB           00542                 CALL    GreenLEDoff
+                    00543 
+0167 2254           00544                 CALL    SetProgramMode
+                    00545                 
+0168 23A2           00546                 CALL    WaitForChar
+0169 1E98           00547                 BTFSS   _FrameErr
+016A 296D           00548                 GOTO    ProgProgrArea1
+016B 14AA           00549                 BSF     Flag,_RxError
+016C 29A1           00550                 GOTO    ErrorWhileProgramming
+016D                00551 ProgProgrArea1:
+016D 00A5           00552                 MOVWF   AddressCounterL
+016E 234B           00553                 CALL    RS232_PutChar1
+                    00554 
+016F 23A2           00555                 CALL    WaitForChar
+0170 1E98           00556                 BTFSS   _FrameErr
+0171 2974           00557                 GOTO    ProgProgrArea2
+0172 14AA           00558                 BSF     Flag,_RxError
+0173 29A1           00559                 GOTO    ErrorWhileProgramming
+0174                00560 ProgProgrArea2:
+0174 00A4           00561                 MOVWF   AddressCounterH
+                    00562 
+                    00563 ; send data back to PC
+0175 0825           00564                 MOVF    AddressCounterL,w
+0176 234B           00565                 CALL    RS232_PutChar1
+0177 0824           00566                 MOVF    AddressCounterH,w
+0178 234B           00567                 CALL    RS232_PutChar1
+                    00568 
+0179                00569 ProgramProgAreaCycle:
+0179 23A2           00570                 CALL    WaitForChar
+017A 1E98           00571                 BTFSS   _FrameErr
+017B 297E           00572                 GOTO    ProgProgrArea3
+017C 14AA           00573                 BSF     Flag,_RxError
+017D 29A1           00574                 GOTO    ErrorWhileProgramming
+017E                00575 ProgProgrArea3:
+017E 009D           00576                 MOVWF   DataL
+017F 23A2           00577                 CALL    WaitForChar
+0180 1E98           00578                 BTFSS   _FrameErr
+0181 2984           00579                 GOTO    ProgProgrArea4
+0182 14AA           00580                 BSF     Flag,_RxError
+0183 29A1           00581                 GOTO    ErrorWhileProgramming
+0184                00582 ProgProgrArea4:
+0184 009E           00583                 MOVWF   DataH
+                    00584 
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 14
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0185 223D           00585                 CALL    LoadDataForProgramMemory
+0186 224C           00586                 CALL    BeginProgramming        
+0187 230A           00587                 CALL    Delay10ms
+                    00588 
+                    00589 ;------------
+0188 2242           00590                 CALL    ReadDataFromProgramMemory
+0189 0820           00591                 MOVF    ReadDataH,w
+018A 021E           00592                 SUBWF   DataH,w
+018B 1D03           00593                 BTFSS   STATUS,Z
+018C 2A02           00594                 GOTO    CannotProgramError
+                    00595 
+018D 081F           00596                 MOVF    ReadDataL,w
+018E 021D           00597                 SUBWF   DataL,w
+018F 1D03           00598                 BTFSS   STATUS,Z
+0190 2A02           00599                 GOTO    CannotProgramError
+                    00600                 
+                    00601 ; send codes back to PC
+0191 081D           00602                 MOVF    DataL,w
+0192 234B           00603                 CALL    RS232_PutChar1
+0193 081E           00604                 MOVF    DataH,w
+0194 234B           00605                 CALL    RS232_PutChar1
+                    00606 
+0195 2250           00607                 CALL    IncAddress
+                    00608 
+0196 0BA5           00609                 DECFSZ  AddressCounterL,f
+0197                00610 PrgNext:
+0197 2979           00611                 GOTO    ProgramProgAreaCycle
+0198 08A4           00612                 MOVF    AddressCounterH,f
+0199 1903           00613                 BTFSC   STATUS,Z
+019A 299D           00614                 GOTO    ProgrammingFinished
+019B 03A4           00615                 DECF    AddressCounterH,f
+019C 2997           00616                 GOTO    PrgNext
+                    00617 
+019D                00618 ProgrammingFinished:
+019D 2261           00619                 CALL    FinishProgramMode
+019E 22E5           00620                 CALL    RedLEDoff
+019F 2216           00621                 CALL    SendOK
+01A0 0008           00622                 RETURN
+01A1                00623 ErrorWhileProgramming:
+01A1 2261           00624                 CALL    FinishProgramMode
+01A2 22E2           00625                 CALL    RedLEDon
+01A3 0008           00626                 RETURN
+                    00627 
+                    00628 ;----------------------------------------------------------------
+01A4                00629 ProgramDataArea:
+01A4 0008           00630                 RETURN
+                    00631 
+                    00632 ;----------------------------------------------------------------
+01A5                00633 ProgramFusesArea:
+01A5 0008           00634                 RETURN
+                    00635 
+                    00636 ;----------------------------------------------------------------
+01A6                00637 RemoveProtection:
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 15
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01A6 221D           00638                 CALL    DoRemoveProtection
+01A7 0008           00639                 RETURN
+                    00640 
+                    00641 ;----------------------------------------------------------------
+01A8                00642 SetA:
+01A8 1606           00643                 BSF     Port_B,_Vss
+01A9 0008           00644                 RETURN
+                    00645 ;----------------------------------------------------------------
+01AA                00646 ResetA:
+01AA 1206           00647                 BCF     Port_B,_Vss
+01AB 0008           00648                 RETURN
+                    00649 ;----------------------------------------------------------------
+01AC                00650 SetB:
+01AC 1586           00651                 BSF     Port_B,_Vdd
+01AD 0008           00652                 RETURN
+                    00653 ;----------------------------------------------------------------
+01AE                00654 ResetB:
+01AE 1186           00655                 BCF     Port_B,_Vdd
+01AF 0008           00656                 RETURN
+                    00657 ;----------------------------------------------------------------
+01B0                00658 Set_C:
+01B0 1286           00659                 BCF     Port_B,_ProgVoltage     ; Active is LOW level
+01B1 0008           00660                 RETURN
+                    00661 ;----------------------------------------------------------------
+01B2                00662 ResetC:
+01B2 1686           00663                 BSF     Port_B,_ProgVoltage     ; Active is LOW level
+01B3 0008           00664                 RETURN
+                    00665 ;----------------------------------------------------------------
+01B4                00666 SetD:
+01B4 1786           00667                 BSF     Port_B,_ProgrData
+01B5 0008           00668                 RETURN
+                    00669 ;----------------------------------------------------------------
+01B6                00670 ResetD:
+01B6 1386           00671                 BCF     Port_B,_ProgrData
+01B7 0008           00672                 RETURN
+                    00673 ;----------------------------------------------------------------
+01B8                00674 SetE:
+01B8 1706           00675                 BSF     Port_B,_ProgrClock
+01B9 0008           00676                 RETURN
+                    00677 ;----------------------------------------------------------------
+01BA                00678 ResetE:
+01BA 1306           00679                 BCF     Port_B,_ProgrClock
+01BB 0008           00680                 RETURN
+                    00681 ;----------------------------------------------------------------
+01BC                00682 SetReadMode:                            ; for Reading from PIC
+01BC 1683           00683                 BSF     STATUS,RP0
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+01BD 1786           00684                 BSF     TRISB,_ProgrData
+01BE 1283           00685                 BCF     STATUS,RP0
+01BF 0008           00686                 RETURN
+                    00687 ;----------------------------------------------------------------
+01C0                00688 SetWriteMode:                           ; for writing to PIC
+01C0 1683           00689                 BSF     STATUS,RP0
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 16
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+01C1 1386           00690                 BCF     TRISB,_ProgrData
+01C2 1283           00691                 BCF     STATUS,RP0
+01C3 0008           00692                 RETURN
+                    00693 ;----------------------------------------------------------------
+01C4                00694 ReadPin:
+01C4 0103           00695                 CLRW
+01C5 1B86           00696                 BTFSC   Port_B,_ProgrData
+01C6 3801           00697                 IORLW   1
+01C7 234B           00698                 CALL    RS232_PutChar1
+01C8 0008           00699                 RETURN
+                    00700 ;----------------------------------------------------------------
+01C9                00701 QuitAdvancedMode:
+01C9 102A           00702                 BCF     Flag,_AdvancedMode
+01CA 0008           00703                 RETURN
+                    00704 
+                    00705 ;----------------------------------------------------------------
+01CB                00706 DisplayVersionInfo:
+01CB 21CD           00707                 CALL    DisplayVersionInformation
+01CC 0008           00708                 RETURN
+                    00709 
+                    00710 ;----------------------------------------------------------------
+01CD                00711 DisplayVersionInformation:
+                    00712 ;               MOVLW   'v'
+                    00713 ;               CALL    RS232_PutChar1
+                    00714 ;               MOVLW   '9'
+                    00715 ;               CALL    RS232_PutChar1
+                    00716 ;               MOVLW   '8'
+                    00717 ;               CALL    RS232_PutChar1
+01CD 3031           00718                 MOVLW   '1'
+01CE 234B           00719                 CALL    RS232_PutChar1
+01CF 3032           00720                 MOVLW   '2'
+01D0 234B           00721                 CALL    RS232_PutChar1
+01D1 3041           00722                 MOVLW   'A'
+01D2 234B           00723                 CALL    RS232_PutChar1
+                    00724 ;               MOVLW   _CR
+                    00725 ;               CALL    RS232_PutChar1
+01D3 0008           00726                 RETURN
+                    00727 
+                    00728 ;----------------------------------------------------------------
+01D4                00729 Programming:
+01D4 22E2           00730                 CALL    RedLEDon
+01D5 22EB           00731                 CALL    GreenLEDoff
+                    00732 
+01D6 2254           00733                 CALL    SetProgramMode
+                    00734                 
+01D7 01A4           00735                 CLRF    AddressCounterH
+01D8 01A5           00736                 CLRF    AddressCounterL
+                    00737 
+01D9 21EE           00738                 CALL    GetByteFromPC
+01DA 009D           00739                 MOVWF   DataL
+01DB 21EE           00740                 CALL    GetByteFromPC
+01DC 009E           00741                 MOVWF   DataH
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 17
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00742 
+01DD 223D           00743                 CALL    LoadDataForProgramMemory
+01DE 224C           00744                 CALL    BeginProgramming        
+01DF 230A           00745                 CALL    Delay10ms
+                    00746 
+                    00747 ;------------
+01E0 2242           00748                 CALL    ReadDataFromProgramMemory
+01E1 0820           00749                 MOVF    ReadDataH,w
+01E2 021E           00750                 SUBWF   DataH,w
+01E3 1D03           00751                 BTFSS   STATUS,Z
+01E4 2A02           00752                 GOTO    CannotProgramError
+                    00753 
+01E5 081F           00754                 MOVF    ReadDataL,w
+01E6 021D           00755                 SUBWF   DataL,w
+01E7 1D03           00756                 BTFSS   STATUS,Z
+01E8 2A02           00757                 GOTO    CannotProgramError
+                    00758                 
+01E9 2250           00759                 CALL    IncAddress
+                    00760 
+01EA 2261           00761                 CALL    FinishProgramMode
+01EB 22E5           00762                 CALL    RedLEDoff
+01EC 2216           00763                 CALL    SendOK
+01ED 0008           00764                 RETURN
+                    00765 
+                    00766 ;----------------------------------------------------------------
+01EE                00767 GetByteFromPC:
+01EE 3030           00768         MOVLW   DataBuf
+01EF 0084           00769         MOVWF   FSR
+01F0 23A2           00770         CALL    WaitForChar
+01F1 1E98           00771         BTFSS   _FrameErr
+01F2 29F5           00772         GOTO    GetData2
+01F3 14AA           00773         BSF     Flag,_RxError
+01F4 29FA           00774         GOTO    GetDataRxError
+01F5                00775 GetData2:
+01F5 0816           00776         MOVF    RxReg,w
+01F6 0080           00777         MOVWF   INDF0           ; Current received byte
+01F7 0008           00778         RETURN
+                    00779 
+01F8                00780 WrongDataError:
+01F8 3000           00781         MOVLW   .0
+01F9 2A0A           00782         GOTO    SendError
+                    00783 
+01FA                00784 GetDataRxError:
+01FA 3001           00785         MOVLW   .1
+01FB 2A0A           00786         GOTO    SendError
+                    00787 
+01FC                00788 CommunicationError:
+01FC 3002           00789         MOVLW   .2
+01FD 2A0A           00790         GOTO    SendError
+                    00791 
+01FE                00792 CheckSumError:
+01FE 3003           00793         MOVLW   .3
+01FF 2A0A           00794         GOTO    SendError
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 18
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00795 
+0200                00796 AddressError:
+0200 3004           00797         MOVLW   .4
+0201 2A0A           00798         GOTO    SendError
+                    00799 
+0202                00800 CannotProgramError:
+0202 3005           00801         MOVLW   .5
+0203 2A0A           00802         GOTO    SendError
+                    00803 
+0204                00804 CommandBufOverflowError:
+0204 3006           00805         MOVLW   .6
+0205 2A0A           00806         GOTO    SendError
+                    00807 
+0206                00808 SendCriticalError:
+0206 3007           00809         MOVLW   .7
+0207 2A0A           00810         GOTO    SendError
+                    00811 
+0208                00812 SendParseError:
+0208 3008           00813         MOVLW   .8
+0209 2A0A           00814         GOTO    SendError
+                    00815         
+                    00816 ;----------------------------------------------------------------
+020A                00817 SendError:
+020A 00A3           00818                 MOVWF   ErrorCode
+020B 3045           00819                 MOVLW   'E'
+020C 234B           00820                 CALL    RS232_PutChar1
+020D 3072           00821                 MOVLW   'r'
+020E 234B           00822                 CALL    RS232_PutChar1
+020F 3072           00823                 MOVLW   'r'
+                    00824 ;               CALL    RS232_PutChar1
+                    00825 ;               MOVLW   'o'
+                    00826 ;               CALL    RS232_PutChar1
+                    00827 ;               MOVLW   'r'
+                    00828 ;               CALL    RS232_PutChar1
+0210 3020           00829                 MOVLW   ' '
+0211 234B           00830                 CALL    RS232_PutChar1
+0212 0823           00831                 MOVF    ErrorCode,w
+0213 3E30           00832                 ADDLW   '0'
+0214 234B           00833                 CALL    RS232_PutChar1
+                    00834 ;               MOVLW   _CR
+                    00835 ;               CALL    RS232_PutChar1
+0215 2805           00836                 GOTO    Start
+                    00837 
+                    00838 ;----------------------------------------------------------------
+0216                00839 SendOK:
+0216 304F           00840                 MOVLW   'O'
+0217 234B           00841                 CALL    RS232_PutChar1
+0218 306B           00842                 MOVLW   'k'
+0219 234B           00843                 CALL    RS232_PutChar1
+021A 300D           00844                 MOVLW   0Dh
+021B 234B           00845                 CALL    RS232_PutChar1
+021C 0008           00846                 RETURN
+                    00847 
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 19
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00848 ;----------------------------------------------------------------
+021D                00849 DoRemoveProtection:     ; Remove code protection (all information is erased!)
+021D 3000           00850                 MOVLW   .0
+021E 009E           00851                 MOVWF   DataH
+021F 30FF           00852                 MOVLW   0FFh    ; code protect bit      (10h?)
+0220 009D           00853                 MOVWF   DataL
+0221 2238           00854                 CALL    LoadConfiguration       ; sets the address 2000h
+                    00855 ; increment to the address 2007H
+0222 2250           00856                 CALL    IncAddress      ; 1
+0223 2250           00857                 CALL    IncAddress      ; 2
+0224 2250           00858                 CALL    IncAddress      ; 3
+0225 2250           00859                 CALL    IncAddress      ; 4
+0226 2250           00860                 CALL    IncAddress      ; 5
+0227 2250           00861                 CALL    IncAddress      ; 6
+0228 2250           00862                 CALL    IncAddress      ; 7
+0229 3001           00863                 MOVLW   B'00000001'
+022A 008F           00864                 MOVWF   CommandWord
+022B 226C           00865                 CALL    SendCommand2PIC
+022C 3007           00866                 MOVLW   B'00000111'
+022D 008F           00867                 MOVWF   CommandWord
+022E 226C           00868                 CALL    SendCommand2PIC
+022F 224C           00869                 CALL    BeginProgramming
+0230 230A           00870                 CALL    Delay10ms
+0231 3001           00871                 MOVLW   B'00000001'
+0232 008F           00872                 MOVWF   CommandWord
+0233 226C           00873                 CALL    SendCommand2PIC
+0234 3007           00874                 MOVLW   B'00000111'
+0235 008F           00875                 MOVWF   CommandWord
+0236 226C           00876                 CALL    SendCommand2PIC
+                    00877 ; place verification procedure here ..
+0237 0008           00878                 RETURN
+                    00879 
+                    00880 ;----------------------------------------------------------------
+0238                00881 LoadConfiguration:
+0238 3000           00882                 MOVLW   B'00000000'
+0239 008F           00883                 MOVWF   CommandWord
+023A 226C           00884                 CALL    SendCommand2PIC
+023B 228F           00885                 CALL    SendData2PIC
+023C 0008           00886                 RETURN
+                    00887 
+                    00888 ;----------------------------------------------------------------
+023D                00889 LoadDataForProgramMemory:
+023D 3002           00890                 MOVLW   B'00000010'
+023E 008F           00891                 MOVWF   CommandWord
+023F 226C           00892                 CALL    SendCommand2PIC
+0240 228F           00893                 CALL    SendData2PIC
+0241 0008           00894                 RETURN
+                    00895 
+                    00896 ;----------------------------------------------------------------
+0242                00897 ReadDataFromProgramMemory:
+0242 3004           00898                 MOVLW   B'00000100'
+0243 008F           00899                 MOVWF   CommandWord
+0244 226C           00900                 CALL    SendCommand2PIC
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 20
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0245 22AA           00901                 CALL    ReadDataFromPIC
+0246 0008           00902                 RETURN
+                    00903 
+                    00904 ;----------------------------------------------------------------
+0247                00905 ReadDataFromDataMemory:
+0247 3005           00906                 MOVLW   B'00000101'
+0248 008F           00907                 MOVWF   CommandWord
+0249 226C           00908                 CALL    SendCommand2PIC
+024A 22AA           00909                 CALL    ReadDataFromPIC
+024B 0008           00910                 RETURN
+                    00911 
+                    00912 ;----------------------------------------------------------------
+024C                00913 BeginProgramming:
+024C 3008           00914                 MOVLW   B'00001000'
+024D 008F           00915                 MOVWF   CommandWord
+024E 226C           00916                 CALL    SendCommand2PIC
+024F 0008           00917                 RETURN
+                    00918 
+                    00919 ;----------------------------------------------------------------
+0250                00920 IncAddress:
+0250 3006           00921                 MOVLW   B'00000110'
+0251 008F           00922                 MOVWF   CommandWord
+0252 226C           00923                 CALL    SendCommand2PIC
+0253 0008           00924                 RETURN
+                    00925 
+                    00926 ;----------------------------------------------------------------
+0254                00927 SetProgramMode:
+0254 168D           00928                 BSF     RAMportB,_ProgVoltage   ; Active LOW
+0255 22FF           00929                 CALL    UpdatePortB
+0256 160D           00930                 BSF     RAMportB,_Vss
+0257 22FF           00931                 CALL    UpdatePortB
+0258 158D           00932                 BSF     RAMportB,_Vdd
+0259 22FF           00933                 CALL    UpdatePortB
+025A 130D           00934                 BCF     RAMportB,_ProgrClock
+025B 22FF           00935                 CALL    UpdatePortB
+025C 138D           00936                 BCF     RAMportB,_ProgrData
+025D 22FF           00937                 CALL    UpdatePortB
+025E 128D           00938                 BCF     RAMportB,_ProgVoltage   ; set programming voltage (Active LOW)
+025F 22FF           00939                 CALL    UpdatePortB
+0260 0008           00940                 RETURN
+                    00941 
+                    00942 ;----------------------------------------------------------------
+0261                00943 FinishProgramMode:
+0261 168D           00944                 BSF     RAMportB,_ProgVoltage   ; Active LOW
+0262 22FF           00945                 CALL    UpdatePortB
+0263 138D           00946                 BCF     RAMportB,_ProgrData
+0264 22FF           00947                 CALL    UpdatePortB
+0265 130D           00948                 BCF     RAMportB,_ProgrClock
+0266 22FF           00949                 CALL    UpdatePortB
+0267 118D           00950                 BCF     RAMportB,_Vdd
+0268 22FF           00951                 CALL    UpdatePortB
+0269 120D           00952                 BCF     RAMportB,_Vss
+026A 22FF           00953                 CALL    UpdatePortB
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 21
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+026B 0008           00954                 RETURN
+                    00955 
+                    00956 ;----------------------------------------------------------------
+026C                00957 SendCommand2PIC:
+                    00958 ; in: CommandWord (6 bits xxx543210)
+026C 1706           00959                 BSF     Port_B,_ProgrClock
+026D 1386           00960                 BCF     Port_B,_ProgrData
+026E 180F           00961                 BTFSC   CommandWord,0
+026F 1786           00962                 BSF     Port_B,_ProgrData
+0270 1306           00963                 BCF     Port_B,_ProgrClock      ; latch bit 0 of command
+                    00964 
+0271 1706           00965                 BSF     Port_B,_ProgrClock
+0272 1386           00966                 BCF     Port_B,_ProgrData
+0273 188F           00967                 BTFSC   CommandWord,1
+0274 1786           00968                 BSF     Port_B,_ProgrData
+0275 1306           00969                 BCF     Port_B,_ProgrClock      ; latch bit 1 of command
+                    00970                 
+0276 1706           00971                 BSF     Port_B,_ProgrClock
+0277 1386           00972                 BCF     Port_B,_ProgrData
+0278 190F           00973                 BTFSC   CommandWord,2
+0279 1786           00974                 BSF     Port_B,_ProgrData
+027A 1306           00975                 BCF     Port_B,_ProgrClock      ; latch bit 2 of command
+                    00976 
+027B 1706           00977                 BSF     Port_B,_ProgrClock
+027C 1386           00978                 BCF     Port_B,_ProgrData
+027D 198F           00979                 BTFSC   CommandWord,3
+027E 1786           00980                 BSF     Port_B,_ProgrData
+027F 1306           00981                 BCF     Port_B,_ProgrClock      ; latch bit 3 of command
+                    00982 
+0280 1706           00983                 BSF     Port_B,_ProgrClock
+0281 1386           00984                 BCF     Port_B,_ProgrData
+0282 1A0F           00985                 BTFSC   CommandWord,4
+0283 1786           00986                 BSF     Port_B,_ProgrData
+0284 1306           00987                 BCF     Port_B,_ProgrClock      ; latch bit 4 of command
+                    00988 
+0285 1706           00989                 BSF     Port_B,_ProgrClock
+0286 1386           00990                 BCF     Port_B,_ProgrData
+0287 1A8F           00991                 BTFSC   CommandWord,5
+0288 1786           00992                 BSF     Port_B,_ProgrData
+0289 1306           00993                 BCF     Port_B,_ProgrClock      ; latch bit 5 of command
+                    00994 
+028A 130D           00995                 BCF     RAMportB,_ProgrClock
+028B 22FF           00996                 CALL    UpdatePortB
+028C 138D           00997                 BCF     RAMportB,_ProgrData
+028D 22FF           00998                 CALL    UpdatePortB
+028E 0008           00999                 RETURN
+                    01000 
+                    01001 ;----------------------------------------------------------------
+028F                01002 SendData2PIC:
+                    01003 ; in: DataH,DataL (14 bits of data)
+028F 1706           01004                 BSF     Port_B,_ProgrClock
+0290 1386           01005                 BCF     Port_B,_ProgrData
+0291 1306           01006                 BCF     Port_B,_ProgrClock      ; latch 0
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 22
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    01007 
+0292 081E           01008                 MOVF    DataH,w
+0293 00AB           01009                 MOVWF   DataTempH
+0294 081D           01010                 MOVF    DataL,w
+0295 00AC           01011                 MOVWF   DataTempL
+                    01012 
+0296 300E           01013                 MOVLW   .14
+0297 00AD           01014                 MOVWF   BitCounter
+                    01015 
+0298                01016 SendData2PicCycle:
+0298 1706           01017                 BSF     Port_B,_ProgrClock
+                    01018 
+0299 1386           01019                 BCF     Port_B,_ProgrData
+029A 182C           01020                 BTFSC   DataTempL,0
+029B 1786           01021                 BSF     Port_B,_ProgrData
+                    01022 
+029C 1306           01023                 BCF     Port_B,_ProgrClock      ; latch bit 0 of data
+                    01024 
+029D 39FF           01025                 ANDLW   0ffh                    ; clear carry
+029E 0CAB           01026                 RRF     DataTempH,f
+029F 0CAC           01027                 RRF     DataTempL,f
+                    01028 
+02A0 0BAD           01029                 DECFSZ  BitCounter,f
+02A1 2A98           01030                 GOTO    SendData2PicCycle
+                    01031                 
+02A2 1706           01032                 BSF     Port_B,_ProgrClock
+02A3 1386           01033                 BCF     Port_B,_ProgrData
+02A4 1306           01034                 BCF     Port_B,_ProgrClock      ; latch 0
+                    01035 
+02A5 130D           01036                 BCF     RAMportB,_ProgrClock
+02A6 22FF           01037                 CALL    UpdatePortB
+02A7 138D           01038                 BCF     RAMportB,_ProgrData
+02A8 22FF           01039                 CALL    UpdatePortB
+02A9 0008           01040                 RETURN
+                    01041 ;----------------------------------------------------------------
+02AA                01042 ReadDataFromPIC:
+                    01043 ; Out: ReadDataH,ReadDataL (14 bits of data)
+02AA 1706           01044                 BSF     Port_B,_ProgrClock
+02AB 1386           01045                 BCF     Port_B,_ProgrData
+02AC 1306           01046                 BCF     Port_B,_ProgrClock      ; latch 0
+                    01047 
+                    01048 ; Reprogram PIC for Input Data
+02AD 1683           01049                 BSF     STATUS,RP0
+                    01050 ;               MOVLW   _Init_B1
+                    01051 ;               MOVWF   TRISB           ;Set data direction for Port_B
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+02AE 1786           01052                 BSF     TRISB,_ProgrData
+02AF 1283           01053                 BCF     STATUS,RP0
+                    01054 
+02B0 01AB           01055                 CLRF    DataTempH
+02B1 01AC           01056                 CLRF    DataTempL
+                    01057 
+02B2 300E           01058                 MOVLW   .14
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 23
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+02B3 00AD           01059                 MOVWF   BitCounter
+                    01060 
+02B4                01061 ReadDataFromPicCycle:
+02B4 39FF           01062                 ANDLW   0ffh                    ; clear carry
+02B5 0CAB           01063                 RRF     DataTempH,f
+02B6 0CAC           01064                 RRF     DataTempL,f
+                    01065 
+02B7 1706           01066                 BSF     Port_B,_ProgrClock
+02B8 1B86           01067                 BTFSC   Port_B,_ProgrData
+02B9 16AB           01068                 BSF     DataTempH,5
+02BA 1306           01069                 BCF     Port_B,_ProgrClock      ; latch bit 0 of data
+                    01070 
+                    01071 
+02BB 0BAD           01072                 DECFSZ  BitCounter,f
+02BC 2AB4           01073                 GOTO    ReadDataFromPicCycle
+                    01074 
+                    01075 ; Reprogram PIC for Output Data
+02BD 1683           01076                 BSF     STATUS,RP0
+                    01077 ;               MOVLW   _Init_B0
+                    01078 ;               MOVWF   TRISB           ;Set data direction for Port_B
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+02BE 1386           01079                 BCF     TRISB,_ProgrData
+02BF 1283           01080                 BCF     STATUS,RP0
+                    01081 
+02C0 1706           01082                 BSF     Port_B,_ProgrClock
+02C1 1306           01083                 BCF     Port_B,_ProgrClock      ; latch 0
+                    01084 
+02C2 130D           01085                 BCF     RAMportB,_ProgrClock
+02C3 22FF           01086                 CALL    UpdatePortB
+02C4 138D           01087                 BCF     RAMportB,_ProgrData
+02C5 22FF           01088                 CALL    UpdatePortB
+                    01089 
+02C6 082B           01090                 MOVF    DataTempH,w
+02C7 00A0           01091                 MOVWF   ReadDataH
+02C8 082C           01092                 MOVF    DataTempL,w
+02C9 009F           01093                 MOVWF   ReadDataL
+02CA 0008           01094                 RETURN
+                    01095 
+                    01096 ;----------------------------------------------------------------
+02CB                01097 CriticalError:
+02CB 22D0           01098                 CALL    PowerOnInit
+02CC 233F           01099                 CALL    InitSerialPort
+02CD                01100 CriticalError1:
+02CD 22F4           01101                 CALL    RedLEDtoggle
+02CE 2206           01102                 CALL    SendCriticalError
+02CF 2ACD           01103                 GOTO    CriticalError1
+                    01104 ;----------------- Initialization on power-on -------------------
+02D0                01105 PowerOnInit:
+                    01106 ;Set Bank 0 (00h-7fh)
+02D0 1303           01107                 BCF     STATUS,RP1
+02D1 1283           01108                 BCF     STATUS,RP0
+                    01109 
+                    01110 ;Set Bank 1 (80h -ffh)
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 24
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+02D2 1686           01111                 BSF     Port_B,_ProgVoltage     ; Active LOW
+02D3 1683           01112                 BSF     STATUS,RP0
+02D4 3010           01113                 MOVLW   _Init_A
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+02D5 0085           01114                 MOVWF   TRISA           ;Set data direction for Port_A
+02D6 3000           01115                 MOVLW   _Init_B0
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+02D7 0086           01116                 MOVWF   TRISB           ;Set data direction for Port_B
+02D8 1283           01117                 BCF     STATUS,RP0
+02D9 1686           01118                 BSF     Port_B,_ProgVoltage     ; Active LOW
+                    01119 
+02DA 168D           01120                 BSF     RAMportB,_ProgVoltage   ; Active LOW
+02DB 138D           01121                 BCF     RAMportB,_ProgrData
+02DC 130D           01122                 BCF     RAMportB,_ProgrClock
+02DD 118D           01123                 BCF     RAMportB,_Vdd
+02DE 120D           01124                 BCF     RAMportB,_Vss
+02DF 22FF           01125                 CALL    UpdatePortB
+02E0 01AA           01126                 CLRF    Flag
+02E1 0008           01127                 RETURN
+                    01128 
+                    01129 ;--------------------------------------------------------------------           
+02E2                01130 RedLEDon:
+02E2 148D           01131                 BSF     RAMportB,_RedLEDon      ; light red LED on
+02E3 22FF           01132                 CALL    UpdatePortB
+02E4 0008           01133                 RETURN
+                    01134 
+                    01135 ;----------------------------------------------------------------------
+02E5                01136 RedLEDoff:
+02E5 108D           01137                 BCF     RAMportB,_RedLEDon      ; light red LED off
+02E6 22FF           01138                 CALL    UpdatePortB
+02E7 0008           01139                 RETURN
+                    01140 
+                    01141 ;--------------------------------------------------------------------           
+02E8                01142 GreenLEDon:
+02E8 150D           01143                 BSF     RAMportB,_GreenLEDon    ; green LED on
+02E9 22FF           01144                 CALL    UpdatePortB
+02EA 0008           01145                 RETURN
+                    01146 
+                    01147 ;----------------------------------------------------------------------
+02EB                01148 GreenLEDoff:
+02EB 110D           01149                 BCF     RAMportB,_GreenLEDon    ; green LED off
+02EC 22FF           01150                 CALL    UpdatePortB
+02ED 0008           01151                 RETURN
+                    01152 
+                    01153 ;----------------------------------------------------------------------
+02EE                01154 GreenLEDtoggle:
+02EE 1D0D           01155                 BTFSS   RAMportB,_GreenLEDon
+02EF 2AF2           01156                 GOTO    GreenLEDset
+02F0 22EB           01157                 CALL    GreenLEDoff
+02F1 2AF3           01158                 GOTO    GLT1
+02F2                01159 GreenLEDset:
+02F2 22E8           01160                 CALL    GreenLEDon
+02F3                01161 GLT1:
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 25
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+02F3 0008           01162                 RETURN
+                    01163 
+02F4                01164 RedLEDtoggle:
+02F4 1C8D           01165                 BTFSS   RAMportB,_RedLEDon
+02F5 2AF8           01166                 GOTO    RedLEDset
+02F6 22E5           01167                 CALL    RedLEDoff
+02F7 2AF9           01168                 GOTO    RLT1
+02F8                01169 RedLEDset:
+02F8 22E2           01170                 CALL    RedLEDon
+02F9                01171 RLT1:
+02F9 0008           01172                 RETURN
+                    01173 
+                    01174 ;-------------- Update port A using memory mirror copy ------------
+02FA                01175 UpdatePortA:
+02FA 008E           01176                 MOVWF   RAMportTemp
+02FB 080C           01177                 MOVF    RAMportA,w
+02FC 0085           01178                 MOVWF   Port_A
+02FD 080E           01179                 MOVF    RAMportTemp,w
+02FE 0008           01180                 RETURN
+                    01181 
+                    01182 ;-------------- Update port B using memory mirror copy ------------
+02FF                01183 UpdatePortB:
+02FF 008E           01184                 MOVWF   RAMportTemp
+0300 080D           01185                 MOVF    RAMportB,w
+0301 0086           01186                 MOVWF   Port_B
+0302 080E           01187                 MOVF    RAMportTemp,w
+0303 0008           01188                 RETURN
+                    01189 
+                    01190 ; Delay Procedure
+0304                01191 Dly:
+                    01192 ;       MOVF    DelayValue,w
+0304 300A           01193         MOVLW   .10
+0305 0090           01194         MOVWF   Dly_temp
+0306                01195 Dl:
+0306 0390           01196         DECF    Dly_temp,f
+0307 1D03           01197         BTFSS   STATUS,Z
+0308 2B06           01198         GOTO    Dl
+0309 0008           01199         RETURN
+                    01200 
+                    01201 ;-----------------------------------------------------------------------------
+030A                01202 Delay10ms:
+030A 3064           01203         MOVLW   .100
+030B 0093           01204         MOVWF   DelayValue
+030C 2310           01205 Dl1:    CALL    Delay100mks
+030D 0B93           01206         DECFSZ  DelayValue,f
+030E 2B0C           01207         GOTO    Dl1
+030F 0008           01208         RETURN
+                    01209 
+                    01210 ;-----------------------------------------------------------------------------
+0310                01211 Delay100mks:
+0310 231B           01212         CALL    Delay10mks
+0311 231B           01213         CALL    Delay10mks
+0312 231B           01214         CALL    Delay10mks
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 26
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0313 231B           01215         CALL    Delay10mks
+0314 231B           01216         CALL    Delay10mks
+                    01217 
+0315 231B           01218         CALL    Delay10mks
+0316 231B           01219         CALL    Delay10mks
+0317 231B           01220         CALL    Delay10mks
+0318 231B           01221         CALL    Delay10mks
+0319 231B           01222         CALL    Delay10mks
+031A 0008           01223         RETURN
+                    01224 
+                    01225 ;-----------------------------------------------------------------------------
+031B                01226 Delay10mks:
+031B 0000           01227         NOP
+031C 0000           01228         NOP
+031D 0000           01229         NOP
+031E 0000           01230         NOP
+                    01231 
+031F 0000           01232         NOP
+0320 0000           01233         NOP
+0321 0000           01234         NOP
+0322 0000           01235         NOP
+                    01236 
+0323 0000           01237         NOP
+0324 0000           01238         NOP
+0325 0000           01239         NOP
+0326 0000           01240         NOP
+                    01241 
+0327 0000           01242         NOP
+0328 0000           01243         NOP
+0329 0000           01244         NOP
+032A 0000           01245         NOP
+                    01246 
+032B 0000           01247         NOP
+032C 0000           01248         NOP
+032D 0000           01249         NOP
+032E 0008           01250         RETURN
+                    01251 
+                    01252 ;-----------------------------------------------------------------------------
+                    01253 ; Serial data format:
+                    01254 ;  01234567
+                    01255 ; 0xxxxxxxx1
+                    01256 ; 0-Start bit (log 0=+12V)
+                    01257 ; 1-Stop bit (log 1=-12V)
+                    01258 
+                    01259 ;----------------------------- Serial port routines --------------------------
+                    01260 ;- Derived from AN555 
+                    01261 ;       TITLE           "RS232 Communications : Half Duplex : PIC16C8x"
+                    01262 ;       SUBTITLE        "Software Implementation : Interrupt Driven"
+                    01263 ;  Description :
+                    01264 ;               Half Duplex RS-232 Mode Is implemented in Software.
+                    01265 ;               Both Reception & Transmission are Interrupt driven
+                    01266 ;               Only 1 peripheral (RTCC) used for both transmission & reception
+                    01267 ;               RTCC is used for both timing generation (for bit transmission & bit polling)
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 27
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    01268 ;               and Start Bit Detection in reception mode.
+                    01269 ;               This is explained in more detail in the Interrupt Subroutine.
+                    01270 ;               Programmable Baud Rate (speed depnding on Input Clock Freq.), programmable
+                    01271 ;               #of bits, Parity enable/disable, odd/even parity is implemented.
+                    01272 ;                       Parity & Framing errors are detected on Reception
+                    01273 ;
+                    01274 ;                               RS-232 Parameters
+                    01275 ;
+                    01276 ;The RS-232 Parameters are defined as shown below:
+                    01277 ;
+                    01278 ;               _ClkIn          :       Input Clock Frequency of the processor
+                    01279 ;                                       (NOTE : RC Clock Mode Is Not Suggested due to wide variations)
+                    01280 ;               _BaudRate       :       Desired Baud Rate. Any valid value can be used.
+                    01281 ;                                       The highest Baud Rate achievable depends on Input Clock Freq.
+                    01282 ;                                       300 to 4800 Baud was tested using 4 Mhz Input Clock
+                    01283 ;                                       300 to 19200 Baud was tested using 10 Mhz Input Clock
+                    01284 ;                                       Higher rates can be obtained using higher Input Clock Frequencies.
+                    01285 ;                                       Once the _BaudRate & _ClkIn are specified the program
+                    01286 ;                                       automatically selectes all the appropiate timings
+                    01287 ;               _DataBits       :       Can specify 1 to 8 Bits.
+                    01288 ;               _StopBits       :       Limited to 1 Stop Bit. Must set it to 1.
+                    01289 ;               _PARITY_ENABLE  :       Parity Enable Flag. Set it to TRUE or FALSE. If PARITY
+                    01290 ;                                       is used, then set it to TRUE, else FALSE. See "_ODD_PARITY" flag
+                    01291 ;                                       description below
+                    01292 ;               _ODD_PARITY     :       Set it to TRUE or FALSE. If TRUE, then ODD PARITY is used, else
+                    01293 ;                                       EVEN Parity Scheme is used.
+                    01294 ;                                       This Flag is ignored if _PARITY_ENABLE is set to FALSE.
+                    01295 ;                
+                    01296 ;
+                    01297 ;  Usage :
+                    01298 ;               An example is given in the main program on how to Receive & Transmit Data
+                    01299 ;               In the example, the processor waits until a command is received. The command is interprete
+                          d
+                    01300 ;               as the A/D Channel Number of PIC16C71. Upon reception of a command, the desired A/D channe
+                          l
+                    01301 ;               is selected and after A/D conversion, the 8 Bit A/D data is transmitted back to the Host.
+                    01302 ;
+                    01303 ;                       The RS-232 Control/Status Reg's bits are explained below :
+                    01304 ;
+                    01305 ;       "SerialStatus"          : RS-232 Status/Control Register
+                    01306 ;
+                    01307 ;       Bit 0   :       _txmtProgress   (1 if transmission in progress, 0 if transmission is complete)
+                    01308 ;                                       After a byte is transmitted by calling "PutChar" function, the
+                    01309 ;                                       user's code can poll this bit to check if transmission is complete
+                          .
+                    01310 ;                                       This bit is reset after the STOP bit has been transmitted
+                    01311 ;       Bit 1   :       _txmtEnable     Set this bit to 1 on initialization to enable transmission.
+                    01312 ;                                       This bit can be used to Abort a transmission while the transmitter
+                    01313 ;                                       is in progress (i.e when _txmtProgress = 1)
+                    01314 ;       Bit 2   :       _rcvProgress    Indicates that the receiver is in middle of reception.It is reset 
+                          when
+                    01315 ;                                       a byte is received.
+                    01316 ;       Bit 3   :       _rcvOver        This bit indicates the completion of Reception of a Byte. The user
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 28
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                          's
+                    01317 ;                                       code can poll this bit after calling "GetChar" function. Once "Get
+                          Char"
+                    01318 ;                                       function is called, this bit is 1 and is set to 0 after reception 
+                          of
+                    01319 ;                                       a complete byte (parity bit if enabled & stop bit)
+                    01320 ;       Bit 4   :       _ParityErr      A 1 indicates Parity Error on Reception (for both even & odd parit
+                          y) 
+                    01321 ;       Bit 5   :       _FrameErr       A 1 indicates Framing Error On Reception
+                    01322 ;
+                    01323 ;       Bit 6   :       _unused_        Unimplemented Bit
+                    01324 ;
+                    01325 ;       Bit 7   :       _parityBit      The 9 th bit of transmission or reception (status of PARITY bit
+                    01326 ;                                       if parity is enabled)
+                    01327 ;
+                    01328 ;       To Transmit A Byte Of Data :
+                    01329 ;                       1) Make sure _txmtProgress & _rcvOver bits are cleared
+                    01330 ;                       2) Load TxReg with data to be transmitted
+                    01331 ;                       3) CALL  PutChar function                   
+                    01332 ;
+                    01333 ;       To Receive A Byte Of Data :
+                    01334 ;                       1) Make sure _txmtProgress & _rcvOver bits are cleared
+                    01335 ;                       2) CALL GetChar function
+                    01336 ;                       3) The received Byte is in TxReg after _rcvOver bit is cleared
+                    01337 ;
+                    01338 ;
+                    01339 ;
+                    01340 ;       Program:          RS232.ASM 
+                    01341 ;       Revision Date:   
+                    01342 ;                         May 17,1994 Scott Fink    (Rev 2)
+                    01343 ;                                       Corrected 7 bit and parity operation, corrected stop bit generatio
+                          n, corrected
+                    01344 ;                                       receive prescaler settings.  Protected against inadvertant WDT res
+                          et.
+                    01345 ;                         1-16-97      Compatibility with MPASMWIN 1.40
+                    01346 
+                    01347 ;                       July-26-1998    Deleted RTS/CTS functionality
+                    01348 
+                    01349 ;*********************************************************************************************************
+                    01350 ;                               Setup RS-232 Parameters
+                    01351 ;*********************************************************************************************************
+                    01352 
+  00000008          01353 _DataBits       set     .8               ; 8 bit data, can be 1 to 8
+  00000001          01354 _StopBits       set     .1               ; 1 Stop Bit, 2 Stop Bits is not implemented
+                    01355 
+                    01356 #define _PARITY_ENABLE  FALSE           ; NO Parity
+                    01357 #define _ODD_PARITY     FALSE           ; EVEN Parity, if Parity enabled
+                    01358 
+                    01359 ;*****************************************************************************************
+                    01360 ;                               RS-232 Header File
+                    01361 ;   PIC16C6X/7X/8X
+                    01362 ;*****************************************************************************************
+                    01363 
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 29
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+  001E8480          01364 _ClkOut         equ     (_ClkIn >> 2)           ; Instruction Cycle Freq = CLKIN/4 
+                    01365 ;
+                    01366 
+  00000341          01367 _CyclesPerBit   set     (_ClkOut/_BaudRate)
+  00000003          01368 _tempCompute    set     (_CyclesPerBit >> 8)
+                    01369 ;
+                    01370 ;*****************************************************************************************
+                    01371 ;               Auto Generation Of Prescaler & Rtcc Values
+                    01372 ;   Computed during Assembly Time
+                    01373 ;*****************************************************************************************
+                    01374 
+                    01375 ;  At first set Default values for RtccPrescale & RtccPreLoad
+                    01376 ;
+  00000000          01377 RtccPrescale    set     0
+  00000341          01378 RtccPreLoad     set     _CyclesPerBit
+  00000000          01379 UsePrescale     set     FALSE
+                    01380 
+                    01381  if (_tempCompute >= 1)
+  00000000          01382 RtccPrescale    set     0
+  000001A0          01383 RtccPreLoad     set     (_CyclesPerBit >> 1)
+                    01384 
+  00000001          01385 UsePrescale     set     TRUE
+                    01386  endif
+                    01387 
+                    01388  if (_tempCompute >= .2)
+  00000001          01389 RtccPrescale    set     1
+  000000D0          01390 RtccPreLoad     set     (_CyclesPerBit >> 2)
+                    01391  endif
+                    01392 
+                    01393  if (_tempCompute >= .4)
+                    01394 RtccPrescale    set     2
+                    01395 RtccPreLoad     set     (_CyclesPerBit >> 3)
+                    01396  endif
+                    01397 
+                    01398  if (_tempCompute >= .8)
+                    01399 RtccPrescale    set     3
+                    01400 RtccPreLoad     set     (_CyclesPerBit >> 4)
+                    01401  endif
+                    01402 
+                    01403 
+                    01404  if (_tempCompute >= .16)
+                    01405 RtccPrescale    set     4
+                    01406 RtccPreLoad     set     (_CyclesPerBit >> 5)
+                    01407  endif
+                    01408 
+                    01409 
+                    01410  if (_tempCompute >= .32)
+                    01411 RtccPrescale    set     5
+                    01412 RtccPreLoad     set     (_CyclesPerBit >> 6)
+                    01413  endif
+                    01414 
+                    01415  
+                    01416  if (_tempCompute >= .64)
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 30
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    01417 RtccPrescale    set     6
+                    01418 RtccPreLoad     set     (_CyclesPerBit >> 7)
+                    01419  endif
+                    01420 
+                    01421 
+                    01422  if   (_tempCompute >= .128)
+                    01423 RtccPrescale    set     7
+                    01424 RtccPreLoad     set     (_CyclesPerBit >> 8)
+                    01425  endif
+                    01426 
+                    01427 ;
+                    01428      if( (RtccPrescale == 0) && (RtccPreLoad < .60))
+                    01429                 messg   "Warning : Baud Rate May Be Too High For This Input Clock"
+                    01430      endif
+                    01431 ;
+                    01432 ; Compute RTCC & Presclaer Values For 1.5 Times the Baud Rate for Start Bit Detection
+                    01433 ;
+                    01434 
+  000004E1          01435 _SBitCycles     set     (_ClkOut/_BaudRate) + ((_ClkOut/2)/_BaudRate)
+  00000004          01436 _tempCompute    set     (_SBitCycles >> 8)
+                    01437 
+  00000008          01438 _BIT1_INIT      set     08
+  00000000          01439 SBitPrescale    set     0
+  000004E1          01440 SBitRtccLoad    set     _SBitCycles
+                    01441 
+                    01442 
+                    01443  if (_tempCompute >= 1)
+  00000000          01444 SBitPrescale    set     0
+  00000270          01445 SBitRtccLoad    set     (_SBitCycles >> 1)
+  00000000          01446 _BIT1_INIT      set     0
+                    01447  endif
+                    01448 
+                    01449  if (_tempCompute >= 2)
+  00000001          01450 SBitPrescale    set     1
+  00000138          01451 SBitRtccLoad    set     (_SBitCycles >> 2)
+                    01452  endif
+                    01453 
+                    01454  if (_tempCompute >= 4)
+  00000002          01455 SBitPrescale    set     2
+  0000009C          01456 SBitRtccLoad    set     (_SBitCycles >> 3)
+                    01457  endif
+                    01458 
+                    01459  if (_tempCompute >= 8)
+                    01460 SBitPrescale    set     3
+                    01461 SBitRtccLoad    set     (_SBitCycles >> 4)
+                    01462  endif
+                    01463 
+                    01464 
+                    01465  if (_tempCompute >= .16)
+                    01466 SBitPrescale    set     4
+                    01467 SBitRtccLoad    set     (_SBitCycles >> 5)
+                    01468  endif
+                    01469 
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 31
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    01470 
+                    01471  if (_tempCompute >= .32)
+                    01472 SBitPrescale    set     5
+                    01473 SBitRtccLoad    set     (_SBitCycles >> 6)
+                    01474  endif
+                    01475 
+                    01476 
+                    01477  if (_tempCompute >= .64)
+                    01478 SBitPrescale    set     6
+                    01479 SBitRtccLoad    set     (_SBitCycles >> 7)
+                    01480  endif
+                    01481 
+                    01482 
+                    01483  if   (_tempCompute >= .128)
+                    01484 SBitPrescale    set     7
+                    01485 SBitRtccLoad    set     (_SBitCycles >> 8)
+                    01486  endif
+                    01487 
+                    01488     
+                    01489 
+                    01490 ;
+                    01491 ;*****************************************************************************************
+                    01492 ;
+                    01493 #define _Cycle_Offset1  .24                     ;account for interrupt latency, call time
+                    01494 
+                    01495 LOAD_RTCC       MACRO   Mode, K, Prescale
+                    01496 
+                    01497     if(UsePrescale == 0 && Mode == 0)
+                    01498         movlw   -K + _Cycle_Offset1
+                    01499     else
+                    01500         movlw   -K + (_Cycle_Offset1 >> (Prescale+1))  ; Re Load RTCC init value + INT Latency Offset
+                    01501     endif
+                    01502         movwf   TMR0            ; Note that Prescaler is cleared when RTCC is written
+                    01503 
+                    01504                 ENDM
+                    01505 ;*****************************************************************************************
+                    01506 
+                    01507 ;***************************************************************************************************
+                    01508 
+  00000038          01509 _OPTION_SBIT    set     0x38            ; Increment on Ext Clock (falling edge), for START Bit Detect
+                    01510 
+                    01511   if UsePrescale
+  00000000          01512 _OPTION_INIT    set     0x00            ; Prescaler is used depending on Input Clock & Baud Rate
+                    01513   else
+                    01514 _OPTION_INIT    set     0x0F
+                    01515   endif
+                    01516 
+                    01517 ;*********************************************************************************************************
+                    01518 ;                               RS-232 Routines
+                    01519 ;;********************************************************************************************************
+                          *
+                    01520 ;                               Interrupt Service Routine
+                    01521 ;
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 32
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    01522 ; Only RTCC Inturrupt Is used. RTCC Inturrupt is used as timing for Serial Port Receive & Transmit
+                    01523 ; Since RS-232 is implemented only as a Half Duplex System, The RTCC is shared by both Receive &
+                    01524 ; Transmit Modules.
+                    01525 ;       Transmission :
+                    01526 ;                       RTCC is setup for Internal Clock increments and interrupt is generated when
+                    01527 ;                       RTCC overflows. Prescaler is assigned, depending on The INPUT CLOCK & the
+                    01528 ;                       desired BAUD RATE.
+                    01529 ;       Reception :
+                    01530 ;                       When put in receive mode, RTCC is setup for external clock mode (FALLING EDGE)
+                    01531 ;                       and preloaded with 0xFF. When a Falling Edge is detected on RTCC Pin, RTCC 
+                    01532 ;                       rolls over and an Interrupt is generated (thus Start Bit Detect). Once the start
+                    01533 ;                       bit is detected, RTCC is changed to INTERNAL CLOCK mode and RTCC is preloaded
+                    01534 ;                       with a certain value for regular timing interrupts to Poll RTCC Pin (i.e RX pin). 
+                    01535 ;
+                    01536 ;*********************************************************************************************************
+                    01537 
+032F                01538 Interrupt:
+032F 1D0B           01539         btfss   INTCON,RTI_Flag
+0330 0009           01540         retfie                          ; other interrupt, simply return & enable GIE
+                    01541 ;
+                    01542 ; Save Status On INT : WREG & STATUS Regs
+                    01543 ;
+0331 009B           01544         movwf   SaveWReg
+0332 0E03           01545         swapf   STATUS,W               ; affects no STATUS bits : Only way OUT to save STATUS Reg ?????
+0333 009C           01546         movwf   SaveStatus
+                    01547 ;
+0334 1818           01548         btfsc   _txmtProgress
+0335 2B52           01549         goto    _TxmtNextBit            ; Txmt Next Bit
+0336 1918           01550         btfsc   _rcvProgress
+0337 2BC3           01551         goto    _RcvNextBit             ; Receive Next Bit
+0338 2BAB           01552         goto    _SBitDetected           ; Must be start Bit     
+                    01553 ;
+0339                01554 RestoreIntStatus:
+0339 0E1C           01555         swapf   SaveStatus,W
+033A 0083           01556         movwf   STATUS                 ; restore STATUS Reg
+033B 0E9B           01557         swapf   SaveWReg, F             ; save WREG
+033C 0E1B           01558         swapf   SaveWReg,W              ; restore WREG
+033D 110B           01559         bcf     INTCON,RTI_Flag
+033E 0009           01560         retfie
+                    01561 ;
+                    01562 ;*********************************************************************************************************
+                    01563 ;  
+                    01564 ;  
+                    01565 ;
+                    01566 ; Configure TX Pin as output, make sure TX Pin Comes up in high state on Reset
+                    01567 ; Configure, RX_Pin (RTCC pin) as Input, which is used to poll data on reception
+                    01568 ;
+                    01569 ;  Program Memory :     9 locations
+                    01570 ;  Cycles         :     10
+                    01571 ;*********************************************************************************************************
+                    01572                                                 
+033F                01573 InitSerialPort:
+033F 0198           01574         clrf    SerialStatus
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 33
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0340 0008           01575         return
+                    01576 ;
+                    01577 ;*********************************************************************************************************
+                    01578 
+                    01579 ;*********************************************************************************************************
+                    01580 ;                               PutChar Function
+                    01581 ;
+                    01582 ;       Function to transmit A Byte Of Data
+                    01583 ;       Before calling this routine, load the Byte to be transmitted into TxReg
+                    01584 ;       Make sure _txmtProgress & _rcvOver bits (in Status Reg) are cleared before
+                    01585 ;       calling this routine
+                    01586 ;
+                    01587 ;  Program Memory :     6 locations (10 locations if PARITY is Used)
+                    01588 ;  Cycles         :     8 (13 if PARITY is Used)
+                    01589 ;
+                    01590 ;*********************************************************************************************************
+0341                01591 RS232_PutChar:
+0341 1498           01592         bsf     _txmtEnable                     ; enable transmission
+0342 1418           01593         bsf     _txmtProgress
+                    01594 
+0343 3009           01595         movlw   _DataBits+1
+0344 0099           01596         movwf   BitCount
+0345 3001           01597         movlw   1
+0346 009A           01598         movwf   ExtraBitCount   
+                    01599 
+0347 0399           01600         decf    BitCount,f
+                    01601 
+0348 2371           01602         call    _TxmtStartBit
+0349 168B           01603         bsf     INTCON,RTI_En                           ; Enable RTCC Overflow INT
+034A 0009           01604         retfie                                  ; return with _GIE Bit Set
+                    01605 
+034B                01606 RS232_PutChar1:
+034B 0092           01607         MOVWF   temp1
+034C 0095           01608         movwf   TxReg
+034D 2341           01609         call    RS232_PutChar
+034E 1818           01610         btfsc   _txmtProgress
+034F 2B4E           01611         goto    $-1                     ; Loop Until Transmission Over, User Can Perform Other Jobs
+0350 0812           01612         MOVF    temp1,w
+0351 0008           01613         RETURN
+                    01614 ;
+                    01615 ;*********************************************************************************************************
+                    01616 ;                       Internal Subroutine
+                    01617 ; entered from Interrupt Service Routine when Start Bit Is detected.
+                    01618 ;
+                    01619 ;  Program Memory :   30 locations  (38 locations if PARITY is used)
+                    01620 ;  Cycles         :   15 Worst Case
+                    01621 ;
+                    01622 ;*********************************************************************************************************
+                    01623 
+0352                01624 _TxmtNextBit:
+0352 1283           01625         bcf     STATUS,RP0
+                    01626         LOAD_RTCC  0,RtccPreLoad, RtccPrescale  ; Macro to reload RTCC
+                        M 
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 34
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                        M     if(UsePrescale == 0 && 0    == 0)
+                        M         movlw   -RtccPreLoad + _Cycle_Offset1
+                        M     else
+0353 3036               M         movlw   -RtccPreLoad + (_Cycle_Offset1 >> (RtccPrescale+1)) ; Re Load RTCC init value + INT Latenc
+                          y Offset
+                        M     endif
+0354 0081               M         movwf   TMR0            ; Note that Prescaler is cleared when RTCC is written
+                        M 
+                    01627 
+0355 0899           01628         movf    BitCount, F                     ;done with data xmission?
+0356 1903           01629         btfsc   STATUS,Z
+0357 2B5A           01630         goto    _ParityOrStop                   ;yes, do parity or stop bit
+                    01631 
+0358 0399           01632         decf    BitCount, F
+0359 2B61           01633         goto    _NextTxmtBit                    ;no, send another
+                    01634 
+035A                01635 _ParityOrStop:
+035A 089A           01636         movf    ExtraBitCount,f                 ;check if sending stop bit
+035B 1903           01637         btfsc   STATUS,Z
+035C 2B6C           01638         goto    DoneTxmt
+035D 039A           01639         decf    ExtraBitCount,f
+                    01640 
+035E                01641 _StopBit:
+035E 140D           01642         bsf     RAMportB,_TX                            ; STOP Bit is High
+035F 22FF           01643         CALL    UpdatePortB
+0360 2B39           01644         goto    RestoreIntStatus
+                    01645 ;       goto    DoneTxmt
+                    01646 
+0361                01647 _NextTxmtBit:
+0361 1403           01648         bsf     STATUS,C
+0362 0C95           01649         rrf     TxReg, F
+0363 1C03           01650         btfss   STATUS,C
+0364 100D           01651         bcf     RAMportB,_TX
+0365 22FF           01652         CALL    UpdatePortB
+0366 1803           01653         btfsc   STATUS,C
+0367 140D           01654         bsf     RAMportB,_TX
+0368 22FF           01655         CALL    UpdatePortB
+                    01656 
+0369 1C98           01657         btfss   _txmtEnable
+036A 168B           01658         bsf     INTCON,RTI_En                           ; disable further interrupts, Transmission Aborted
+                    01659 
+036B 2B39           01660         goto    RestoreIntStatus
+                    01661 
+036C                01662 DoneTxmt
+036C 140D           01663         bsf     RAMportB,_TX                            ;STOP Bit is High
+036D 22FF           01664         CALL    UpdatePortB
+036E 128B           01665         bcf     INTCON,RTI_En                           ;disable further interrupts
+036F 1018           01666         bcf     _txmtProgress                   ;indicates end of xmission
+0370 2B39           01667         goto    RestoreIntStatus
+                    01668 ;
+                    01669 ;*********************************************************************************************************
+                    01670 ;                       Internal Subroutine
+                    01671 ; entered from Interrupt Service Routine when Start Bit Is detected.
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 35
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    01672 ;
+                    01673 ;  Program Memory :     9 locations
+                    01674 ;  Cycles         :     10
+                    01675 ;
+                    01676 ;*********************************************************************************************************
+0371                01677 _TxmtStartBit:
+0371 1283           01678         bcf     STATUS,RP0
+0372 0181           01679         clrf    TMR0
+0373 0064           01680         clrwdt
+0374 1683           01681         bsf     STATUS,RP0
+0375 3007           01682         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0376 0081           01683         movwf   OPTIONREG
+0377 1283           01684         bcf     STATUS,RP0
+0378 0181           01685         clrf    TMR0
+0379 1683           01686         bsf     STATUS,RP0
+037A 300F           01687         movlw   0Fh
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+037B 0081           01688         movwf   OPTIONREG
+037C 0064           01689         clrwdt
+037D 3001           01690         movlw   (_OPTION_INIT | RtccPrescale)
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+037E 0081           01691         movwf   OPTIONREG                               ; Set Option Reg Located In Page 1
+037F 1283           01692         bcf     STATUS,RP0                              ; make sure to select Page 0
+0380 100D           01693         bcf     RAMportB,_TX                            ; Send Start Bit
+0381 22FF           01694         CALL    UpdatePortB
+0382 3030           01695         movlw   -RtccPreLoad                    ; Prepare for Timing Interrupt
+0383 0081           01696         movwf   TMR0
+0384 110B           01697         bcf     INTCON,RTI_Flag
+0385 0008           01698         return
+                    01699 
+                    01700 ;*****************************************************************************************
+                    01701 ;                       GetChar Function
+                    01702 ;  Receives a Byte Of Data
+                    01703 ;               When reception is complete, _rcvOver Bit is cleared
+                    01704 ;               The received data is in RxReg
+                    01705 ;
+                    01706 ;  Program Memory :     15 locations (17 locations if PARITY is used)
+                    01707 ;  Cycles         :     16 (18 if PARITY is USED)
+                    01708 ;
+                    01709 ;*****************************************************************************************
+0386                01710 GetChar:
+0386 1283           01711         bcf     STATUS,RP0
+0387 1598           01712         bsf     _rcvOver                ; Enable Reception, this bit gets reset on Byte Rcv Complete
+                    01713 
+0388 3009           01714         movlw   _DataBits+1
+0389 0099           01715         movwf   BitCount
+038A 3001           01716         movlw   1
+038B 009A           01717         movwf   ExtraBitCount   
+                    01718 
+038C 0196           01719         clrf    RxReg
+038D 1298           01720         bcf     _FrameErr
+038E 1218           01721         bcf     _ParityErr           ; Init Parity & Framing Errors
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 36
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+038F 0181           01722         clrf    TMR0
+0390 0064           01723         clrwdt
+0391 1683           01724         bsf     STATUS,RP0
+0392 3007           01725         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0393 0081           01726         movwf   OPTIONREG
+0394 1283           01727         bcf     STATUS,RP0
+0395 0181           01728         clrf    TMR0
+0396 1683           01729         bsf     STATUS,RP0
+0397 300F           01730         movlw   0Fh
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0398 0081           01731         movwf   OPTIONREG
+0399 0064           01732         clrwdt
+039A 3038           01733         movlw   _OPTION_SBIT         ; Inc On Ext Clk Falling Edge
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+039B 0081           01734         movwf   OPTIONREG                    ; Set Option Reg Located In Page 1
+039C 1283           01735         bcf     STATUS,RP0                   ; make sure to select Page 0
+039D 30FF           01736         movlw   0xFF
+039E 0081           01737         movwf   TMR0                 ; A Start Bit will roll over RTCC & Gen INT
+039F 110B           01738         bcf     INTCON,RTI_Flag
+03A0 168B           01739         bsf     INTCON,RTI_En                ; Enable RTCC Interrupt
+03A1 0009           01740         retfie                       ; Enable Global Interrupt
+                    01741 
+03A2                01742 WaitForChar:
+03A2 10AA           01743                 BCF     Flag,_RxError
+03A3 1818           01744         btfsc   _txmtProgress           ;
+03A4 2BA3           01745         GOTO    $-1
+03A5 1998           01746         btfsc   _rcvOver                ; _rcvOver Gets Cleared when a Byte Is Received (in RxReg)
+03A6 2BA5           01747         GOTO    $-1
+03A7 2386           01748         call    GetChar                 ; wait for a byte reception
+03A8 1998           01749         btfsc   _rcvOver                ; _rcvOver Gets Cleared when a Byte Is Received (in RxReg)
+03A9 2BA8           01750         GOTO    $-1
+03AA 0008           01751         RETURN
+                    01752 
+                    01753 ;*****************************************************************************************
+                    01754 ;                       Internal Subroutine
+                    01755 ; entered from Interrupt Service Routine when Start Bit Is detected.
+                    01756 ;
+                    01757 ;  Program Memory :     14 locations
+                    01758 ;  Cycles         :     12 (worst case)
+                    01759 ;
+                    01760 ;*****************************************************************************************
+03AB                01761 _SBitDetected:
+03AB 1283           01762         bcf     STATUS,RP0
+03AC 1A05           01763         btfsc   RX_Pin                          ; Make sure Start Bit Interrupt is not a Glitch
+03AD 2BC0           01764         goto    _FalseStartBit                  ; False Start Bit       
+03AE 1518           01765         bsf     _rcvProgress
+03AF 0181           01766         clrf    TMR0
+03B0 0064           01767         clrwdt
+03B1 1683           01768         bsf     STATUS,RP0
+03B2 3007           01769         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+03B3 0081           01770         movwf   OPTIONREG
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 37
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+03B4 1283           01771         bcf     STATUS,RP0
+03B5 0181           01772         clrf    TMR0
+03B6 1683           01773         bsf     STATUS,RP0
+03B7 300F           01774         movlw   0Fh
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+03B8 0081           01775         movwf   OPTIONREG
+03B9 0064           01776         clrwdt
+03BA 3002           01777         movlw   (_BIT1_INIT | SBitPrescale)     ; Switch Back to INT Clock
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+03BB 0081           01778         movwf   OPTIONREG                               ; Set Option Reg Located In Page 1
+03BC 1283           01779         bcf     STATUS,RP0                              ; make sure to select Page 0
+                    01780         LOAD_RTCC  1,(SBitRtccLoad), SBitPrescale
+                        M 
+                        M     if(UsePrescale == 0 && 1    == 0)
+                        M         movlw   -(SBitRtccLoad) + _Cycle_Offset1
+                        M     else
+03BD 3067               M         movlw   -(SBitRtccLoad) + (_Cycle_Offset1 >> (SBitPrescale+1)) ; Re Load RTCC init value + INT Lat
+                          ency Offset
+                        M     endif
+03BE 0081               M         movwf   TMR0            ; Note that Prescaler is cleared when RTCC is written
+                        M 
+03BF 2B39           01781         goto    RestoreIntStatus
+                    01782 
+03C0                01783 _FalseStartBit:
+03C0 30FF           01784         movlw   0xFF
+03C1 0081           01785         movwf   TMR0                            ; reload RTCC with 0xFF for start bit detection
+03C2 2B39           01786         goto    RestoreIntStatus
+                    01787 
+                    01788 ;*****************************************************************************************
+                    01789 ;                       Internal Subroutine
+                    01790 ; entered from Interrupt Service Routine when Start Bit Is detected.
+                    01791 ;
+                    01792 ;  Program Memory :     28 locations ( 43 locations with PARITY enabled)
+                    01793 ;  Cycles         :     24 Worst Case 
+                    01794 ;
+                    01795 ;*****************************************************************************************
+03C3                01796 _RcvNextBit:
+03C3 0064           01797         clrwdt
+03C4 1683           01798         bsf     STATUS,RP0
+03C5 3007           01799         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+03C6 0081           01800         movwf   OPTIONREG
+03C7 1283           01801         bcf     STATUS,RP0
+03C8 0181           01802         clrf    TMR0
+03C9 0064           01803         clrwdt
+03CA 1683           01804         bsf     STATUS,RP0
+03CB 3007           01805         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+03CC 0081           01806         movwf   OPTIONREG
+03CD 1283           01807         bcf     STATUS,RP0
+03CE 0181           01808         clrf    TMR0
+03CF 1683           01809         bsf     STATUS,RP0
+03D0 300F           01810         movlw   0Fh
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 38
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+03D1 0081           01811         movwf   OPTIONREG
+03D2 0064           01812         clrwdt
+03D3 3001           01813         movlw   (_OPTION_INIT | RtccPrescale)   ; Switch Back to INT Clock
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+03D4 0081           01814         movwf   OPTIONREG                               ; Set Option Reg Located In Page 1
+                    01815 
+03D5 1283           01816         bcf     STATUS,RP0
+03D6 0805           01817         movf    Port_A,W        ; read RX pin immediately into WREG
+03D7 0097           01818         movwf   RxTemp
+                    01819         LOAD_RTCC  0,RtccPreLoad, RtccPrescale  ; Macro to reload RTCC
+                        M 
+                        M     if(UsePrescale == 0 && 0    == 0)
+                        M         movlw   -RtccPreLoad + _Cycle_Offset1
+                        M     else
+03D8 3036               M         movlw   -RtccPreLoad + (_Cycle_Offset1 >> (RtccPrescale+1)) ; Re Load RTCC init value + INT Latenc
+                          y Offset
+                        M     endif
+03D9 0081               M         movwf   TMR0            ; Note that Prescaler is cleared when RTCC is written
+                        M 
+03DA 0805           01820         movf    Port_A,W
+03DB 0617           01821         xorwf   RxTemp,W
+03DC 3910           01822         andlw   RX_MASK         ; mask for only RX PIN (RA4)
+03DD 1903           01823         btfsc   STATUS,Z
+03DE 2BE1           01824         goto    _PinSampled     ; both samples are same state
+03DF                01825 _SampleAgain:
+03DF 0805           01826         movf    Port_A,W
+03E0 0097           01827         movwf   RxTemp          ; 2 out of 3 majority sampling done
+03E1                01828 _PinSampled:
+03E1 0899           01829         movf    BitCount,f
+03E2 1903           01830         btfsc   STATUS,Z
+03E3 2BE6           01831         goto    _RcvP_Or_S
+                    01832 
+03E4 0B99           01833         decfsz  BitCount, F
+03E5 2BEC           01834         goto    _NextRcvBit
+                    01835 
+03E6                01836 _RcvP_Or_S:
+03E6                01837 _RcvStopBit:
+03E6 1E17           01838         btfss   RX
+03E7 1698           01839         bsf     _FrameErr               ; may be framing Error or Glitch        
+03E8 128B           01840         bcf     INTCON,RTI_En                   ; disable further interrupts
+03E9 1118           01841         bcf     _rcvProgress
+03EA 1198           01842         bcf     _rcvOver                ; Byte Received, Can RCV/TXMT an other Byte
+                    01843 
+03EB 2B39           01844         goto    RestoreIntStatus
+                    01845 
+03EC                01846 _NextRcvBit:
+03EC 1003           01847         bcf     STATUS,C
+03ED 1A17           01848         btfsc   RX                      ; prepare bit for shift
+03EE 1403           01849         bsf     STATUS,C        
+03EF 0C96           01850         rrf     RxReg, F                ; shift in received data        
+03F0 2B39           01851         goto    RestoreIntStatus
+                    01852 
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 39
+PIC 16F84 Programmer
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    01853 
+                    01854                 END
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 40
+PIC 16F84 Programmer
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+AddressCounterH                   00000024
+AddressCounterL                   00000025
+AddressError                      00000200
+BeginProgramming                  0000024C
+BitCount                          00000019
+BitCounter                        0000002D
+Branch                            000000D9
+Branch_Table1                     000000E7
+C                                 00000000
+CannotProgramError                00000202
+Carry                             00000000
+CheckSumAdd                       0000014B
+CheckSumError                     000001FE
+CheckSumH                         00000026
+CheckSumL                         00000027
+ClearAddressCounter               0000015C
+ClearCheckSum                     00000148
+ClrBuf                            0000000D
+CommandBufOverflowError           00000204
+CommandCode                       00000028
+CommandWord                       0000000F
+CommunicationError                000001FC
+Count                             00000014
+CriticalError                     000002CB
+CriticalError1                    000002CD
+DC                                00000001
+DCarry                            00000001
+DEBUG_MODE                        00000000
+DataBuf                           00000030
+DataH                             0000001E
+DataL                             0000001D
+DataTempH                         0000002B
+DataTempL                         0000002C
+Delay100mks                       00000310
+Delay10mks                        0000031B
+Delay10ms                         0000030A
+DelayValue                        00000013
+DisplayVersionInfo                000001CB
+DisplayVersionInformation         000001CD
+Dl                                00000306
+Dl1                               0000030C
+Dly                               00000304
+Dly_temp                          00000010
+DoC_E1                            00000055
+DoC_E2                            0000005B
+DoC_P1                            0000007B
+DoC_P2                            00000081
+DoC_P3                            00000087
+DoC_R1                            00000065
+DoC_R2                            0000006B
+DoC_R3                            00000071
+DoCom_E                           0000004E
+DoCom_P                           00000074
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 41
+PIC 16F84 Programmer
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+DoCom_R                           0000005E
+DoCom_V                           0000005C
+DoCommand                         000000D8
+DoRemoveProtection                0000021D
+DoneTxmt                          0000036C
+EEI_En                            00000006
+EchoOff                           00000100
+EchoOn                            00000103
+ErrorCode                         00000023
+ErrorWhileProgramming             000001A1
+ExtraBitCount                     0000001A
+F                                 00000001
+FALSE                             00000000
+FSR                               00000004
+FinishProgramMode                 00000261
+Flag                              0000002A
+GC1                               00000023
+GC2                               00000029
+GIE                               00000007
+GLT1                              000002F3
+GetByteFromPC                     000001EE
+GetChar                           00000386
+GetCommand                        00000008
+GetData2                          000001F5
+GetDataRxError                    000001FA
+GreenLEDoff                       000002EB
+GreenLEDon                        000002E8
+GreenLEDset                       000002F2
+GreenLEDtoggle                    000002EE
+INDF0                             00000000
+INTCON                            0000000B
+INT_En                            00000004
+INT_Flag                          00000001
+IRP                               00000007
+IncAddress                        00000250
+IncAddressCounter                 0000015F
+InitSerialPort                    0000033F
+IntEdg                            00000006
+Interrupt                         0000032F
+LOAD_RTCC                         
+LSB                               00000000
+LoadConfiguration                 00000238
+LoadDataForProgramMemory          0000023D
+MSB                               00000007
+MainCycle                         00000005
+NO                                00000000
+OPTIONREG                         00000081
+Offset                            00000029
+Offset1                           00000011
+PCL                               00000002
+PCLATH                            0000000A
+PD                                00000003
+PS0                               00000000
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 42
+PIC 16F84 Programmer
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+PS1                               00000001
+PS2                               00000002
+PSA                               00000003
+P_Down                            00000003
+Pa1                               0000008E
+Pa10                              000000C4
+Pa11                              000000CA
+Pa12                              000000D0
+Pa13                              000000D6
+Pa2                               00000094
+Pa3                               0000009A
+Pa4                               000000A0
+Pa5                               000000A6
+Pa6                               000000AC
+Pa7                               000000B2
+Pa8                               000000B8
+Pa9                               000000BE
+Parse1                            0000003B
+ParseAdvancedCommands             00000088
+ParseCommand                      00000031
+ParseError                        00000072
+ParseRet                          0000004C
+Port_A                            00000005
+Port_B                            00000006
+PowerOnInit                       000002D0
+PrgNext                           00000197
+ProgProgrArea1                    0000016D
+ProgProgrArea2                    00000174
+ProgProgrArea3                    0000017E
+ProgProgrArea4                    00000184
+ProgramDataArea                   000001A4
+ProgramFusesArea                  000001A5
+ProgramProgArea                   00000165
+ProgramProgAreaCycle              00000179
+Programming                       000001D4
+ProgrammingFinished               0000019D
+QuitAdvancedMode                  000001C9
+RAMportA                          0000000C
+RAMportB                          0000000D
+RAMportTemp                       0000000E
+RBI_En                            00000003
+RBI_Flag                          00000000
+RBPull                            00000007
+RLT1                              000002F9
+RP0                               00000005
+RP1                               00000006
+RS232_PutChar                     00000341
+RS232_PutChar1                    0000034B
+RTI_En                            00000005
+RTI_Flag                          00000002
+RX                                RxTemp,4
+RX_MASK                           0x10
+RX_Pin                            Port_A,4
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 43
+PIC 16F84 Programmer
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+ReadDataArea                      0000011A
+ReadDataAreaCycle                 0000011F
+ReadDataFromDataMemory            00000247
+ReadDataFromPIC                   000002AA
+ReadDataFromPicCycle              000002B4
+ReadDataFromProgramMemory         00000242
+ReadDataH                         00000020
+ReadDataL                         0000001F
+ReadFusesArea                     0000012E
+ReadPin                           000001C4
+ReadProgArea                      00000106
+ReadProgAreaCycle                 0000010B
+RedLEDoff                         000002E5
+RedLEDon                          000002E2
+RedLEDset                         000002F8
+RedLEDtoggle                      000002F4
+RemoveProtection                  000001A6
+ResetA                            000001AA
+ResetB                            000001AE
+ResetC                            000001B2
+ResetD                            000001B6
+ResetE                            000001BA
+RestoreIntStatus                  00000339
+RtccPreLoad                       000000D0
+RtccPrescale                      00000001
+RxCheckSum                        00000022
+RxCounter                         00000021
+RxError                           0000002B
+RxReg                             00000016
+RxTemp                            00000017
+SBitPrescale                      00000002
+SBitRtccLoad                      0000009C
+STATUS                            00000003
+SaveStatus                        0000001C
+SaveWReg                          0000001B
+SendChecksumToPC                  00000157
+SendCommand2PIC                   0000026C
+SendCriticalError                 00000206
+SendData2PIC                      0000028F
+SendData2PicCycle                 00000298
+SendDataToPC                      00000152
+SendError                         0000020A
+SendOK                            00000216
+SendParseError                    00000208
+SerialStatus                      00000018
+SetA                              000001A8
+SetAdvancedMode                   00000163
+SetB                              000001AC
+SetD                              000001B4
+SetE                              000001B8
+SetProgramMode                    00000254
+SetReadMode                       000001BC
+SetWriteMode                      000001C0
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 44
+PIC 16F84 Programmer
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+Set_C                             000001B0
+Start                             00000005
+T0CS                              00000005
+T0SE                              00000004
+TMR0                              00000001
+TO                                00000004
+TRISA                             00000085
+TRISB                             00000086
+TRUE                              00000001
+T_Out                             00000004
+TxReg                             00000015
+UpdatePortA                       000002FA
+UpdatePortB                       000002FF
+UsePrescale                       00000001
+W                                 00000000
+WaitForChar                       000003A2
+WaitForCurrentByte                00000015
+WrongDataError                    000001F8
+YES                               00000001
+Z                                 00000002
+Z_bit                             00000002
+_AdvancedMode                     00000000
+_BIT1_INIT                        00000000
+_BaudRate                         00000960
+_CR                               0000000D
+_ClkIn                            007A1200
+_ClkOut                           001E8480
+_Cycle_Offset1                    .24
+_CyclesPerBit                     00000341
+_DataBits                         00000008
+_DataBufLength                    00000006
+_DisplayVersionInfo               0000000A
+_Echo                             00000002
+_EchoOff                          00000000
+_EchoOn                           00000001
+_FalseStartBit                    000003C0
+_FrameErr                         SerialStatus,5
+_GreenLEDon                       00000002
+_Init_A                           00000010
+_Init_B0                          00000000
+_Init_B1                          00000080
+_IntVector                        00000004
+_MaxNumberOfStates                00000018
+_NextRcvBit                       000003EC
+_NextTxmtBit                      00000361
+_ODD_PARITY                       FALSE
+_OPTION_INIT                      00000000
+_OPTION_SBIT                      00000038
+_PARITY_ENABLE                    FALSE
+_ParityErr                        SerialStatus,4
+_ParityOrStop                     0000035A
+_PinSampled                       000003E1
+_ProgVoltage                      00000005
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 45
+PIC 16F84 Programmer
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+_ProgrClock                       00000006
+_ProgrData                        00000007
+_ProgramDataArea                  00000007
+_ProgramFusesArea                 00000008
+_ProgramProgArea                  00000006
+_QuitAdvancedMode                 00000018
+_RcvNextBit                       000003C3
+_RcvP_Or_S                        000003E6
+_RcvStopBit                       000003E6
+_ReadDataArea                     00000003
+_ReadFusesArea                    00000004
+_ReadPin                          00000017
+_ReadProgArea                     00000002
+_RedLEDon                         00000001
+_RemoveProtection                 00000009
+_ResetA                           0000000C
+_ResetB                           0000000E
+_ResetC                           00000010
+_ResetD                           00000012
+_ResetE                           00000014
+_ResetVector                      00000000
+_RxError                          00000001
+_SBitCycles                       000004E1
+_SBitDetected                     000003AB
+_SampleAgain                      000003DF
+_SerialPortTX                     00000006
+_SetA                             0000000B
+_SetAdvancedMode                  00000005
+_SetB                             0000000D
+_SetC                             0000000F
+_SetD                             00000011
+_SetE                             00000013
+_SetReadMode                      00000015
+_SetWriteMode                     00000016
+_StopBit                          0000035E
+_StopBits                         00000001
+_TX                               00000000
+_TxmtNextBit                      00000352
+_TxmtStartBit                     00000371
+_Vdd                              00000003
+_Vss                              00000004
+__16F84                           00000001
+_parityBit                        SerialStatus,7
+_rcvOver                          SerialStatus,3
+_rcvProgress                      SerialStatus,2
+_tempCompute                      00000004
+_txmtEnable                       SerialStatus,1
+_txmtProgress                     SerialStatus,0
+f                                 00000001
+temp1                             00000012
+w                                 00000000
+MPASM 02.20 Released          PICPRGM.ASM   12-7-1998  1:14:28         PAGE 46
+PIC 16F84 Programmer
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+
+0000 : XXX-XXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0040 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0080 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+00C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0100 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0140 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0180 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+01C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0200 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0240 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0280 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+02C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0300 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0340 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0380 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+03C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX X---------------
+
+All other memory blocks unused.
+
+Program Memory Words Used:  1008
+Program Memory Words Free:    16
+
+
+Errors   :     0
+Warnings :     0 reported,     0 suppressed
+Messages :    19 reported,     0 suppressed
+
+

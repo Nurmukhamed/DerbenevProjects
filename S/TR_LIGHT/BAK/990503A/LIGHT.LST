@@ -1,0 +1,608 @@
+MPASM 02.20.15 Intermediate     LIGHT.ASM   5-3-1999  23:41:56         PAGE  1
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00001 
+                    00002 ; Date: 02-MAy-1999 21:00 Rev. A
+                    00003 ;------------------- Project 'TRAFFIC LIGHTS' --------------------
+                    00004 ; F=32768Hz
+                    00005 ; RC=On, WDT=OFF
+0000                00006 fuses
+                    00007                 TITLE   "Project 'TRAFFIC LIGHTS'"
+                    00008                 LIST P=16F84
+                    00009 
+                    00010                 INCLUDE "PicReg.equ"
+                    00085                 list
+                    00011                 INCLUDE "Ram.asm"
+                    00001 ;PIC 16F84
+                    00002 ;0C..4F - register file
+                    00003 
+  00000012          00004 Offset                  EQU     12h
+                    00005 
+                    00006 ; used by interrupt routine to count once per second
+  00000016          00007 ElapsedTimeL            EQU     16h     ; Low byte of Timeout value
+  00000017          00008 ElapsedTimeH            EQU     17h     ; High byte of timeout value
+  00000018          00009 ElapsedTimeG            EQU     18h     ; Third byte of timeout value
+                    00010 
+  00000019          00011 BitMask                 EQU     19h     ;used by LED_OutDigit
+  0000001A          00012 LED_Digit               EQU     1Ah     ;used by LED_OutDigit
+  0000001B          00013 LED_Byte                EQU     1Bh     ;
+                    00014 ;LED_DigitsCounter      EQU     1Ch     ;current digit number (Used by LED_OutDigit)
+  0000001D          00015 LED_Data                EQU     1Dh     ;7-segment code
+                    00016 
+  0000001F          00017 State                   EQU     1Fh     ;State of the program
+                    00018 
+  00000020          00019 CurrentDigit            EQU     20h
+  00000021          00020 DelayValue              EQU     21h
+  00000022          00021 DelayTemp               EQU     22h
+                    00022 
+  00000023          00023 KeepW                   EQU     23h
+  00000024          00024 KeepSTATUS              EQU     24h
+                    00025 
+  00000025          00026 TimeoutG                EQU     25h
+  00000026          00027 TimeoutH                EQU     26h
+  00000027          00028 TimeoutL                EQU     27h
+                    00029 
+  00000028          00030 Mode                    EQU     28h
+                    00031 
+  00000029          00032 Flag                    EQU     29h
+  00000000          00033 _ButtonPressed          EQU     0
+  00000001          00034 _Timeout                EQU     1
+                    00035 
+                    00036 ; Variables for interrupt handle procedures
+  00000036          00037 RAMportA                EQU     36h     ; Memory register for PortA
+  00000037          00038 RAMportAtemp            EQU     37h     ; temp for WREG
+                    00012                 INCLUDE "Pins.asm"
+                    00001 ;----------------- Pins descriptions --------------
+                    00002 
+MPASM 02.20.15 Intermediate     LIGHT.ASM   5-3-1999  23:41:56         PAGE  2
+Project 'TRAFFIC LIGHTS'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00003 ;Port_A
+  00000005          00004 _KeyPort        EQU     Port_A
+                    00005 
+  00000000          00006 _HeaterOn       EQU     0       ; out
+  00000001          00007 _ThermalFuse    EQU     1       ; in 
+                    00008 
+  00000004          00009 _GetKey         EQU     4       ; in            
+                    00010 
+  0000001E          00011 _Init_A         EQU     B'00011110'
+                    00012 
+                    00013 ;Port_B
+  00000006          00014 _LED_Data       EQU     Port_B  ; out (0..7=A..H)
+  00000000          00015 _Init_B         EQU     B'00000000'
+                    00016 
+                    00013                 INCLUDE "Const.asm"
+                    00001 ;PIC 16F84
+                    00002 ;--------- Constants -------------------
+                    00003 ; one unit is 0.125 sec
+  00000000          00004 _State1_TimeoutG        EQU     0
+  00000000          00005 _State1_TimeoutH        EQU     0
+  00000028          00006 _State1_TimeoutL        EQU     .40
+                    00007 
+  00000000          00008 _State2_TimeoutG        EQU     0
+  00000000          00009 _State2_TimeoutH        EQU     0
+  00000008          00010 _State2_TimeoutL        EQU     .8
+                    00011 
+  00000000          00012 _State3_TimeoutG        EQU     0
+  00000000          00013 _State3_TimeoutH        EQU     0
+  0000003C          00014 _State3_TimeoutL        EQU     .60
+                    00015 
+                    00016 
+                    00014 
+0000                00015                 ORG     0000h
+                    00016 
+0000 2839           00017                 GOTO    Start           ; 0000
+0001 0000           00018                 NOP                     ; 0001
+0002 0000           00019                 NOP                     ; 0002
+0003 0000           00020                 NOP                     ; 0003
+0004 2805           00021                 GOTO    IntHandle       ; 0004
+                    00022 
+                    00023 ;-------------- Interrupts Handle -------------------
+0005                00024 IntHandle:
+                    00025 ; Disable Interrupts
+0005 138B           00026                 BCF     INTCON,GIE      ; Disable all interrupts
+                    00027 
+                    00028 ; Keep WREG and STATUS register
+0006 00A3           00029                 MOVWF   KeepW
+0007 0803           00030                 MOVF    STATUS,w
+0008 00A4           00031                 MOVWF   KeepSTATUS
+                    00032 
+0009 190B           00033                 BTFSC   INTCON,RTI_Flag ;       1 if timer overflow
+000A 2010           00034                 CALL    HandleIntTimerOverflow
+                    00035 
+MPASM 02.20.15 Intermediate     LIGHT.ASM   5-3-1999  23:41:56         PAGE  3
+Project 'TRAFFIC LIGHTS'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+000B                00036 IntRet:
+000B 0824           00037                 MOVF    KeepSTATUS,w
+000C 0083           00038                 MOVWF   STATUS
+000D 0EA3           00039                 SWAPF   KeepW,f         ; restore WREG
+000E 0E23           00040                 SWAPF   KeepW,w
+000F 0009           00041                 RETFIE
+                    00042 
+0010                00043 HandleIntTimerOverflow:
+                    00044 ;       movf    ElapsedTimeL,w
+                    00045 ;       movwf   Port_B
+0010 0F96           00046                 INCFSZ  ElapsedTimeL,f
+0011 2815           00047                 GOTO    HandleIntTimerOverflow0
+0012 0F97           00048                 INCFSZ  ElapsedTimeH,f
+0013 2815           00049                 GOTO    HandleIntTimerOverflow0
+0014 0A98           00050                 INCF    ElapsedTimeG,f
+0015                00051 HandleIntTimerOverflow0:
+0015 209F           00052                 CALL    TimeoutCheck
+0016 1903           00053                 BTFSC   STATUS,Z
+0017 14A9           00054                 BSF     Flag,_Timeout
+                    00055 ; Clear timer interrupt flag
+0018 110B           00056                 BCF     INTCON,RTI_Flag
+0019 0008           00057                 RETURN
+                    00058                 
+                    00059 ;------------------- Disable Interrupts -----------------------
+001A                00060 DisableInterrupts:
+001A 018B           00061                 CLRF    INTCON
+001B 088B           00062                 MOVF    INTCON,f                ; check for zero
+001C 1D03           00063                 BTFSS   STATUS,Z
+001D 281A           00064                 GOTO    DisableInterrupts
+001E 0008           00065                 RETURN
+                    00066 
+001F                00067 SetInterruptValues:
+001F 138B           00068                 BCF     INTCON,GIE      ;Disable interrupts
+0020 0064           00069                 CLRWDT
+0021 1683           00070                 BSF     STATUS,RP0      ; Bank 1
+                    00071 ; OPTION reg:
+                    00072 ; bit 7 - PORTB Pull-up Enable bit (1 - pull-ups are disabled)
+                    00073 ; bit 6 - INTEDG - Interrrupt Edge Select Bit
+                    00074 ;  1 = Interrupt on rising edge of RB0/INT
+                    00075 ;  0 = Interrupt on falling edge of RB0/INT
+                    00076 ; bit 5 T0CS: TMR0 Clock Source Select bit
+                    00077 ;  1 = Transition on RA4/T0CKI pin
+                    00078 ;  0 = Internal Instruction cycle clock (CLKOUT)
+                    00079 ; bits 0,1,2 - Set prescaler 1:2 for TMR0
+                    00080 
+                    00081 ; 1 interrupt occurs every 0.125 sec
+0022 30C1           00082                 MOVLW   B'11000001'
+                    00083 ;               IORWF   PrescalerValue,w
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0023 0081           00084                 MOVWF   OPTIONREG
+0024 1283           00085                 BCF     STATUS,RP0      ; Bank 0
+0025 110B           00086                 BCF     INTCON,RTI_Flag ; Clear timer interrupt flag
+0026 0008           00087                 RETURN
+MPASM 02.20.15 Intermediate     LIGHT.ASM   5-3-1999  23:41:56         PAGE  4
+Project 'TRAFFIC LIGHTS'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00088 
+0027                00089 EnableInterrupts:
+                    00090 ; Set GIE - Global interrupt Enable bit
+                    00091 ; Set T0IE - TMR0 overflow Interrupt Enable bit
+0027 30A0           00092                 MOVLW   B'10100000'
+0028 008B           00093                 MOVWF   INTCON
+0029 0008           00094                 RETURN
+                    00095 
+                    00096 ;----------------- Initialization on power-on -------------------
+002A                00097 PowerOnInit:
+                    00098 ; Set Bank 0 (00h-7fh)
+002A 1303           00099                 BCF     STATUS,RP1
+002B 1283           00100                 BCF     STATUS,RP0
+                    00101 
+                    00102 ; Set Bank 1 (80h -ffh)
+002C 1683           00103                 BSF     STATUS,RP0
+002D 301E           00104                 MOVLW   _Init_A
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+002E 0085           00105                 MOVWF   TRISA           ;Set data direction for Port_A
+002F 3000           00106                 MOVLW   _Init_B
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0030 0086           00107                 MOVWF   TRISB           ;Set data direction for Port_B
+0031 1283           00108                 BCF     STATUS,RP0
+0032 0185           00109                 CLRF    Port_A          ; turn off everything
+0033 0186           00110                 CLRF    Port_B          ;
+                    00111 
+0034 0196           00112                 CLRF    ElapsedTimeL
+0035 0197           00113                 CLRF    ElapsedTimeH
+0036 0198           00114                 CLRF    ElapsedTimeG
+                    00115 
+0037 10A9           00116                 BCF     Flag,_Timeout
+0038 0008           00117                 RETURN
+                    00118 
+0039                00119 Start:
+0039 202A           00120                 CALL    PowerOnInit
+003A 3000           00121                 MOVLW   _Init
+003B 205A           00122                 CALL    SetState
+003C                00123 Begin:
+003C 2046           00124                 CALL    Branch
+003D 283C           00125                 GOTO    Begin
+                    00126 
+003E                00127 Delay:
+003E 00A2           00128                 MOVWF   DelayTemp
+003F 30DC           00129                 MOVLW   .220
+0040 00A1           00130                 MoVWF   DelayValue
+0041 03A1           00131 Dly:            DECF    DelayValue,f
+0042 1D03           00132                 BTFSS   STATUS,Z
+0043 2841           00133                 GOTO    Dly
+0044 0822           00134                 MOVF    DelayTemp,w
+0045 0008           00135                 RETURN
+                    00136 
+                    00137 ;-------------- Branch - go to specified state ---------------------
+0046                00138 Branch:
+MPASM 02.20.15 Intermediate     LIGHT.ASM   5-3-1999  23:41:56         PAGE  5
+Project 'TRAFFIC LIGHTS'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0046 3005           00139                 MOVLW   _MaxNumberOfStates+1    ;number of states
+0047 021F           00140                 SUBWF   State,w                 ;W:=State-nn
+0048 1803           00141                 BTFSC   STATUS,C
+0049 2854           00142                 GOTO    BranchError             ;C=0 if (-)
+004A 081F           00143                 MOVF    State,w
+004B 0092           00144                 MOVWF   Offset
+                    00145 
+004C 3056           00146                 MOVLW   LOW Branch_Table1       ;
+004D 0792           00147                 ADDWF   Offset,1                ; Offset is [00..10h]
+004E 3000           00148                 MOVLW   HIGH Branch_Table1
+004F 1803           00149                 BTFSC   STATUS,C
+0050 3E01           00150                 ADDLW   1
+0051 008A           00151                 MOVWF   PCLATH
+0052 0812           00152                 MOVF    Offset,w                
+0053 0082           00153                 MOVWF   PCL                     ; load computed offset in PCL
+0054                00154 BranchError:
+                    00155 ;               MOVLW   _StateError
+0054                00156 CriticalError:
+0054 0A86           00157                 INCF    Port_B,f
+0055 2854           00158                 GOTO    CriticalError
+0056                00159 Branch_Table1:
+                    00160 
+  00000000          00161 _Init                   EQU     0
+0056 285C           00162                         GOTO    Init                    ;0
+  00000001          00163 _State1                 EQU     1
+0057 2863           00164                         GOTO    State1
+  00000002          00165 _State2                 EQU     2
+0058 286D           00166                         GOTO    State2
+  00000003          00167 _State3                 EQU     3
+0059 2877           00168                         GOTO    State3
+  00000004          00169 _MaxNumberOfStates      EQU     4
+                    00170 ;Set the state specified in W register
+005A                00171 SetState:
+005A 009F           00172                 MOVWF   State
+005B 0008           00173                 RETURN
+                    00174 
+                    00175 ;--------------------------------------------------------------------
+005C                00176 Init:
+005C 201F           00177                 CALL    SetInterruptValues
+005D 2027           00178                 CALL    EnableInterrupts
+005E 2086           00179                 CALL    ClearElapsedTime
+005F 208A           00180                 CALL    SetState1Timeout
+0060 3001           00181                 MOVLW   _State1
+0061 205A           00182                 CALL    SetState
+0062 0008           00183                 RETURN
+                    00184 
+                    00185 ;--------------------------------------------------------------------
+0063                00186 State1:
+0063 3001           00187   MOVLW B'00000001'
+0064 0086           00188   MOVWF Port_B
+0065 1CA9           00189                 BTFSS   Flag,_Timeout
+0066 286C           00190                 GOTO    State1Ret
+                    00191 ; Go to the next state
+MPASM 02.20.15 Intermediate     LIGHT.ASM   5-3-1999  23:41:56         PAGE  6
+Project 'TRAFFIC LIGHTS'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0067 2091           00192                 CALL    SetState2Timeout                
+0068 3002           00193                 MOVLW   _State2
+0069 205A           00194                 CALL    SetState
+006A 2086           00195                 CALL    ClearElapsedTime
+006B 10A9           00196                 BCF     Flag,_Timeout
+006C                00197 State1Ret:
+006C 0008           00198                 RETURN
+                    00199                 
+                    00200 
+                    00201 ;--------------------------------------------------------------------
+006D                00202 State2:
+006D 3002           00203   MOVLW B'00000010'
+006E 0086           00204   MOVWF Port_B
+006F 1CA9           00205                 BTFSS   Flag,_Timeout
+0070 2876           00206                 GOTO    State2Ret
+                    00207 ; Go to the next state
+0071 2098           00208                 CALL    SetState3Timeout                
+0072 3003           00209                 MOVLW   _State3
+0073 205A           00210                 CALL    SetState
+0074 2086           00211                 CALL    ClearElapsedTime
+0075 10A9           00212                 BCF     Flag,_Timeout
+0076                00213 State2Ret:
+0076 0008           00214                 RETURN
+                    00215                 
+                    00216 
+                    00217 ;--------------------------------------------------------------------
+0077                00218 State3:
+0077 3004           00219   MOVLW B'00000100'
+0078 0086           00220   MOVWF Port_B
+0079 1CA9           00221                 BTFSS   Flag,_Timeout
+007A 2880           00222                 GOTO    State3Ret
+                    00223 ; Go to the next state
+007B 208A           00224                 CALL    SetState1Timeout                
+007C 3001           00225                 MOVLW   _State1
+007D 205A           00226                 CALL    SetState
+007E 2086           00227                 CALL    ClearElapsedTime
+007F 10A9           00228                 BCF     Flag,_Timeout
+0080                00229 State3Ret:
+0080 0008           00230                 RETURN
+                    00231                 
+                    00232 
+                    00233 ;--------------------------------------------------------------------
+                    00234 ;------- Update PortA based on memory mirror cell ------------
+0081                00235 UpdatePortA:
+0081 00B7           00236                 MOVWF   RAMportAtemp
+0082 0836           00237                 MOVF    RAMportA,w
+0083 0085           00238                 MOVWF   Port_A
+0084 0837           00239                 MOVF    RAMportAtemp,w
+0085 0008           00240                 RETURN
+                    00241 
+                    00242 ;------------------ Clear Elapsed Time --------------------------
+0086                00243 ClearElapsedTime:
+0086 0196           00244                 CLRF    ElapsedTimeL
+MPASM 02.20.15 Intermediate     LIGHT.ASM   5-3-1999  23:41:56         PAGE  7
+Project 'TRAFFIC LIGHTS'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0087 0197           00245                 CLRF    ElapsedTimeH
+0088 0198           00246                 CLRF    ElapsedTimeG
+0089 0008           00247                 RETURN
+                    00248 
+                    00249 ;-------------------------- Set timeout --------------------------
+008A                00250 SetState1Timeout:
+008A 3000           00251                 MOVLW   _State1_TimeoutG
+008B 00A5           00252                 MOVWF   TimeoutG
+008C 3000           00253                 MOVLW   _State1_TimeoutH
+008D 00A6           00254                 MOVWF   TimeoutH
+008E 3028           00255                 MOVLW   _State1_TimeoutL
+008F 00A7           00256                 MOVWF   TimeoutL
+0090 0008           00257                 RETURN
+                    00258 
+                    00259 ;-------------------------- Set timeout --------------------------
+0091                00260 SetState2Timeout:
+0091 3000           00261                 MOVLW   _State2_TimeoutG
+0092 00A5           00262                 MOVWF   TimeoutG
+0093 3000           00263                 MOVLW   _State2_TimeoutH
+0094 00A6           00264                 MOVWF   TimeoutH
+0095 3008           00265                 MOVLW   _State2_TimeoutL
+0096 00A7           00266                 MOVWF   TimeoutL
+0097 0008           00267                 RETURN
+                    00268 
+                    00269 ;-------------------------- Set timeout --------------------------
+0098                00270 SetState3Timeout:
+0098 3000           00271                 MOVLW   _State3_TimeoutG
+0099 00A5           00272                 MOVWF   TimeoutG
+009A 3000           00273                 MOVLW   _State3_TimeoutH
+009B 00A6           00274                 MOVWF   TimeoutH
+009C 303C           00275                 MOVLW   _State3_TimeoutL
+009D 00A7           00276                 MOVWF   TimeoutL
+009E 0008           00277                 RETURN
+                    00278 
+                    00279 ;--------------------- Timeout Check --------------------------
+009F                00280 TimeoutCheck:
+                    00281 ;Compare ElapsedTime And specified Time
+                    00282 ;Compare highest bytes
+009F 0825           00283                 MOVF    TimeoutG,W              ;
+00A0 0218           00284                 SUBWF   ElapsedTimeG,w          ;W:=ElapsedTimeG-nn
+00A1 1D03           00285                 BTFSS   STATUS,Z
+00A2 28A9           00286                 GOTO    Cmpr_notz
+                    00287 ;Compare higher bytes
+00A3 0826           00288                 MOVF    TimeoutH,W              ;
+00A4 0217           00289                 SUBWF   ElapsedTimeH,w          ;W:=ElapsedTimeH-nn
+00A5 1D03           00290                 BTFSS   STATUS,Z
+00A6 28A9           00291                 GOTO    Cmpr_notz
+                    00292 ;Compare lower bytes
+00A7 0827           00293                 MOVF    TimeoutL,W              ;
+00A8 0216           00294                 SUBWF   ElapsedTimeL,w          ;W:=ElapsedTimeL-nn
+00A9                00295 Cmpr_notz:
+00A9 1C03           00296                 BTFSS   STATUS,C                ;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+00AA 28AD           00297                 GOTO    TE_Exit
+MPASM 02.20.15 Intermediate     LIGHT.ASM   5-3-1999  23:41:56         PAGE  8
+Project 'TRAFFIC LIGHTS'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00298 ;If ElapsedTime>Timeout Value then we're here
+00AB                00299 Timeout:
+00AB 3900           00300                 ANDLW   0
+00AC 0008           00301                 RETURN                  ; Timeout has been reached
+00AD                00302 TE_Exit:
+00AD 3001           00303                 MOVLW   1
+00AE 3800           00304                 IORLW   0                       ; Timeout hasn't been reached
+00AF 0008           00305                 RETURN
+                    00306 
+                    00307 
+                    00308 ;++++++++++++++++++++++++++++++++++++++++++++++++++++++
+                    00309 
+                    00310 
+                    00311 
+                    00312                 END
+MPASM 02.20.15 Intermediate     LIGHT.ASM   5-3-1999  23:41:56         PAGE  9
+Project 'TRAFFIC LIGHTS'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+Begin                             0000003C
+BitMask                           00000019
+Branch                            00000046
+BranchError                       00000054
+Branch_Table1                     00000056
+C                                 00000000
+Carry                             00000000
+ClearElapsedTime                  00000086
+Cmpr_notz                         000000A9
+CriticalError                     00000054
+CurrentDigit                      00000020
+DC                                00000001
+DCarry                            00000001
+Delay                             0000003E
+DelayTemp                         00000022
+DelayValue                        00000021
+DisableInterrupts                 0000001A
+Dly                               00000041
+EEADR                             00000009
+EECON1                            00000088
+EECON2                            00000089
+EEDATA                            00000008
+EEIF                              00000004
+EEI_En                            00000006
+ElapsedTimeG                      00000018
+ElapsedTimeH                      00000017
+ElapsedTimeL                      00000016
+EnableInterrupts                  00000027
+F                                 00000001
+FSR                               00000004
+Flag                              00000029
+GIE                               00000007
+HandleIntTimerOverflow            00000010
+HandleIntTimerOverflow0           00000015
+INDF0                             00000000
+INTCON                            0000000B
+INT_En                            00000004
+INT_Flag                          00000001
+IRP                               00000007
+Init                              0000005C
+IntEdg                            00000006
+IntHandle                         00000005
+IntRet                            0000000B
+KeepSTATUS                        00000024
+KeepW                             00000023
+LED_Byte                          0000001B
+LED_Data                          0000001D
+LED_Digit                         0000001A
+LSB                               00000000
+MSB                               00000007
+Mode                              00000028
+NO                                00000000
+OPTIONREG                         00000081
+MPASM 02.20.15 Intermediate     LIGHT.ASM   5-3-1999  23:41:56         PAGE 10
+Project 'TRAFFIC LIGHTS'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+Offset                            00000012
+PCL                               00000002
+PCLATH                            0000000A
+PD                                00000003
+PS0                               00000000
+PS1                               00000001
+PS2                               00000002
+PSA                               00000003
+P_Down                            00000003
+Port_A                            00000005
+Port_B                            00000006
+PowerOnInit                       0000002A
+RAMportA                          00000036
+RAMportAtemp                      00000037
+RBI_En                            00000003
+RBI_Flag                          00000000
+RBPull                            00000007
+RD                                00000000
+RP0                               00000005
+RP1                               00000006
+RTI_En                            00000005
+RTI_Flag                          00000002
+STATUS                            00000003
+SetInterruptValues                0000001F
+SetState                          0000005A
+SetState1Timeout                  0000008A
+SetState2Timeout                  00000091
+SetState3Timeout                  00000098
+Start                             00000039
+State                             0000001F
+State1                            00000063
+State1Ret                         0000006C
+State2                            0000006D
+State2Ret                         00000076
+State3                            00000077
+State3Ret                         00000080
+T0CS                              00000005
+T0SE                              00000004
+TE_Exit                           000000AD
+TMR0                              00000001
+TO                                00000004
+TRISA                             00000085
+TRISB                             00000086
+T_Out                             00000004
+Timeout                           000000AB
+TimeoutCheck                      0000009F
+TimeoutG                          00000025
+TimeoutH                          00000026
+TimeoutL                          00000027
+UpdatePortA                       00000081
+W                                 00000000
+WR                                00000001
+WREN                              00000002
+MPASM 02.20.15 Intermediate     LIGHT.ASM   5-3-1999  23:41:56         PAGE 11
+Project 'TRAFFIC LIGHTS'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+WRERR                             00000003
+YES                               00000001
+Z                                 00000002
+Z_bit                             00000002
+_ButtonPressed                    00000000
+_GetKey                           00000004
+_HeaterOn                         00000000
+_Init                             00000000
+_Init_A                           0000001E
+_Init_B                           00000000
+_KeyPort                          00000005
+_LED_Data                         00000006
+_MaxNumberOfStates                00000004
+_State1                           00000001
+_State1_TimeoutG                  00000000
+_State1_TimeoutH                  00000000
+_State1_TimeoutL                  00000028
+_State2                           00000002
+_State2_TimeoutG                  00000000
+_State2_TimeoutH                  00000000
+_State2_TimeoutL                  00000008
+_State3                           00000003
+_State3_TimeoutG                  00000000
+_State3_TimeoutH                  00000000
+_State3_TimeoutL                  0000003C
+_ThermalFuse                      00000001
+_Timeout                          00000001
+__16F84                           00000001
+f                                 00000001
+fuses                             00000000
+w                                 00000000
+
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+0000 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0040 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0080 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX ----------------
+
+All other memory blocks unused.
+
+Program Memory Words Used:   176
+Program Memory Words Free:   848
+
+
+Errors   :     0
+Warnings :     0 reported,     0 suppressed
+Messages :     3 reported,     0 suppressed
+
+

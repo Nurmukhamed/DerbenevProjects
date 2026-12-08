@@ -1,0 +1,598 @@
+MPASM 02.20.15 Intermediate      HEAT.ASM   5-2-1999  2:24:09         PAGE  1
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00001 
+                    00002 ; Date: 01-MAy-1999 21:00 Rev. A
+                    00003 ;------------------- Project 'HEATER' --------------------
+                    00004 ; F=floating
+                    00005 ; RC=On, WDT=OFF
+                    00006 
+                    00007                 TITLE   "Project 'HEATER'"
+                    00008                 LIST P=16F84
+                    00009 
+                    00010                 INCLUDE "PicReg.equ"
+                    00085                 list
+                    00011                 INCLUDE "Ram.asm"
+                    00001 ;PIC 16F84
+                    00002 ;0C..4F - register file
+                    00003 
+  00000012          00004 Offset                  EQU     12h
+                    00005 
+                    00006 ; used by interrupt routine to count once per second
+  00000013          00007 RealTimeL               EQU     13h     ; Low byte of ElapsedTime Count
+  00000014          00008 RealTimeH               EQU     14h     ; High byte of ElapsedTime Count
+  00000015          00009 RealTimeG               EQU     15h     ; Third byte of ElapsedTime Count
+                    00010 
+  00000016          00011 ElapsedTimeL            EQU     16h     ; Low byte of Timeout value
+  00000017          00012 ElapsedTimeH            EQU     17h     ; High byte of timeout value
+  00000018          00013 ElapsedTimeG            EQU     18h     ; Third byte of timeout value
+                    00014 
+  00000019          00015 BitMask                 EQU     19h     ;used by LED_OutDigit
+  0000001A          00016 LED_Digit               EQU     1Ah     ;used by LED_OutDigit
+  0000001B          00017 LED_Byte                EQU     1Bh     ;
+  0000001C          00018 LED_DigitsCounter       EQU     1Ch     ;current digit number (Used by LED_OutDigit)
+  0000001D          00019 LED_Data                EQU     1Dh     ;7-segment code
+                    00020 
+  0000001F          00021 State:                  EQU     1Fh     ;State of the program
+                    00022 
+  00000020          00023 CurrentDigit            EQU     20h
+  00000021          00024 DelayValue              EQU     21h
+  00000022          00025 DelayTemp               EQU     22h
+                    00026 
+  00000023          00027 KeepW                   EQU     23h
+  00000024          00028 KeepSTATUS              EQU     24h
+                    00029 
+  00000025          00030 TimeoutG                EQU     25h
+  00000026          00031 TimeoutH                EQU     26h
+  00000027          00032 TimeoutL                EQU     27h
+                    00033 
+                    00034 ; Variables for interrupt handle procedures
+  00000036          00035 RAMportA                EQU     36h     ; Memory register for PortA
+  00000037          00036 RAMportAtemp            EQU     37h     ; temp for WREG
+                    00012                 INCLUDE "Pins.asm"
+                    00001 ;----------------- Pins descriptions --------------
+                    00002 
+                    00003 ;Port_A
+  00000005          00004 _KeyPort        EQU     Port_A
+MPASM 02.20.15 Intermediate      HEAT.ASM   5-2-1999  2:24:09         PAGE  2
+Project 'HEATER'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00005 
+  00000000          00006 _HeaterOn       EQU     0       ; out
+  00000001          00007 _ThermalFuse    EQU     1       ; in 
+                    00008 
+  00000004          00009 _GetKey         EQU     4       ; in            
+                    00010 
+  0000001E          00011 _Init_A         EQU     B'00011110'
+                    00012 
+                    00013 ;Port_B
+  00000006          00014 _LED_Data       EQU     Port_B  ; out (0..7=A..H)
+  00000000          00015 _Init_B         EQU     B'00000000'
+                    00016 
+                    00013                 INCLUDE "Const.asm"
+                    00001 ;PIC 16F84
+                    00002 ;--------- Constants -------------------
+  00000000          00003 _Mode1_On_TimeoutG      EQU     0
+  00000000          00004 _Mode1_On_TimeoutH      EQU     0
+  00000000          00005 _Mode1_On_TimeoutL      EQU     0
+                    00006 
+                    00007 
+                    00014 
+0000                00015                 ORG     0000h
+                    00016 
+0000 283A           00017                 GOTO    Start           ; 0000
+0001 0000           00018                 NOP                     ; 0001
+0002 0000           00019                 NOP                     ; 0002
+0003 0000           00020                 NOP                     ; 0003
+0004 2805           00021                 GOTO    IntHandle       ; 0004
+                    00022 
+                    00023 ;-------------- Interrupts Handle -------------------
+0005                00024 IntHandle:
+                    00025 ; Disable Interrupts
+0005 138B           00026                 BCF     INTCON,GIE      ; Disable all interrupts
+                    00027 
+                    00028 ; Keep WREG and STATUS register
+0006 00A3           00029                 MOVWF   KeepW
+0007 0803           00030                 MOVF    STATUS,w
+0008 00A4           00031                 MOVWF   KeepSTATUS
+                    00032 
+0009 190B           00033                 BTFSC   INTCON,RTI_Flag ;       1 if timer overflow
+000A 2010           00034                 CALL    HandleIntTimerOverflow
+                    00035 
+000B                00036 IntRet:
+000B 0824           00037                 MOVF    KeepSTATUS,w
+000C 0083           00038                 MOVWF   STATUS
+000D 0EA3           00039                 SWAPF   KeepW,f         ; restore WREG
+000E 0E23           00040                 SWAPF   KeepW,w
+000F 0009           00041                 RETFIE
+                    00042 
+0010                00043 HandleIntTimerOverflow:
+0010 0A93           00044                 INCF    RealTimeL,f
+0011 1D03           00045                 BTFSS   STATUS,Z
+0012 2817           00046                 GOTO    HandleIntTimerOverflow1
+MPASM 02.20.15 Intermediate      HEAT.ASM   5-2-1999  2:24:09         PAGE  3
+Project 'HEATER'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0013 0A94           00047                 INCF    RealTimeH,f
+0014 1D03           00048                 BTFSS   STATUS,Z
+0015 2817           00049                 GOTO    HandleIntTimerOverflow1
+0016 0A95           00050                 INCF    RealTimeG,f
+0017                00051 HandleIntTimerOverflow1:
+                    00052 ; Clear timer interrupt flag
+0017 110B           00053                 BCF     INTCON,RTI_Flag
+0018 0008           00054                 RETURN
+                    00055                 
+                    00056 ;------------------- Disable Interrupts -----------------------
+0019                00057 DisableInterrupts:
+0019 018B           00058                 CLRF    INTCON
+001A 088B           00059                 MOVF    INTCON,f                ; check for zero
+001B 1D03           00060                 BTFSS   STATUS,Z
+001C 2819           00061                 GOTO    DisableInterrupts
+001D 0008           00062                 RETURN
+                    00063 
+001E                00064 SetInterruptValues:
+001E 138B           00065                 BCF     INTCON,GIE      ;Disable interrupts
+001F 0064           00066                 CLRWDT
+0020 1683           00067                 BSF     STATUS,RP0      ; Bank 1
+                    00068 ; OPTION reg:
+                    00069 ; bit 7 - PORTB Pull-up Enable bit (1 - pull-ups are disabled)
+                    00070 ; bit 6 - INTEDG - Interrrupt Edge Select Bit
+                    00071 ;  1 = Interrupt on rising edge of RB0/INT
+                    00072 ;  0 = Interrupt on falling edge of RB0/INT
+                    00073 ; bit 5 T0CS: TMR0 Clock Source Select bit
+                    00074 ;  1 = Transition on RA4/T0CKI pin
+                    00075 ;  0 = Internal Instruction cycle clock (CLKOUT)
+                    00076 ; bits 0,1,2 - Set prescaler 1:2 for TMR0
+                    00077 
+0021 30C4           00078                 MOVLW   B'11000100'
+                    00079 ;               IORWF   PrescalerValue,w
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0022 0081           00080                 MOVWF   OPTIONREG
+0023 1283           00081                 BCF     STATUS,RP0      ; Bank 0
+0024 110B           00082                 BCF     INTCON,RTI_Flag ; Clear timer interrupt flag
+0025 0008           00083                 RETURN
+                    00084 
+0026                00085 EnableInterrupts:
+                    00086 ; Set GIE - Global interrupt Enable bit
+                    00087 ; Set T0IE - TMR0 overflow Interrupt Enable bit
+0026 30A0           00088                 MOVLW   B'10100000'
+0027 008B           00089                 MOVWF   INTCON
+0028 0008           00090                 RETURN
+                    00091 
+                    00092 ;----------------- Initialization on power-on -------------------
+0029                00093 PowerOnInit:
+                    00094 ; Set Bank 0 (00h-7fh)
+0029 1303           00095                 BCF     STATUS,RP1
+002A 1283           00096                 BCF     STATUS,RP0
+                    00097 
+                    00098 ; Set Bank 1 (80h -ffh)
+MPASM 02.20.15 Intermediate      HEAT.ASM   5-2-1999  2:24:09         PAGE  4
+Project 'HEATER'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+002B 1683           00099                 BSF     STATUS,RP0
+002C 301E           00100                 MOVLW   _Init_A
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+002D 0085           00101                 MOVWF   TRISA           ;Set data direction for Port_A
+002E 3000           00102                 MOVLW   _Init_B
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+002F 0086           00103                 MOVWF   TRISB           ;Set data direction for Port_B
+0030 1283           00104                 BCF     STATUS,RP0
+0031 0185           00105                 CLRF    Port_A          ; turn off everything
+0032 0186           00106                 CLRF    Port_B          ;
+                    00107 
+0033 0196           00108                 CLRF    ElapsedTimeL
+0034 0197           00109                 CLRF    ElapsedTimeH
+0035 0198           00110                 CLRF    ElapsedTimeG
+                    00111 
+0036 0193           00112                 CLRF    RealTimeL
+0037 0194           00113                 CLRF    RealTimeH
+0038 0195           00114                 CLRF    RealTimeG
+0039 0008           00115                 RETURN
+                    00116 
+003A                00117 Start:
+003A 2029           00118                 CALL    PowerOnInit
+003B 201E           00119                 CALL    SetInterruptValues
+003C 2026           00120                 CALL    EnableInterrupts
+003D                00121 aa:
+003D 0813           00122                 MOVF    RealTimeL,w
+003E 390F           00123                 ANDLW   0fh
+003F 2068           00124                 CALL    LED_DisplayDigit
+                    00125 
+0040 283D           00126                 GOTO    aa
+0041                00127 Begin:
+0041 3000           00128                 MOVLW   0
+0042 00A0           00129                 MOVWF   CurrentDigit
+                    00130 
+0043                00131 Bg1:
+0043 0820           00132                 MOVF    CurrentDigit,w
+0044 2068           00133                 CALL    LED_DisplayDigit
+                    00134 
+0045 2094           00135                 CALL    ButtonCheck
+0046 1903           00136                 BTFSC   STATUS,Z
+0047 2843           00137                 GOTO    Bg1
+                    00138 
+0048 204F           00139                 CALL    Delay
+0049 0AA0           00140                 INCF    CurrentDigit,f
+004A 0820           00141                 MOVF    CurrentDigit,w
+004B 3C0A           00142                 SUBLW   .10
+004C 1D03           00143                 BTFSS   STATUS,Z
+004D 2843           00144                 GOTO    Bg1
+                    00145 
+004E 2841           00146                 GOTO    Begin
+                    00147 
+004F                00148 Delay:
+004F 00A2           00149                 MOVWF   DelayTemp
+MPASM 02.20.15 Intermediate      HEAT.ASM   5-2-1999  2:24:09         PAGE  5
+Project 'HEATER'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0050 30DC           00150                 MOVLW   .220
+0051 00A1           00151                 MoVWF   DelayValue
+0052 03A1           00152 Dly:            DECF    DelayValue,f
+0053 1D03           00153                 BTFSS   STATUS,Z
+0054 2852           00154                 GOTO    Dly
+0055 0822           00155                 MOVF    DelayTemp,w
+0056 0008           00156                 RETURN
+                    00157 
+                    00158 ;-------------- Branch - go to specified state ---------------------
+0057                00159 Branch:
+0057 3002           00160                 MOVLW   _MaxNumberOfStates+1    ;number of states
+0058 021F           00161                 SUBWF   State,w                 ;W:=State-nn
+0059 1803           00162                 BTFSC   STATUS,C
+005A 2865           00163                 GOTO    BranchError             ;C=0 if (-)
+005B 081F           00164                 MOVF    State,w
+005C 0092           00165                 MOVWF   Offset
+                    00166 
+005D 3066           00167                 MOVLW   LOW Branch_Table1       ;
+005E 0792           00168                 ADDWF   Offset,1                ; Offset is [00..10h]
+005F 3000           00169                 MOVLW   HIGH Branch_Table1
+0060 1803           00170                 BTFSC   STATUS,C
+0061 3E01           00171                 ADDLW   1
+0062 008A           00172                 MOVWF   PCLATH
+0063 0812           00173                 MOVF    Offset,w                
+0064 0082           00174                 MOVWF   PCL                     ; load computed offset in PCL
+0065                00175 BranchError:
+                    00176 ;               MOVLW   _StateError
+0065                00177 CriticalError:
+0065 2865           00178                 GOTO    CriticalError
+0066                00179 Branch_Table1:
+                    00180 
+  00000000          00181 _Init                   EQU     0
+                    00182 ;                       GOTO    Init                    ;0
+  00000001          00183 _Measure                EQU     1
+  00000001          00184 _MaxNumberOfStates      EQU     1
+                    00185 ;Set the state specified in W register
+0066                00186 SetState:
+0066 009F           00187                 MOVWF   State
+0067 0008           00188                 RETURN
+                    00189 
+                    00190 ;--------------------------------------------------------------------
+0068                00191 LED_DisplayDigit:
+0068 009A           00192                 MOVWF   LED_Digit
+                    00193 ;               MOVF    LED_Digit,w             ; check for range
+0069 3C13           00194                 SUBLW   LED_Table1_end-LED_Table1-1
+006A 1C03           00195                 BTFSS   STATUS,C
+006B 2871           00196                 GOTO    LEDerror                ;C=0 if (-)
+006C 081A           00197                 MOVF    LED_Digit,w
+006D                00198 LEDok1:
+006D 0092           00199                 MOVWF   Offset
+006E 2073           00200                 CALL    LED1
+006F 0086           00201                 MOVWF   _LED_Data
+0070 0008           00202                 RETURN  
+MPASM 02.20.15 Intermediate      HEAT.ASM   5-2-1999  2:24:09         PAGE  6
+Project 'HEATER'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00203 
+0071 3013           00204 LEDerror:       MOVLW   LED_Table1_end-LED_Table1-1 ;last value from table
+0072 286D           00205                 GOTO    LEDok1
+                    00206 
+0073                00207 LED1:
+0073 307B           00208                 MOVLW   LOW LED_Table1          ;
+0074 0792           00209                 ADDWF   Offset,f                ; Offset is [00..10h]
+0075 3000           00210                 MOVLW   HIGH LED_Table1
+0076 1803           00211                 BTFSC   STATUS,C
+0077 3E01           00212                 ADDLW   1
+0078 008A           00213                 MOVWF   PCLATH
+0079 0812           00214                 MOVF    Offset,w                
+007A 0082           00215                 MOVWF   PCL                     ; load computed offset in PCL
+007B                00216 LED_Table1:
+007B 343F           00217                 RETLW   B'00111111'             ; 0     00
+007C 3406           00218                 RETLW   B'00000110'             ; 1     01
+007D 345B           00219                 RETLW   B'01011011'             ; 2     02
+007E 344F           00220                 RETLW   B'01001111'             ; 3     03
+007F 3466           00221                 RETLW   B'01100110'             ; 4     04
+0080 346D           00222                 RETLW   B'01101101'             ; 5     05
+0081 347D           00223                 RETLW   B'01111101'             ; 6     06
+0082 3427           00224                 RETLW   B'00100111'             ; 7     07
+0083 347F           00225                 RETLW   B'01111111'             ; 8     08
+0084 346F           00226                 RETLW   B'01101111'             ; 9     09
+0085 3477           00227                 RETLW   B'01110111'             ; A     0A
+0086 347C           00228                 RETLW   B'01111100'             ; b     0B
+0087 3439           00229                 RETLW   B'00111001'             ; c     0C
+0088 345E           00230                 RETLW   B'01011110'             ; d     0D
+0089 3479           00231                 RETLW   B'01111001'             ; e     0E
+008A 3471           00232                 RETLW   B'01110001'             ; f     0F
+008B 3400           00233                 RETLW   B'00000000'             ; ' '   10
+008C 3440           00234                 RETLW   B'01000000'             ; '-'   11
+008D 345C           00235                 RETLW   B'01011100'             ; 'o'   12
+008E 343E           00236                 RETLW   B'00111110'             ; 'U'   13 Out of Range
+008F                00237 LED_Table1_end:
+  00000010          00238 _SpaceSign      EQU     10h                     ; ' '
+  00000011          00239 _MinusSign      EQU     11h                     ; '-'
+  00000012          00240 _O_Sign         EQU     12h                     ; 'o'
+  00000013          00241 _U_Sign         EQU     13h                     ; 'U'
+                    00242 
+                    00243 ;--------------------------------------------------------------------------
+                    00244 
+                    00245 ;------- Update PortA based on memory mirror cell ------------
+008F                00246 UpdatePortA:
+008F 00B7           00247                 MOVWF   RAMportAtemp
+0090 0836           00248                 MOVF    RAMportA,w
+0091 0085           00249                 MOVWF   Port_A
+0092 0837           00250                 MOVF    RAMportAtemp,w
+0093 0008           00251                 RETURN
+                    00252 
+                    00253 ;---------------- Keyboard routine ---------------------
+0094                00254 ButtonCheck:
+0094 1E05           00255                 BTFSS   _KeyPort,_GetKey
+MPASM 02.20.15 Intermediate      HEAT.ASM   5-2-1999  2:24:09         PAGE  7
+Project 'HEATER'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0095 2898           00256                 GOTO    Key1
+                    00257 ;Key0
+0096 3000           00258                 MOVLW   0
+                    00259 ;               BCF     MeasureFlag,_ButtonCurrentlyPressed
+0097 2899           00260                 GOTO    Key2
+0098                00261 Key1:
+0098 3001           00262                 MOVLW   1
+                    00263 ;               BSF     MeasureFlag,_ButtonCurrentlyPressed
+                    00264 ;               BSF     MeasureFlag,_ButtonPressed              ; should be reset manually
+0099                00265 Key2:
+0099 3800           00266                 IORLW   0
+009A 0008           00267                 RETURN
+                    00268 
+                    00269 ;------------------ Clear Elapsed Time --------------------------
+009B                00270 ClearElapsedTime:
+009B 0196           00271                 CLRF    ElapsedTimeL
+009C 0197           00272                 CLRF    ElapsedTimeH
+009D 0198           00273                 CLRF    ElapsedTimeG
+009E 0008           00274                 RETURN
+                    00275 
+                    00276 ;-------------------------- Set timeout --------------------------
+009F                00277 SetMode1_On_Timeout:
+009F 3000           00278                 MOVLW   _Mode1_On_TimeoutG
+00A0 00A5           00279                 MOVWF   TimeoutG
+00A1 3000           00280                 MOVLW   _Mode1_On_TimeoutH
+00A2 00A6           00281                 MOVWF   TimeoutH
+00A3 3000           00282                 MOVLW   _Mode1_On_TimeoutL
+00A4 00A7           00283                 MOVWF   TimeoutL
+00A5 0008           00284                 RETURN
+                    00285 ;--------------------- Timeout Check --------------------------
+00A6                00286 TimeoutCheck:
+                    00287 ;Compare ElapsedTime And specified Time
+                    00288 ;Compare highest bytes
+00A6 0825           00289                 MOVF    TimeoutG,W              ;
+00A7 0218           00290                 SUBWF   ElapsedTimeG,w          ;W:=ElapsedTimeG-nn
+00A8 1D03           00291                 BTFSS   STATUS,Z
+00A9 28B0           00292                 GOTO    Cmpr_notz
+                    00293 ;Compare higher bytes
+00AA 0826           00294                 MOVF    TimeoutH,W              ;
+00AB 0217           00295                 SUBWF   ElapsedTimeH,w          ;W:=ElapsedTimeH-nn
+00AC 1D03           00296                 BTFSS   STATUS,Z
+00AD 28B0           00297                 GOTO    Cmpr_notz
+                    00298 ;Compare lower bytes
+00AE 0827           00299                 MOVF    TimeoutL,W              ;
+00AF 0216           00300                 SUBWF   ElapsedTimeL,w          ;W:=ElapsedTimeL-nn
+00B0                00301 Cmpr_notz:
+00B0 1C03           00302                 BTFSS   STATUS,C                ;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+00B1 28B3           00303                 GOTO    TE_Exit
+                    00304 ;If ElapsedTime>Timeout Value then we're here
+00B2                00305 Timeout:
+00B2 3400           00306                 RETLW   0                       ; Timeout has been reached
+00B3                00307 TE_Exit:
+00B3 3401           00308                 RETLW   1                       ; Timeout hasn't been reached
+MPASM 02.20.15 Intermediate      HEAT.ASM   5-2-1999  2:24:09         PAGE  8
+Project 'HEATER'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00B4 0008           00309                 RETURN
+                    00310 
+                    00311 
+                    00312 ;++++++++++++++++++++++++++++++++++++++++++++++++++++++
+                    00313 
+                    00314 
+                    00315 
+                    00316                 END
+MPASM 02.20.15 Intermediate      HEAT.ASM   5-2-1999  2:24:09         PAGE  9
+Project 'HEATER'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+Begin                             00000041
+Bg1                               00000043
+BitMask                           00000019
+Branch                            00000057
+BranchError                       00000065
+Branch_Table1                     00000066
+ButtonCheck                       00000094
+C                                 00000000
+Carry                             00000000
+ClearElapsedTime                  0000009B
+Cmpr_notz                         000000B0
+CriticalError                     00000065
+CurrentDigit                      00000020
+DC                                00000001
+DCarry                            00000001
+Delay                             0000004F
+DelayTemp                         00000022
+DelayValue                        00000021
+DisableInterrupts                 00000019
+Dly                               00000052
+EEADR                             00000009
+EECON1                            00000088
+EECON2                            00000089
+EEDATA                            00000008
+EEIF                              00000004
+EEI_En                            00000006
+ElapsedTimeG                      00000018
+ElapsedTimeH                      00000017
+ElapsedTimeL                      00000016
+EnableInterrupts                  00000026
+F                                 00000001
+FSR                               00000004
+GIE                               00000007
+HandleIntTimerOverflow            00000010
+HandleIntTimerOverflow1           00000017
+INDF0                             00000000
+INTCON                            0000000B
+INT_En                            00000004
+INT_Flag                          00000001
+IRP                               00000007
+IntEdg                            00000006
+IntHandle                         00000005
+IntRet                            0000000B
+KeepSTATUS                        00000024
+KeepW                             00000023
+Key1                              00000098
+Key2                              00000099
+LED1                              00000073
+LED_Byte                          0000001B
+LED_Data                          0000001D
+LED_Digit                         0000001A
+LED_DigitsCounter                 0000001C
+LED_DisplayDigit                  00000068
+MPASM 02.20.15 Intermediate      HEAT.ASM   5-2-1999  2:24:09         PAGE 10
+Project 'HEATER'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+LED_Table1                        0000007B
+LED_Table1_end                    0000008F
+LEDerror                          00000071
+LEDok1                            0000006D
+LSB                               00000000
+MSB                               00000007
+NO                                00000000
+OPTIONREG                         00000081
+Offset                            00000012
+PCL                               00000002
+PCLATH                            0000000A
+PD                                00000003
+PS0                               00000000
+PS1                               00000001
+PS2                               00000002
+PSA                               00000003
+P_Down                            00000003
+Port_A                            00000005
+Port_B                            00000006
+PowerOnInit                       00000029
+RAMportA                          00000036
+RAMportAtemp                      00000037
+RBI_En                            00000003
+RBI_Flag                          00000000
+RBPull                            00000007
+RD                                00000000
+RP0                               00000005
+RP1                               00000006
+RTI_En                            00000005
+RTI_Flag                          00000002
+RealTimeG                         00000015
+RealTimeH                         00000014
+RealTimeL                         00000013
+STATUS                            00000003
+SetInterruptValues                0000001E
+SetMode1_On_Timeout               0000009F
+SetState                          00000066
+Start                             0000003A
+State                             0000001F
+T0CS                              00000005
+T0SE                              00000004
+TE_Exit                           000000B3
+TMR0                              00000001
+TO                                00000004
+TRISA                             00000085
+TRISB                             00000086
+T_Out                             00000004
+Timeout                           000000B2
+TimeoutCheck                      000000A6
+TimeoutG                          00000025
+TimeoutH                          00000026
+TimeoutL                          00000027
+UpdatePortA                       0000008F
+MPASM 02.20.15 Intermediate      HEAT.ASM   5-2-1999  2:24:09         PAGE 11
+Project 'HEATER'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+W                                 00000000
+WR                                00000001
+WREN                              00000002
+WRERR                             00000003
+YES                               00000001
+Z                                 00000002
+Z_bit                             00000002
+_GetKey                           00000004
+_HeaterOn                         00000000
+_Init                             00000000
+_Init_A                           0000001E
+_Init_B                           00000000
+_KeyPort                          00000005
+_LED_Data                         00000006
+_MaxNumberOfStates                00000001
+_Measure                          00000001
+_MinusSign                        00000011
+_Mode1_On_TimeoutG                00000000
+_Mode1_On_TimeoutH                00000000
+_Mode1_On_TimeoutL                00000000
+_O_Sign                           00000012
+_SpaceSign                        00000010
+_ThermalFuse                      00000001
+_U_Sign                           00000013
+__16F84                           00000001
+aa                                0000003D
+f                                 00000001
+w                                 00000000
+
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+0000 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0040 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0080 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXX-----------
+
+All other memory blocks unused.
+
+Program Memory Words Used:   181
+Program Memory Words Free:   843
+
+
+Errors   :     0
+Warnings :     0 reported,     0 suppressed
+Messages :     3 reported,     0 suppressed
+
+

@@ -1,0 +1,1130 @@
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  20:22:15         PAGE  1
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00001 
+                    00002 ;Date: 26-Sep-1998 20:00 Rev. A
+                    00003 ;----- Project 'Infrared remote control unit' -----
+                    00004 ; Emulation for SAMSUNG SK-5314M TV
+                    00005 ; F=8MHz
+                    00006 ; Notes:
+                    00007 
+                    00008         TITLE   "Project 'INFRARED Remote Control Unit'"
+                    00009         LIST P=16F84
+                    00010 
+                    00011         INCLUDE "PicReg.equ"
+                    00074                 list
+                    00012         INCLUDE "Ram.asm"
+                    00001 ;PIC 16F84
+                    00002 ;0C..4F - register file
+                    00003 
+                    00004 ; Variables
+  0000000C          00005 RAMportA                EQU     0Ch     ; Memory register for PortA
+  0000000D          00006 RAMportB                EQU     0Dh     ; Memory register for PortA
+  0000000E          00007 RAMportTemp             EQU     0Eh     ; temp register for WREG, used by Delay5ms,
+                    00008 
+                    00009 ; Used by DisplayGreetings
+  0000000F          00010 Dly_temp                EQU     0fh
+  00000010          00011 Offset1:                EQU     10h
+                    00012 
+                    00013 ; Used by PutIRcommand
+  00000011          00014 CharCounter             EQU     11h
+  00000012          00015 HighMessageAddr         EQU     12h
+  00000013          00016 LowMessageAddr          EQU     13h
+                    00017 
+                    00018 ; Used by InKey
+  00000014          00019 temp7                   EQU     14h
+  00000015          00020 temp8                   EQU     15h
+  00000016          00021 KeySelMask              EQU     16h
+  00000017          00022 KeyCode                 EQU     17h
+  00000018          00023 KeyTimeCount            EQU     18h
+  00000019          00024 Flag                    EQU     19h
+  00000001          00025 _KeyPressed             EQU     .1      ; bit 1
+  00000002          00026 _GenHighState           EQU     .2      ; bit 2 - used by PulseGen
+  00000003          00027 _Finished               EQU     .3      ; bit 3 - used by PulseGen
+  00000004          00028 _LowLevel               EQU     .4      ; bit 4 - used by PulseGen
+  00000005          00029 _ActivateLED            EQU     .5      ; bit 5 - used by BigPulseGen
+                    00030 
+  0000001A          00031 ReadKeyCode             EQU     1Ah
+                    00032 
+                    00033 ; Used By Beep
+  0000001B          00034 temp9                   EQU     1Bh
+  0000001C          00035 BeepLengthH             EQU     1Ch
+  0000001D          00036 BeepLengthL             EQU     1Dh
+  0000001E          00037 Freq                    EQU     1Eh
+  0000001F          00038 TempFreq                EQU     1Fh
+                    00039 
+                    00040 ; Used by PulseGen
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  20:22:15         PAGE  2
+Project 'INFRARED Remote Control Unit'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+  00000020          00041 LowLevelHFCounter       EQU     20h
+  00000021          00042 HighLevelHFCounter      EQU     21h
+                    00043 
+  00000022          00044 TimeCounterH            EQU     22h                     
+  00000023          00045 TimeCounterL            EQU     23h
+                    00046 
+                    00047 ; Used by Delay
+  00000024          00048 DelayValue              EQU     24h     ; delay value
+                    00049 
+  00000025          00050 CommandByte             EQU     25h
+                    00013         INCLUDE "Pins.asm"
+                    00001 ;----------------- Pins descriptions --------------
+                    00002 
+                    00003 ;Port_A
+                    00004 ; Register select for LCD
+  00000000          00005 _RS             EQU     0       ; out
+                    00006 
+                    00007 ; Read/Write for LCD
+  00000001          00008 _RW             EQU     1       ; out
+                    00009 ; bits 0,1,2 are used for keyboard polling as well
+                    00010 
+                    00011 ; Enable signal for LCD
+  00000003          00012 _E              EQU     3       ; out
+                    00013 
+  00000006          00014 _SerialPortTX   EQU     Port_B
+  00000000          00015 _TX             EQU     0       ; serial output transmit signal
+                    00016 
+  00000010          00017 _Init_A         EQU     B'00010000'     ; everything's set to Out except RX
+                    00018 
+                    00019 ;Port_B
+  00000006          00020 _LED_Data       EQU     Port_B  ; in/out (RB7..RB4 equal DB7..DB4 for LCD)
+                    00021 
+  00000006          00022 Port9           EQU     Port_B
+  00000001          00023 _Speaker        EQU     1       ; out (Speaker)
+  00000002          00024 _GreenLEDon     EQU     2       ; out (Green LED indicator)
+  00000003          00025 _RedLEDon       EQU     3       ; out (Red LED indicator)
+  00000003          00026 _InfraRedData   EQU     3
+                    00027 
+  00000008          00028 _Init_B0        EQU     B'00001000'     ; for Out
+  000000F0          00029 _Init_B1        EQU     B'11110000'     ; when In for LED Data
+                    00030 
+                    00031 ; Other
+  00000007          00032 _BF             EQU     7       ; busy bit of LCD status register
+                    00033 
+                    00034 ;**************************************************************************************************
+                    00035 ;                       Pin Assignements
+                    00036 ;**************************************************************************************************
+                    00037 #define RX_MASK 0x10            ; RX pin is connected to RA4, ie. bit 4
+                    00038 #define RX_Pin  Port_A,4        ; RX Pin : RA4
+                    00039 #define RX      RxTemp,4
+                    00040 
+                    00041 #define _txmtProgress   SerialStatus,0
+                    00042 #define _txmtEnable     SerialStatus,1
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  20:22:15         PAGE  3
+Project 'INFRARED Remote Control Unit'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00043 
+                    00044 #define _rcvProgress    SerialStatus,2
+                    00045 #define _rcvOver        SerialStatus,3
+                    00046 #define _ParityErr      SerialStatus,4
+                    00047 #define _FrameErr       SerialStatus,5
+                    00048 
+                    00049 #define _parityBit      SerialStatus,7
+                    00050 
+                    00051 
+                    00014         INCLUDE "Const.asm"
+                    00001 ;PIC 16F84
+                    00002 ;--------- Constants -------------------
+                    00003 ; Valid for SAMSUNG TV 5314M and VCR VK-320
+                    00004 ; lower level is active
+                    00005 ;TbeginLow      EQU     .198    ; duration of lower level for the first pulse
+                    00006 ;TbeginHigh     EQU     .185    ; duration of upper level for the first pulse
+                    00007 
+                    00008 ;TLow           EQU     .28     ; duration of lower level
+                    00009 ;ThighL         EQU     .18     ; duration of upper level for bit 'zero'
+                    00010 ;ThighH         EQU     .66     ; duration of upper level for bit 'one'
+                    00011 ; Carrier parameters:
+  0000000A          00012 TCarrierLow     EQU     .10     ; duration of low level for carrier pulse
+  0000000F          00013 TCarrierHigh    EQU     .15     ; duration of high level for carrier pulse
+                    00014 
+                    00015 ; considering 30% possible distortions, here are allowable ranges:
+                    00016 ;TlowRangeHigh  EQU     .28+8
+                    00017 ;TlowRangeLow   EQU     .28-8
+                    00018 ;ThighLRangeHigh        EQU     .18+5
+                    00019 ;ThighLRangeLow EQU     .18-5
+                    00020 ;ThighHRangeHigh        EQU     .66+20
+                    00021 ;ThighHRangeLow EQU     .66-20
+                    00022 
+                    00023 ;------- Mode values: ------------
+                    00024 ;_RawCodeLow            EQU     .1      ; Processing low levels of IR signal
+                    00025 ;_RawCodeHigh           EQU     .2      ; Processing high levels of IR signal
+                    00026 ;_DoNothing             EQU     .4      ;
+                    00027 
+                    00028 ;---------------- Used By 'InKey' procedure -----------------
+  00000009          00029 _MinKeyPressedTime      EQU     .9      ; used for flatter suppressing
+                    00030 
+                    00015 
+  00000000          00016 _ResetVector    set     00h
+  00000001          00017 TRUE    equ     1
+  00000000          00018 FALSE   equ     0
+                    00019 
+  00000000          00020 DEBUG_MODE      set     FALSE
+0000                00021         ORG     _ResetVector
+                    00022 
+0000 2801           00023         GOTO    Start
+                    00024 
+                    00025 
+                    00026 
+                    00027 ;--------------------- Main program ---------------------------------
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  20:22:15         PAGE  4
+Project 'INFRARED Remote Control Unit'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0001                00028 Start:
+                    00029 ;--------- Debug -------------------
+                    00030 ; if (DEBUG_MODE)
+0001 2012           00031         CALL    PowerOnInit
+0002                00032 MainCycle:
+                    00033  if !(DEBUG_MODE)
+0002 2107           00034         CALL    ReadKey
+0003 2025           00035         CALL    GreenLEDon
+0004 211E           00036         CALL    Beep
+0005 2028           00037         CALL    GreenLEDoff
+                    00038  endif
+0006 1699           00039         BSF     Flag,_ActivateLED
+0007 2144           00040         CALL    L2_PulseGen
+0008 1299           00041         BCF     Flag,_ActivateLED
+0009 2144           00042         CALL    L2_PulseGen
+                    00043 
+000A 200C           00044         CALL    IRCommand1
+                    00045 
+                    00046 ;       BSF     Flag,_ActivateLED
+                    00047 ;       CALL    L1_PulseGen
+                    00048 ;       BCF     Flag,_ActivateLED
+                    00049 ;       CALL    L1_PulseGen
+                    00050 
+                    00051 ;       BSF     Flag,_ActivateLED
+                    00052 ;       CALL    L0_PulseGen
+                    00053 ;       BCF     Flag,_ActivateLED
+                    00054 ;       CALL    L0_PulseGen
+000B 2802           00055         GOTO    MainCycle
+                    00056 
+000C                00057 IRCommand1:
+000C 3001           00058         MOVLW   HIGH    COMMAND1
+000D 0092           00059         MOVWF   HighMessageAddr
+000E 303A           00060         MOVLW   LOW     COMMAND1
+000F 0093           00061         MOVWF   LowMessageAddr
+0010 208A           00062         CALL    PutIRCommand
+0011 0008           00063         RETURN
+                    00064 
+                    00065 ;----------------- Initialization on power-on -------------------
+0012                00066 PowerOnInit:
+                    00067 ;Set Bank 0 (00h-7fh)
+0012 1303           00068                 BCF     STATUS,RP1
+0013 1283           00069                 BCF     STATUS,RP0
+                    00070 
+                    00071 ;Set Bank 1 (80h -ffh)
+0014 1683           00072                 BSF     STATUS,RP0
+0015 3010           00073                 MOVLW   _Init_A
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0016 0085           00074                 MOVWF   TRISA           ;Set data direction for Port_A
+0017 3008           00075                 MOVLW   _Init_B0
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0018 0086           00076                 MOVWF   TRISB           ;Set data direction for Port_B
+0019 1283           00077                 BCF     STATUS,RP0
+001A 018C           00078                 CLRF    RAMportA
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  20:22:15         PAGE  5
+Project 'INFRARED Remote Control Unit'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+001B 018D           00079                 CLRF    RAMportB
+001C 2031           00080                 CALL    UpdatePortA
+001D 2036           00081                 CALL    UpdatePortB
+001E 0008           00082                 RETURN
+                    00083 
+                    00084 ;--------------------------------------------------------------------           
+001F                00085 RedLEDon:
+001F 158D           00086                 BSF     RAMportB,_RedLEDon      ; light red LED on
+0020 2036           00087                 CALL    UpdatePortB
+0021 0008           00088                 RETURN
+                    00089 
+                    00090 ;----------------------------------------------------------------------
+0022                00091 RedLEDoff:
+0022 118D           00092                 BCF     RAMportB,_RedLEDon      ; light red LED off
+0023 2036           00093                 CALL    UpdatePortB
+0024 0008           00094                 RETURN
+                    00095 
+                    00096 ;--------------------------------------------------------------------           
+0025                00097 GreenLEDon:
+0025 150D           00098                 BSF     RAMportB,_GreenLEDon    ; green LED on
+0026 2036           00099                 CALL    UpdatePortB
+0027 0008           00100                 RETURN
+                    00101 
+                    00102 ;----------------------------------------------------------------------
+0028                00103 GreenLEDoff:
+0028 110D           00104                 BCF     RAMportB,_GreenLEDon    ; green LED off
+0029 2036           00105                 CALL    UpdatePortB
+002A 0008           00106                 RETURN
+                    00107 
+                    00108 ;----------------------------------------------------------------------
+002B                00109 GreenLEDtoggle:
+002B 1D0D           00110                 BTFSS   RAMportB,_GreenLEDon
+002C 282F           00111                 GOTO    GreenLEDset
+002D 2028           00112                 CALL    GreenLEDoff
+002E 2830           00113                 GOTO    GLT1
+002F                00114 GreenLEDset:
+002F 2025           00115                 CALL    GreenLEDon
+0030                00116 GLT1:
+0030 0008           00117                 RETURN
+                    00118 
+                    00119 
+                    00120 ;-------------- Update port A using memory mirror copy ------------
+0031                00121 UpdatePortA:
+0031 008E           00122                 MOVWF   RAMportTemp
+0032 080C           00123                 MOVF    RAMportA,w
+0033 0085           00124                 MOVWF   Port_A
+0034 080E           00125                 MOVF    RAMportTemp,w
+0035 0008           00126                 RETURN
+                    00127 
+                    00128 ;-------------- Update port B using memory mirror copy ------------
+0036                00129 UpdatePortB:
+0036 008E           00130                 MOVWF   RAMportTemp
+0037 080D           00131                 MOVF    RAMportB,w
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  20:22:15         PAGE  6
+Project 'INFRARED Remote Control Unit'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0038 0086           00132                 MOVWF   Port_B
+0039 080E           00133                 MOVF    RAMportTemp,w
+003A 0008           00134                 RETURN
+                    00135 
+                    00136 ;------------- Pulse Generation --------------------
+                    00137 ;
+003B                00138 PulseGen:
+003B 00A3           00139         MOVWF   TimeCounterL
+003C 1D19           00140         BTFSS   Flag,_GenHighState
+003D 2848           00141         GOTO    GenLowState     
+003E                00142 GenHighState:
+003E 205D           00143         CALL    InitCounter
+003F 1199           00144         BCF     Flag,_Finished
+0040 2028           00145         CALL    GreenLEDoff
+0041                00146 GenHigh0:
+0041 1999           00147         BTFSC   Flag,_Finished
+0042 2846           00148         GOTO    GenHigh1x
+0043 205E           00149         CALL    Dly
+0044 2055           00150         CALL    DecCounter
+0045 2841           00151         GOTO    GenHigh0
+0046                00152 GenHigh1x:
+0046 2028           00153         CALL    GreenLEDoff
+0047 0008           00154         RETURN
+                    00155 ;-------------- Generate Low (Active) State ---------------
+0048                00156 GenLowState:
+                    00157 ; initializing values
+0048 205D           00158         CALL    InitCounter
+0049 1199           00159         BCF     Flag,_Finished
+004A 2084           00160         CALL    InitLowLevelHFCounter
+004B 2087           00161         CALL    InitHighLevelHFCounter
+004C 1619           00162         BSF     Flag,_LowLevel
+004D 2025           00163         CALL    GreenLEDon
+004E                00164 GenLow0:
+004E 1999           00165         BTFSC   Flag,_Finished
+004F 2853           00166         GOTO    GenLow1x
+0050 2064           00167         CALL    DlyU
+0051 2059           00168         CALL    DecCounterL
+0052 284E           00169         GOTO    GenLow0
+0053                00170 GenLow1x:
+0053 2028           00171         CALL    GreenLEDoff
+0054 0008           00172         RETURN
+                    00173 
+0055                00174 DecCounter:
+0055 03A3           00175         DECF    TimeCounterL,f
+0056 1903           00176         BTFSC   STATUS,Z
+0057 1599           00177         BSF     Flag,_Finished
+0058 0008           00178         RETURN  
+                    00179 
+0059                00180 DecCounterL:
+                    00181 ;       CALL    UpdateHighFreqCounters
+0059 03A3           00182         DECF    TimeCounterL,f
+005A 1903           00183         BTFSC   STATUS,Z
+005B 1599           00184         BSF     Flag,_Finished
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  20:22:15         PAGE  7
+Project 'INFRARED Remote Control Unit'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+005C 0008           00185         RETURN  
+005D                00186 InitCounter:
+                    00187 ;       MOVF    TimeCounterLinit,w
+                    00188 ;       MOVWF   TimeCounterL
+005D 0008           00189         RETURN
+                    00190 
+                    00191 ; Delay Procedure
+005E                00192 Dly:
+                    00193 ;       MOVF    DelayValue,w
+005E 300A           00194         MOVLW   .10
+005F 008F           00195         MOVWF   Dly_temp
+0060                00196 Dl:
+0060 038F           00197         DECF    Dly_temp,f
+0061 1D03           00198         BTFSS   STATUS,Z
+0062 2860           00199         GOTO    Dl
+0063 0008           00200         RETURN
+                    00201 
+0064                00202 DlyU:
+                    00203 ;       MOVF    DelayValue,w
+0064 300A           00204         MOVLW   .10
+0065 008F           00205         MOVWF   Dly_temp
+0066                00206 DlU:
+0066 206B           00207         CALL    UpdateHighFreqCounters
+0067 038F           00208         DECF    Dly_temp,f
+0068 1D03           00209         BTFSS   STATUS,Z
+0069 2866           00210         GOTO    DlU
+006A 0008           00211         RETURN
+                    00212 
+006B                00213 UpdateHighFreqCounters:
+006B 1A19           00214         BTFSC   Flag,_LowLevel
+006C 286E           00215         GOTO    DecLowLevelCounter
+006D 287E           00216         GOTO    DecHighLevelCounter
+006E                00217 DecLowLevelCounter:
+006E 03A0           00218         DECF    LowLevelHFCounter,f
+006F 1D03           00219         BTFSS   STATUS,Z
+0070 0008           00220         RETURN
+                    00221 ;       GOTO    DLLC1
+0071 1219           00222         BCF     Flag,_LowLevel
+                    00223 ;       CALL    InitHighLevelHFCounter
+                    00224 ;       MOVF    HighLevelHFCounterValue,w
+0072 3001           00225  movlw .1
+0073 00A1           00226         MOVWF   HighLevelHFCounter
+                    00227 ;       GOTO    GreenLEDtoggle
+0074 1D0D           00228                 BTFSS   RAMportB,_GreenLEDon
+0075 287A           00229                 GOTO    GLEDon
+0076 110D           00230                 BCF     RAMportB,_GreenLEDon
+0077 080D           00231                 MOVF    RAMportB,w
+0078 0086           00232                 MOVWF   Port_B
+0079 0008           00233         RETURN
+007A                00234 GLEDon:
+007A 150D           00235                 BSF     RAMportB,_GreenLEDon
+007B 080D           00236                 MOVF    RAMportB,w
+007C 0086           00237                 MOVWF   Port_B
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  20:22:15         PAGE  8
+Project 'INFRARED Remote Control Unit'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+007D 0008           00238         RETURN
+                    00239 ;       CALL    GreenLEDtoggle
+                    00240 ;DLLC1:
+                    00241 ;       RETURN
+007E                00242 DecHighLevelCounter:
+007E 03A1           00243         DECF    HighLevelHFCounter,f
+007F 1D03           00244         BTFSS   STATUS,Z
+0080 0008           00245         RETURN
+                    00246 ;       GOTO    DHLC1
+0081 1619           00247         BSF     Flag,_LowLevel
+0082 2084           00248         CALL    InitLowLevelHFCounter
+                    00249 ;       GOTO    GreenLEDtoggle
+                    00250 ;       CALL    GreenLEDtoggle
+                    00251 
+                    00252 ;DHLC1:
+0083 0008           00253         RETURN
+                    00254 
+0084                00255 InitLowLevelHFCounter:
+                    00256 ;       MOVF    LowLevelHFCounterValue,w
+0084 3001           00257  movlw  .1
+0085 00A0           00258         MOVWF   LowLevelHFCounter
+0086 0008           00259         RETURN
+0087                00260 InitHighLevelHFCounter:
+                    00261 ;       MOVF    HighLevelHFCounterValue,w
+0087 3001           00262  movlw .1
+0088 00A1           00263         MOVWF   HighLevelHFCounter
+0089 0008           00264         RETURN
+                    00265 
+                    00266 ;---------------- Put the whole IR command ----------------------------
+                    00267 ; in: HighMessageAddr, LowMessageAddr - message address
+                    00268 ;  Message should consist of 'RETLW <char>' commands, followed by 'RETLW 0'
+008A                00269 PutIRCommand:
+008A 0191           00270                 CLRF    CharCounter             ; Clear position
+008B                00271 DM1:
+008B 0811           00272                 MOVF    CharCounter,w
+008C 0090           00273                 MOVWF   Offset1
+008D 20AA           00274                 CALL    MsgTableLookup
+008E 3800           00275                 IORLW   0
+008F 1903           00276                 BTFSC   STATUS,Z
+0090 289C           00277                 GOTO    RetDM
+0091 00A5           00278                 MOVWF   CommandByte
+                    00279 
+0092 20A0           00280                 CALL    SendCurrentBit
+0093 20A0           00281                 CALL    SendCurrentBit
+0094 20A0           00282                 CALL    SendCurrentBit
+0095 20A0           00283                 CALL    SendCurrentBit
+                    00284 
+0096 20A0           00285                 CALL    SendCurrentBit
+0097 20A0           00286                 CALL    SendCurrentBit
+0098 20A0           00287                 CALL    SendCurrentBit
+0099 20A0           00288                 CALL    SendCurrentBit
+                    00289 
+009A 0A91           00290                 INCF    CharCounter,f
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  20:22:15         PAGE  9
+Project 'INFRARED Remote Control Unit'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+009B 288B           00291                 GOTO    DM1
+009C                00292 RetDM:
+009C 1699           00293                 BSF     Flag,_ActivateLED
+009D 3001           00294                 MOVLW   1
+009E 20B2           00295                 CALL    PGen            ; Generate Low (Active) state
+                    00296 
+009F 0008           00297                 RETURN  
+00A0                00298 SendCurrentBit:
+00A0 1699           00299                 BSF     Flag,_ActivateLED
+00A1 3001           00300                 MOVLW   1
+00A2 20B2           00301                 CALL    PGen            ; Generate Low (Active) state
+                    00302 
+00A3 1299           00303                 BCF     Flag,_ActivateLED
+00A4 3001           00304                 MOVLW   1
+00A5 1BA5           00305                 BTFSC   CommandByte,7
+00A6 3E01           00306                 ADDLW   1
+00A7 20B2           00307                 CALL    PGen            ;
+00A8 0DA5           00308                 RLF     CommandByte,f
+00A9 0008           00309                 RETURN
+                    00310 
+00AA                00311 MsgTableLookup:
+00AA 0813           00312                 MOVF    LowMessageAddr,w        ;
+00AB 0790           00313                 ADDWF   Offset1,f               ; Offset is
+00AC 0812           00314                 MOVF    HighMessageAddr,w       ;
+00AD 1803           00315                 BTFSC   STATUS,C
+00AE 3E01           00316                 ADDLW   1
+00AF 008A           00317                 MOVWF   PCLATH
+00B0 0810           00318                 MOVF    Offset1,w               
+00B1 0082           00319                 MOVWF   PCL                     ; load computed offset in PCL
+                    00320 
+00B2                00321 PGen:
+00B2 3EFF           00322                 ADDLW   -1
+00B3 1903           00323                 BTFSC   STATUS,Z
+00B4 2951           00324                 GOTO    L0_PulseGen
+00B5 294D           00325                 GOTO    L1_PulseGen
+                    00326 
+                    00327 ;------------------------------ Keyboard scan procedure --------------------------
+                    00328 ; Returns key code or 0ffh if no key pressed
+00B6                00329 InKey:
+00B6 080C           00330                 MOVF    RAMportA,w      ; Keep port state for portA
+00B7 0094           00331                 MOVWF   temp7
+00B8 080D           00332                 MOVF    RAMportB,w
+00B9 0095           00333                 MOVWF   temp8
+                    00334 
+                    00335 ;               CALL    ResetE
+                    00336 
+00BA 0197           00337                 CLRF    KeyCode
+00BB 30FE           00338                 MOVLW   0FEH
+00BC 0096           00339                 MOVWF   KeySelMask
+                    00340 ;Reprogram portB for reading data
+00BD 1683           00341                 BSF     STATUS,RP0
+00BE 30F0           00342                 MOVLW   _Init_B1
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  20:22:15         PAGE 10
+Project 'INFRARED Remote Control Unit'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00BF 0086           00343                 MOVWF   TRISB           ;Set data direction for Port_B (input mode)
+00C0 1283           00344                 BCF     STATUS,RP0
+00C1                00345 InKey1:
+00C1 30F0           00346                 MOVLW   B'11110000'
+00C2 058C           00347                 ANDWF   RAMportA,f
+00C3 0816           00348                 MOVF    KeySelMask,w
+00C4 3907           00349                 ANDLW   B'00000111'
+00C5 048C           00350                 IORWF   RAMportA,f
+00C6 2031           00351                 CALL    UpdatePortA     ; Select current row
+00C7 0806           00352                 MOVF    Port_B,w        ; Get bits 7..4
+00C8 39F0           00353                 ANDLW   B'11110000'
+00C9 008D           00354                 MOVWF   RAMportB
+00CA 0E8D           00355                 SWAPF   RAMportB,f
+00CB 0C8D           00356                 RRF     RAMportB,f
+00CC 1C03           00357                 BTFSS   STATUS,C
+00CD 28E1           00358                 GOTO    InKeyRet        ; pressed
+00CE 0A97           00359                 INCF    KeyCode,f
+00CF 0C8D           00360                 RRF     RAMportB,f
+00D0 1C03           00361                 BTFSS   STATUS,C
+00D1 28E1           00362                 GOTO    InKeyRet        ; pressed
+00D2 0A97           00363                 INCF    KeyCode,f
+00D3 0C8D           00364                 RRF     RAMportB,f
+00D4 1C03           00365                 BTFSS   STATUS,C
+00D5 28E1           00366                 GOTO    InKeyRet        ; pressed
+00D6 0A97           00367                 INCF    KeyCode,f
+00D7 0C8D           00368                 RRF     RAMportB,f
+00D8 1C03           00369                 BTFSS   STATUS,C
+00D9 28E1           00370                 GOTO    InKeyRet        ; pressed
+                    00371 ; Not pressed - select next line of keys
+00DA 0A97           00372                 INCF    KeyCode,f
+00DB 1403           00373                 BSF     STATUS,C        ; Set carry flag
+00DC 0D96           00374                 RLF     KeySelMask,f
+00DD 1996           00375                 BTFSC   KeySelMask,3    ; if scan finished
+00DE 28C1           00376                 GOTO    InKey1
+                    00377 ; Nothing pressed - 0FFh return code
+00DF 30FF           00378                 MOVLW   0FFh
+00E0 0097           00379                 MOVWF   KeyCode
+00E1                00380 InKeyRet:
+                    00381 ; Reprogram portB for writing
+00E1 1683           00382                 BSF     STATUS,RP0
+00E2 3008           00383                 MOVLW   _Init_B0
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+00E3 0086           00384                 MOVWF   TRISB           ;Set data direction for Port_B
+00E4 1283           00385                 BCF     STATUS,RP0
+                    00386 
+00E5 0814           00387                 MOVF    temp7,w         ; Restore ports
+00E6 008C           00388                 MOVWF   RAMportA
+00E7 0815           00389                 MOVF    temp8,w
+00E8 008D           00390                 MOVWF   RAMportB
+00E9 2031           00391                 CALL    UpdatePortA
+00EA 2036           00392                 CALL    UpdatePortB
+00EB 0817           00393                 MOVF    KeyCode,w
+00EC 3E01           00394                 ADDLW   1
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  20:22:15         PAGE 11
+Project 'INFRARED Remote Control Unit'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00ED 1903           00395                 BTFSC   STATUS,Z        ; if nothing pressed
+00EE 28F8           00396                 GOTO    InKeyRet1
+                    00397                 
+00EF 30FB           00398                 MOVLW   LOW KeyCodesTable       ;
+00F0 0797           00399                 ADDWF   KeyCode,f               ; Offset is
+00F1 3000           00400                 MOVLW   HIGH KeyCodesTable
+00F2 1803           00401                 BTFSC   STATUS,C
+00F3 3E01           00402                 ADDLW   1
+00F4 008A           00403                 MOVWF   PCLATH
+00F5 0817           00404                 MOVF    KeyCode,w               
+00F6 20FA           00405                 CALL    GotoPCL
+00F7 0097           00406                 MOVWF   KeyCode
+00F8                00407 InKeyRet1:
+00F8 0817           00408                 MOVF    KeyCode,w
+00F9 0008           00409                 RETURN
+00FA 0082           00410 GotoPCL:        MOVWF   PCL                     ; load computed offset in PCL
+                    00411 
+  0000000D          00412 _Enter          EQU     0Dh     ; ENTER key
+  00000008          00413 _BackSpace      EQU     08h
+                    00414 
+00FB                00415 KeyCodesTable:
+00FB 3434           00416                 RETLW   '4'
+00FC 3433           00417                 RETLW   '3'
+00FD 3432           00418                 RETLW   '2'
+00FE 3431           00419                 RETLW   '1'
+                    00420 
+00FF 340D           00421                 RETLW   _Enter
+0100 3430           00422                 RETLW   '0'
+0101 3439           00423                 RETLW   '9'
+0102 3408           00424                 RETLW   _BackSpace
+                    00425 
+0103 3438           00426                 RETLW   '8'
+0104 3437           00427                 RETLW   '7'
+0105 3436           00428                 RETLW   '6'
+0106 3435           00429                 RETLW   '5'
+                    00430 ;------------------------- End of Keyboard scan procedure ----------------------
+                    00431 
+                    00432 ;------------------------- Read Key procedure ----------------------------------
+0107                00433 ReadKey:
+0107 3009           00434                 MOVLW   _MinKeyPressedTime
+0108 0098           00435                 MOVWF   KeyTimeCount
+0109 1099           00436                 BCF     Flag,_KeyPressed
+010A                00437 RK0:
+010A 20B6           00438                 CALL    InKey
+010B 009A           00439                 MOVWF   ReadKeyCode
+010C 3CFF           00440                 SUBLW   0FFh
+010D 1903           00441                 BTFSC   STATUS,Z
+010E 2910           00442                 GOTO    RK00            ; Wait unlil a key is pressed
+010F 2912           00443                 GOTO    RK10
+0110                00444 RK00:
+                    00445 ; 0ffh - key is not pressed
+0110 1499           00446                 BSF     Flag,_KeyPressed
+0111 290A           00447                 GOTO    RK0
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  20:22:15         PAGE 12
+Project 'INFRARED Remote Control Unit'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0112                00448 RK10:
+                    00449 ; check KeyPressed flag
+                    00450 ; if clear - keyboard was pressed since previous press - ignore that event
+0112 1C99           00451                 BTFSS   Flag,_KeyPressed
+0113 290A           00452                 GOTO    RK0
+0114                00453 RK1:
+0114 20B6           00454                 CALL    InKey
+0115 021A           00455                 SUBWF   ReadKeyCode,w
+0116 1D03           00456                 BTFSS   STATUS,Z
+0117 291B           00457                 GOTO    RK2
+                    00458 ; values are equal, verify the minimum time
+0118 0B98           00459                 DECFSZ  KeyTimeCount,f
+0119 2914           00460                 GOTO    RK1
+011A 291C           00461                 GOTO    RKret
+011B                00462 RK2:
+011B 290A           00463                 GOTO    RK0
+011C                00464 RKret:
+                    00465 ; key is pressed, get the key value and return
+011C 081A           00466                 MOVF    ReadKeyCode,w
+011D 0008           00467                 RETURN
+                    00468 
+                    00469 ;===============================================================================
+                    00470 ;------------ Beep procedure ---------------
+                    00471 ; Input paremeters: Freq, Length(2 bytes)
+011E                00472 Beep:
+                    00473 ; return
+011E 009B           00474                 MOVWF   temp9
+011F 30C8           00475                 MOVLW   .200
+0120 009E           00476                 MOVWF   Freq
+0121 3046           00477                 MOVLW   .70
+0122 009C           00478                 MOVWF   BeepLengthH
+0123 30FF           00479                 MOVLW   .255
+0124 009D           00480                 MOVWF   BeepLengthL
+                    00481 
+0125 080D           00482                 MOVF    RAMportB,w
+0126 0095           00483                 MOVWF   temp8
+                    00484 
+0127                00485 BeepCycleInt0:
+0127 081E           00486                 MOVF    Freq,w
+0128 009F           00487                 MOVWF   TempFreq
+0129                00488 BeepCycleInt:
+0129 0B9D           00489                 DECFSZ  BeepLengthL,f
+012A 292E           00490                 GOTO    BC1
+012B 0B9C           00491                 DECFSZ  BeepLengthH,f
+012C 292E           00492                 GOTO    BC1
+012D 2935           00493                 GOTO    BC3
+012E                00494 BC1:
+012E 0F9F           00495                 INCFSZ  TempFreq,f
+012F 2929           00496                 GOTO    BeepCycleInt
+0130 080D           00497                 MOVF    RAMportB,w
+0131 3A02           00498                 XORLW   B'00000010'
+0132 008D           00499                 MOVWF   RAMportB
+0133 0086           00500                 MOVWF   Port_B
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  20:22:15         PAGE 13
+Project 'INFRARED Remote Control Unit'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0134 2927           00501                 GOTO    BeepCycleInt0
+0135                00502 BC3:
+0135 0815           00503                 MOVF    temp8,w
+0136 008D           00504                 MOVWF   RAMportB
+0137 2036           00505                 CALL    UpdatePortB
+0138 081B           00506                 MOVF    temp9,w
+0139 0008           00507                 RETURN
+                    00508 
+013A                00509 COMMAND1:
+                    00510 ; 'Mute'
+013A 34E0           00511                 RETLW   B'11100000'
+013B 34E0           00512                 RETLW   B'11100000'
+013C 34F0           00513                 RETLW   B'11110000'
+013D 340F           00514                 RETLW   B'00001111'
+013E 3400           00515                 RETLW   0
+013F                00516 COMMAND2:
+                    00517 ; 'ON/OFF'
+013F 34E0           00518                 RETLW   B'11100000'
+0140 34E0           00519                 RETLW   B'11100000'
+0141 3440           00520                 RETLW   B'01000000'
+0142 34BF           00521                 RETLW   B'10111111'
+0143 3400           00522                 RETLW   0
+                    00523 
+                    00524 ;               RETLW   .10     ;DelayValue
+                    00525 ;               RETLW   TCarrierLow
+                    00526 ;               RETLW   TCarrierHigh
+                    00527 ;               RETLW   .200
+                    00528 ;               RETLW   .200
+                    00529 ;               RETLW   0ch
+                    00530 ;               RETLW   1Bh
+                    00531 ;               RETLW   0ch
+                    00532 ;               RETLW   1Bh
+                    00533 ;               RETLW   0
+                    00534 
+                    00535 ;--------------------------------------------------------------------------------
+                    00536 ; Generates 8* 0.5ms = 4ms
+                    00537 ; in: Flag,_ActivateLED
+0144                00538 L2_PulseGen:
+                    00539  if (DEBUG_MODE)
+                    00540         RETURN
+                    00541  endif
+0144 2151           00542                 CALL    L0_PulseGen
+0145 2151           00543                 CALL    L0_PulseGen
+0146 2151           00544                 CALL    L0_PulseGen
+0147 2151           00545                 CALL    L0_PulseGen
+0148 2151           00546                 CALL    L0_PulseGen
+0149 2151           00547                 CALL    L0_PulseGen
+014A 2151           00548                 CALL    L0_PulseGen
+014B 2151           00549                 CALL    L0_PulseGen
+014C 0008           00550                 RETURN
+                    00551                 
+                    00552 ;--------------------------------------------------------------------------------
+                    00553 ; Generates 3* 0.5ms = 1.5ms
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  20:22:15         PAGE 14
+Project 'INFRARED Remote Control Unit'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00554 ; in: Flag,_ActivateLED
+014D                00555 L1_PulseGen:
+                    00556  if (DEBUG_MODE)
+                    00557         RETURN
+                    00558  endif
+014D 2151           00559                 CALL    L0_PulseGen
+014E 2151           00560                 CALL    L0_PulseGen
+014F 2151           00561                 CALL    L0_PulseGen
+0150 0008           00562                 RETURN
+                    00563                 
+                    00564 ;--------------------------------------------------------------------------------
+                    00565 ; Generates 0.5ms = 500mks =20*(10+15) mks
+                    00566 ; in: Flag,_ActivateLED
+0151                00567 L0_PulseGen:
+                    00568  if (DEBUG_MODE)
+                    00569         RETURN
+                    00570  endif
+0151 217A           00571                 CALL    IRLEDon10mks    ;1
+0152 218D           00572                 CALL    IRLEDoff15mks
+0153 217A           00573                 CALL    IRLEDon10mks
+0154 218D           00574                 CALL    IRLEDoff15mks
+0155 217A           00575                 CALL    IRLEDon10mks
+0156 218D           00576                 CALL    IRLEDoff15mks
+0157 217A           00577                 CALL    IRLEDon10mks
+0158 218D           00578                 CALL    IRLEDoff15mks
+0159 217A           00579                 CALL    IRLEDon10mks
+015A 218D           00580                 CALL    IRLEDoff15mks
+                    00581 
+015B 217A           00582                 CALL    IRLEDon10mks    ;6
+015C 218D           00583                 CALL    IRLEDoff15mks
+015D 217A           00584                 CALL    IRLEDon10mks
+015E 218D           00585                 CALL    IRLEDoff15mks
+015F 217A           00586                 CALL    IRLEDon10mks
+0160 218D           00587                 CALL    IRLEDoff15mks
+0161 217A           00588                 CALL    IRLEDon10mks
+0162 218D           00589                 CALL    IRLEDoff15mks
+0163 217A           00590                 CALL    IRLEDon10mks
+0164 218D           00591                 CALL    IRLEDoff15mks
+                    00592 
+0165 217A           00593                 CALL    IRLEDon10mks    ;11
+0166 218D           00594                 CALL    IRLEDoff15mks
+0167 217A           00595                 CALL    IRLEDon10mks
+0168 218D           00596                 CALL    IRLEDoff15mks
+0169 217A           00597                 CALL    IRLEDon10mks
+016A 218D           00598                 CALL    IRLEDoff15mks
+016B 217A           00599                 CALL    IRLEDon10mks
+016C 218D           00600                 CALL    IRLEDoff15mks
+016D 217A           00601                 CALL    IRLEDon10mks
+016E 218D           00602                 CALL    IRLEDoff15mks
+                    00603 
+016F 217A           00604                 CALL    IRLEDon10mks    ;16
+0170 218D           00605                 CALL    IRLEDoff15mks
+0171 217A           00606                 CALL    IRLEDon10mks
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  20:22:15         PAGE 15
+Project 'INFRARED Remote Control Unit'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0172 218D           00607                 CALL    IRLEDoff15mks
+0173 217A           00608                 CALL    IRLEDon10mks
+0174 218D           00609                 CALL    IRLEDoff15mks
+0175 217A           00610                 CALL    IRLEDon10mks
+0176 218D           00611                 CALL    IRLEDoff15mks
+0177 217A           00612                 CALL    IRLEDon10mks
+0178 218D           00613                 CALL    IRLEDoff15mks
+                    00614 
+0179 0008           00615                 RETURN
+                    00616 
+                    00617 ;--------------------------------------------------------------------           
+                    00618 ; Turn the IR LED on for 10mks
+017A                00619 IRLEDon10mks:
+017A 150D           00620                 BSF     RAMportB,_GreenLEDon    ; IR LED on
+017B 080D           00621                 MOVF    RAMportB,w
+017C 1A99           00622                 BTFSC   Flag,_ActivateLED
+017D 0086           00623                 MOVWF   Port_B
+017E 0000           00624                 NOP
+017F 0000           00625                 NOP
+0180 0000           00626                 NOP
+0181 0000           00627                 NOP
+0182 0000           00628                 NOP
+0183 0000           00629                 NOP
+0184 0000           00630                 NOP
+0185 0000           00631                 NOP
+0186 0000           00632                 NOP
+0187 0000           00633                 NOP
+0188 0000           00634                 NOP
+0189 0000           00635                 NOP
+018A 0000           00636                 NOP
+018B 0000           00637                 NOP
+018C 0008           00638                 RETURN
+                    00639 ;--------------------------------------------------------------------           
+                    00640 ; Turn the IR LED off for 15mks
+018D                00641 IRLEDoff15mks:
+018D 110D           00642                 BCF     RAMportB,_GreenLEDon    ; IR LED on
+018E 080D           00643                 MOVF    RAMportB,w
+018F 1A99           00644                 BTFSC   Flag,_ActivateLED
+0190 0086           00645                 MOVWF   Port_B
+0191 0000           00646                 NOP
+0192 0000           00647                 NOP
+0193 0000           00648                 NOP
+0194 0000           00649                 NOP
+0195 0000           00650                 NOP
+0196 0000           00651                 NOP
+0197 0000           00652                 NOP
+0198 0000           00653                 NOP
+0199 0000           00654                 NOP
+019A 0000           00655                 NOP
+019B 0000           00656                 NOP
+019C 0000           00657                 NOP
+019D 0000           00658                 NOP
+019E 0000           00659                 NOP
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  20:22:15         PAGE 16
+Project 'INFRARED Remote Control Unit'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+019F 0000           00660                 NOP
+01A0 0000           00661                 NOP
+01A1 0000           00662                 NOP
+01A2 0000           00663                 NOP
+01A3 0000           00664                 NOP
+01A4 0000           00665                 NOP
+01A5 0000           00666                 NOP
+01A6 0000           00667                 NOP
+01A7 0000           00668                 NOP
+01A8 0000           00669                 NOP
+01A9 0008           00670                 RETURN
+                    00671 
+                    00672                 END
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  20:22:15         PAGE 17
+Project 'INFRARED Remote Control Unit'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+BC1                               0000012E
+BC3                               00000135
+Beep                              0000011E
+BeepCycleInt                      00000129
+BeepCycleInt0                     00000127
+BeepLengthH                       0000001C
+BeepLengthL                       0000001D
+C                                 00000000
+COMMAND1                          0000013A
+COMMAND2                          0000013F
+Carry                             00000000
+CharCounter                       00000011
+CommandByte                       00000025
+DC                                00000001
+DCarry                            00000001
+DEBUG_MODE                        00000000
+DM1                               0000008B
+DecCounter                        00000055
+DecCounterL                       00000059
+DecHighLevelCounter               0000007E
+DecLowLevelCounter                0000006E
+DelayValue                        00000024
+Dl                                00000060
+DlU                               00000066
+Dly                               0000005E
+DlyU                              00000064
+Dly_temp                          0000000F
+EEI_En                            00000006
+F                                 00000001
+FALSE                             00000000
+FSR                               00000004
+Flag                              00000019
+Freq                              0000001E
+GIE                               00000007
+GLEDon                            0000007A
+GLT1                              00000030
+GenHigh0                          00000041
+GenHigh1x                         00000046
+GenHighState                      0000003E
+GenLow0                           0000004E
+GenLow1x                          00000053
+GenLowState                       00000048
+GotoPCL                           000000FA
+GreenLEDoff                       00000028
+GreenLEDon                        00000025
+GreenLEDset                       0000002F
+GreenLEDtoggle                    0000002B
+HighLevelHFCounter                00000021
+HighMessageAddr                   00000012
+INDF0                             00000000
+INTCON                            0000000B
+INT_En                            00000004
+INT_Flag                          00000001
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  20:22:15         PAGE 18
+Project 'INFRARED Remote Control Unit'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+IRCommand1                        0000000C
+IRLEDoff15mks                     0000018D
+IRLEDon10mks                      0000017A
+IRP                               00000007
+InKey                             000000B6
+InKey1                            000000C1
+InKeyRet                          000000E1
+InKeyRet1                         000000F8
+InitCounter                       0000005D
+InitHighLevelHFCounter            00000087
+InitLowLevelHFCounter             00000084
+IntEdg                            00000006
+KeyCode                           00000017
+KeyCodesTable                     000000FB
+KeySelMask                        00000016
+KeyTimeCount                      00000018
+L0_PulseGen                       00000151
+L1_PulseGen                       0000014D
+L2_PulseGen                       00000144
+LSB                               00000000
+LowLevelHFCounter                 00000020
+LowMessageAddr                    00000013
+MSB                               00000007
+MainCycle                         00000002
+MsgTableLookup                    000000AA
+NO                                00000000
+OPTIONREG                         00000081
+Offset1                           00000010
+PCL                               00000002
+PCLATH                            0000000A
+PD                                00000003
+PGen                              000000B2
+PS0                               00000000
+PS1                               00000001
+PS2                               00000002
+PSA                               00000003
+P_Down                            00000003
+Port9                             00000006
+Port_A                            00000005
+Port_B                            00000006
+PowerOnInit                       00000012
+PulseGen                          0000003B
+PutIRCommand                      0000008A
+RAMportA                          0000000C
+RAMportB                          0000000D
+RAMportTemp                       0000000E
+RBI_En                            00000003
+RBI_Flag                          00000000
+RBPull                            00000007
+RK0                               0000010A
+RK00                              00000110
+RK1                               00000114
+RK10                              00000112
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  20:22:15         PAGE 19
+Project 'INFRARED Remote Control Unit'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+RK2                               0000011B
+RKret                             0000011C
+RP0                               00000005
+RP1                               00000006
+RTI_En                            00000005
+RTI_Flag                          00000002
+RX                                RxTemp,4
+RX_MASK                           0x10
+RX_Pin                            Port_A,4
+ReadKey                           00000107
+ReadKeyCode                       0000001A
+RedLEDoff                         00000022
+RedLEDon                          0000001F
+RetDM                             0000009C
+STATUS                            00000003
+SendCurrentBit                    000000A0
+Start                             00000001
+T0CS                              00000005
+T0SE                              00000004
+TCarrierHigh                      0000000F
+TCarrierLow                       0000000A
+TMR0                              00000001
+TO                                00000004
+TRISA                             00000085
+TRISB                             00000086
+TRUE                              00000001
+T_Out                             00000004
+TempFreq                          0000001F
+TimeCounterH                      00000022
+TimeCounterL                      00000023
+UpdateHighFreqCounters            0000006B
+UpdatePortA                       00000031
+UpdatePortB                       00000036
+W                                 00000000
+YES                               00000001
+Z                                 00000002
+Z_bit                             00000002
+_ActivateLED                      00000005
+_BF                               00000007
+_BackSpace                        00000008
+_E                                00000003
+_Enter                            0000000D
+_Finished                         00000003
+_FrameErr                         SerialStatus,5
+_GenHighState                     00000002
+_GreenLEDon                       00000002
+_InfraRedData                     00000003
+_Init_A                           00000010
+_Init_B0                          00000008
+_Init_B1                          000000F0
+_KeyPressed                       00000001
+_LED_Data                         00000006
+_LowLevel                         00000004
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  20:22:15         PAGE 20
+Project 'INFRARED Remote Control Unit'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+_MinKeyPressedTime                00000009
+_ParityErr                        SerialStatus,4
+_RS                               00000000
+_RW                               00000001
+_RedLEDon                         00000003
+_ResetVector                      00000000
+_SerialPortTX                     00000006
+_Speaker                          00000001
+_TX                               00000000
+__16F84                           00000001
+_parityBit                        SerialStatus,7
+_rcvOver                          SerialStatus,3
+_rcvProgress                      SerialStatus,2
+_txmtEnable                       SerialStatus,1
+_txmtProgress                     SerialStatus,0
+f                                 00000001
+temp7                             00000014
+temp8                             00000015
+temp9                             0000001B
+w                                 00000000
+
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+0000 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0040 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0080 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+00C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0100 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0140 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0180 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXX------ ----------------
+
+All other memory blocks unused.
+
+Program Memory Words Used:   426
+Program Memory Words Free:   598
+
+
+Errors   :     0
+Warnings :     0 reported,     0 suppressed
+Messages :     4 reported,     0 suppressed
+
+

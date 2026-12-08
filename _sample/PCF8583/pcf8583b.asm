@@ -1,0 +1,377 @@
+; SAMPLE
+; PCF8583 RTC clock chip routines
+; updated 2003-0604
+; modified 2004-0315
+
+;#define CLOCK  D'11059200'
+
+
+#define         PCF_SCL_PORT    PORTC
+#define         _PCF_SCL_BIT    _PCF_SCL
+#define         PCF_SCL_PortMem RAMportC
+#define         PCF_SDA_PORT    PORTC
+#define         _PCF_SDA_BIT    _PCF_SDA
+#define         PCF_SDA_PortMem RAMportC
+
+#if 0
+;--------------------------------------------------------------------
+; constants
+;_PCF_NoAckError    EQU 0x01
+
+;--------------------------------------------------------------------
+; used RAM locations:
+PCF_Address     EQU BASERAM+0x00
+PCF_Data        EQU BASERAM+0x01
+PCF_Command     EQU BASERAM+0x02
+ByteCounter     EQU BASERAM+0x03
+
+SecondsRT       EQU BASERAM+0x04
+Seconds         EQU BASERAM+0x05
+Minutes         EQU BASERAM+0x06
+Hours           EQU BASERAM+0x07
+Years           EQU BASERAM+0x08
+
+OldSeconds      EQU BASERAM+0x09
+OldMinutes      EQU BASERAM+0x0A
+
+Flag            EQU BASERAM+0x0B
+_SecondsChanged     EQU 0x0
+_MinutesChanged     EQU 0x1
+
+#endif
+
+;--------------------------------------------------------------------
+; in: W: hours (BCD)
+SetPCF_Hours:
+            MOVWF   PCF_Data
+            MOVLW   _PCF_Hours
+            MOVWF   PCF_Address
+            CALL    WriteByteToPCF
+            RETURN
+
+;--------------------------------------------------------------------
+; in: W: minutes (BCD)
+SetPCF_Minutes:
+            MOVWF   PCF_Data
+            MOVLW   _PCF_Minutes
+            MOVWF   PCF_Address
+            CALL    WriteByteToPCF
+            RETURN
+
+;--------------------------------------------------------------------
+; in: W: seconds (BCD)
+SetPCF_Seconds:
+            MOVWF   PCF_Data
+            MOVLW   _PCF_Seconds
+            MOVWF   PCF_Address
+            CALL    WriteByteToPCF
+            RETURN
+
+;--------------------------------------------------------------------
+GetPCF_Hours:
+            MOVLW   _PCF_Hours
+            MOVWF   PCF_Address
+            CALL    ReadByteFromPCF
+            MOVWF   Hours
+            ANDLW   0x3F        ; for 24-hour format
+            RETURN
+
+;--------------------------------------------------------------------
+GetPCF_Minutes:
+; remember current minutes value
+        MOVF    Minutes,w
+        MOVWF   OldMinutes
+        BCF Flag,_MinutesChanged
+            MOVLW   _PCF_Minutes
+            MOVWF   PCF_Address
+            CALL    ReadByteFromPCF
+            MOVWF   Minutes
+        SUBWF   OldMinutes,w
+        BTFSS   STATUS,Z
+        BSF Flag,_MinutesChanged
+            RETURN
+;--------------------------------------------------------------------
+GetPCF_Seconds:
+; remember current seconds value
+        MOVF    Seconds,w
+        MOVWF   OldSeconds
+        BCF Flag,_SecondsChanged
+            MOVLW   _PCF_Seconds
+            MOVWF   PCF_Address
+            CALL    ReadByteFromPCF
+            MOVWF   Seconds
+        SUBWF   OldSeconds,w
+        BTFSS   STATUS,Z
+        BSF Flag,_SecondsChanged
+            RETURN
+
+;--------------------------------------------------------------------
+; PCF8583 registers description
+_PCF_ControlReg     EQU 0x00    ; initialized by 0x00
+_PCF_StatusReg      EQU _PCF_ControlReg
+; control/Status register
+
+_Reg0_TimerFlag     EQU 0x0
+_Reg0_AlarmFlag     EQU 0x1
+_Reg0_AlarmEnable   EQU 0x2
+_Reg0_MaskFlag      EQU 0x3
+_Reg0_FuncMode      EQU 0x4
+
+_PCF_SecondsRT      EQU 0x01    ; 1/10, 1/100th sec
+_PCF_Seconds        EQU 0x02
+; 7654 3210
+; 7654 - ten seconds
+; 3210 - seconds
+
+_PCF_Minutes        EQU 0x03
+; 7654 3210
+; 7654 - ten minutes BCD (0x00..0x59)
+; 3210 - minutes BCD (0x00..0x59)
+
+_PCF_Hours      EQU 0x04
+; 7 6 54 3210
+; 7 - format (0=24h, 1=12h - AM/PM flag updated)
+; 6 - AM/PM flag: 0-AM, 1-PM
+; 54 - ten hours (0 to 2 binary)
+; 3210 unit hours BCD
+
+_PCF_Days       EQU 0x05
+; 76 54 3210
+; 76 - year (0 to 3 binary)
+; 54 - ten days (0 to 3) binary
+; 3210 - unit days BCD
+
+_PCF_Months     EQU 0x06
+_PCF_AlarmSeconds   EQU 0x0A
+_PCF_AlarmMinutes   EQU 0x0B
+_PCF_AlarmHours     EQU 0x0C
+
+; COMMANDS
+_PCF_READ       EQU B'10100001' ; SLAVE address (bit1=A0=0)
+_PCF_WRITE      EQU B'10100000' ; SLAVE address (bit1=A0=0)
+
+;--------------------------------------------------------------------
+; in: PCF_Address
+; out: PCF_Data
+ReadByteFromPCF:
+            CALL    PCF_Start   ; start bit
+
+            MOVLW   _PCF_WRITE
+            CALL    SendPCF_Command
+
+            CALL    CheckPCF_Ack
+            BTFSS   STATUS,Z
+            GOTO    PCF_NoAckError
+
+; send address
+            MOVF    PCF_Address,w
+            CALL    SendPCF_Command
+            CALL    CheckPCF_Ack
+            BTFSS   STATUS,Z
+            GOTO    PCF_NoAckError
+
+            CALL    PCF_Start   ; start bit
+
+            MOVLW   _PCF_READ
+            CALL    SendPCF_Command
+
+            CALL    CheckPCF_Ack
+            BTFSS   STATUS,Z
+            GOTO    PCF_NoAckError
+
+;           CALL    SetDataDirPCFtoPIC
+            CALL    GetPCF_Data8
+            CALL    CheckPCF_Ack    ; there's no ACK this time
+            CALL    PCF_Stop        ; stop bit
+            MOVF    PCF_Data,w
+            RETURN
+
+;--------------------------------------------------------------------
+; in: PCF_Address
+; in: PCF_Data
+WriteByteToPCF:
+            CALL    PCF_Start   ; start bit
+
+            MOVLW   _PCF_WRITE
+            CALL    SendPCF_Command
+
+            CALL    CheckPCF_Ack
+            BTFSS   STATUS,Z
+            GOTO    PCF_NoAckError
+
+; send address
+            MOVF    PCF_Address,w
+            CALL    SendPCF_Command
+            CALL    CheckPCF_Ack
+            BTFSS   STATUS,Z
+            GOTO    PCF_NoAckError
+
+; send data
+            MOVF    PCF_Data,w
+            CALL    SendPCF_Command
+            CALL    CheckPCF_Ack
+            BTFSS   STATUS,Z
+            GOTO    PCF_NoAckError
+
+            CALL    CheckPCF_Ack
+            CALL    PCF_Stop        ; stop bit
+            MOVF    PCF_Data,w
+            RETURN
+
+;--------------------------------------------------------------------
+PCF_NoAckError:
+            MOVLW   _PCF_NoAckError
+            GOTO    CriticalError
+
+;--------------------------------------------------------------------
+; out: PCF_Data
+GetPCF_Data8:
+            CALL    SetDataDirPCFtoPIC
+            CALL    PCF_SetData
+; get bits 0..7
+            CLRF    PCF_Data
+            MOVLW   0x08
+            MOVWF   ByteCounter
+GetPCF_Data8a:
+            BCF STATUS,C
+            RLF PCF_Data,f
+
+            CALL    PCF_SetClock
+
+            BTFSC   PCF_SDA_PORT,_PCF_SDA_BIT   ;
+            BSF PCF_Data,0
+
+            CALL    PCF_ResetClock
+
+            DECFSZ  ByteCounter,f
+            GOTO    GetPCF_Data8a
+            GOTO    SetDataDirPICtoPCF
+
+;--------------------------------------------------------------------
+; in: W=command
+; 8 bits are to be sent as:
+; 7 6 5 4 3 2 1 0
+SendPCF_Command:
+            MOVWF   PCF_Command
+            MOVLW   0x08
+            MOVWF   ByteCounter
+SendPCF_Cmd01:
+            BTFSS   PCF_Command,7
+            CALL    PCF_ResetData
+            BTFSC   PCF_Command,7
+            CALL    PCF_SetData
+            RLF PCF_Command,f
+            CALL    PCF_SetClock
+            CALL    PCF_ResetClock
+            DECFSZ  ByteCounter,f
+            GOTO    SendPCF_Cmd01
+            RETURN
+
+;--------------------------------------------------------------------
+; out: zero flag is set if OK
+CheckPCF_Ack:
+            BCF Flag,_Success
+            CALL    SetDataDirPCFtoPIC
+            CALL    PCF_SetData
+
+            CALL    PCF_SetClock
+            BTFSS   PCF_SDA_PORT,_PCF_SDA_BIT   ;
+            BSF Flag,_Success
+            CALL    PCF_ResetClock
+            CALL    SetDataDirPICtoPCF
+            BTFSC   Flag,_Success
+            GOTO    ReturnZero
+;CheckPCF_AckNone:
+            GOTO    ReturnOne
+ReturnZero:
+            BSF STATUS,Z
+            RETLW   0x00
+ReturnOne:
+            BCF STATUS,Z
+            RETLW   0x01
+;--------------------------------------------------------------------
+SetDataDirPICtoPCF:
+; set data bit for OUT (from the PIC)
+            BSF STATUS,RP0  ; select bank 1
+            BCF PCF_SDA_PORT,_PCF_SDA_BIT   ; TRIS
+            BCF STATUS,RP0  ; select bank 0
+            RETURN
+
+;--------------------------------------------------------------------
+SetDataDirPCFtoPIC:
+; set data bit for IN (from the PCF)
+            BSF STATUS,RP0  ; select bank 1
+            BSF PCF_SDA_PORT,_PCF_SDA_BIT   ; TRIS
+            BCF STATUS,RP0  ; select bank 0
+            RETURN
+
+;--------------------------------------------------------------------
+; Generate START bit
+PCF_Start:
+            CALL    SetDataDirPICtoPCF
+            CALL    PCF_SetData
+;;          CALL    PCF_ResetClock
+
+            CALL    PCF_SetClock
+            CALL    PCF_ResetData       ; data line goes low
+                            ; during high clock
+            CALL    PCF_Delay
+            CALL    PCF_ResetClock
+
+            RETURN
+
+;--------------------------------------------------------------------
+; Generate STOP bit
+PCF_Stop:
+            CALL    SetDataDirPICtoPCF
+            CALL    PCF_ResetData
+            CALL    PCF_SetClock
+            CALL    PCF_SetData     ; data line goes high
+                            ; during high clock
+            CALL    PCF_Delay
+            CALL    PCF_ResetClock
+
+            RETURN
+
+;--------------------------------------------------------------------
+PCF_SetData:
+            BSF PCF_SDA_PortMem,_PCF_SDA_BIT
+            MOVF    PCF_SDA_PortMem,w
+            MOVWF   PCF_SDA_PORT
+            RETURN
+;--------------------------------------------------------------------
+PCF_ResetData:
+            BCF PCF_SDA_PortMem,_PCF_SDA_BIT
+            MOVF    PCF_SDA_PortMem,w
+            MOVWF   PCF_SDA_PORT
+            RETURN
+;--------------------------------------------------------------------
+PCF_SetClock:
+            BSF PCF_SCL_PortMem,_PCF_SCL_BIT
+            MOVF    PCF_SCL_PortMem,w
+            MOVWF   PCF_SCL_PORT
+            GOTO    PCF_Delay
+
+;--------------------------------------------------------------------
+PCF_ResetClock:
+            BCF PCF_SCL_PortMem,_PCF_SCL_BIT
+            MOVF    PCF_SCL_PortMem,w
+            MOVWF   PCF_SCL_PORT
+            GOTO    PCF_Delay
+
+;--------------------------------------------------------------------
+PCF_Delay:
+;#if CLOCK<=D'11059200'
+; 16 clocks to reduce max. frequency to 100KHz
+;#else
+;    ERROR   "Unsupported clock value"
+;#endif
+        GOTO    $+1
+        GOTO    $+1
+        GOTO    $+1
+            GOTO    $+1
+            GOTO    $+1
+            GOTO    $+1
+            RETURN
+
+

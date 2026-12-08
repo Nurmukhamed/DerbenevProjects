@@ -1,0 +1,1463 @@
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  1:59:54         PAGE  1
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00001 ; IR_Grab
+                    00002 ;Date: 26-Sep-1998 00:00 Rev. A
+                    00003 ;----- Project 'Infrared remote control devices pulses grabber' -----
+                    00004 ; F=8MHz
+                    00005 ; Notes:
+                    00006 ; serial communications (transfers to/from PC) work fine.
+                    00007 
+                    00008         TITLE   "Project 'INFRARED Remote Control Grabber'"
+                    00009         LIST P=16F84
+                    00010 
+                    00011         INCLUDE "PicReg.equ"
+                    00074                 list
+                    00012         INCLUDE "Ram.asm"
+                    00001 ;PIC 16F84
+                    00002 ;0C..4F - register file
+                    00003 
+                    00004 ; Variables
+  0000000C          00005 RAMportA                EQU     0Ch     ; Memory register for PortA
+  0000000D          00006 RAMportB                EQU     0Dh     ; Memory register for PortA
+  0000000E          00007 RAMportTemp             EQU     0Eh     ; temp register for WREG, used by Delay5ms,
+                    00008 
+                    00009 ; Used by DisplayGreetings
+  0000000F          00010 Dly_temp                EQU     0fh
+  00000010          00011 Offset1:                EQU     10h
+                    00012 
+  00000011          00013 temp12                  EQU     11h     ; used by RS232_PutChar1
+                    00014 
+                    00015 
+                    00016                 CBLOCK  0x12
+  00000012          00017                         TxReg                   ; Transmit Data Holding/Shift Reg
+  00000013          00018                         RxReg                   ; Rcv Data Holding Reg
+  00000014          00019                         RxTemp
+  00000015          00020                         SerialStatus            ; Txmt & Rev Status/Control Reg
+  00000016          00021                         BitCount
+  00000017          00022                         ExtraBitCount           ; Parity & Stop Bit Count
+  00000018          00023                         SaveWReg                ; temp hold reg of WREG on INT
+  00000019          00024                         SaveStatus              ; temp hold reg of STATUS Reg on INT
+                    00025                 ENDC
+                    00026 
+  0000001A          00027 Flag                    EQU     1ah             ;
+  00000001          00028 _Overflow               EQU     1               ; bit 1
+  00000002          00029 _StoreZeroState         EQU     2               ; bit 2
+  00000003          00030 _StoreHighState         EQU     3               ; bit 3
+  00000004          00031 _DoEverything           EQU     4
+                    00032 
+  0000001B          00033 TimeCounterH            EQU     1bh                     
+  0000001C          00034 TimeCounterL            EQU     1ch
+                    00035 
+                    00036 ;Value1                 EQU     1dh     ; for comparing results
+                    00037 ;Value2                 EQU     1eh
+                    00038 
+  0000001F          00039 Mode                    EQU     1fh
+                    00040 
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  1:59:54         PAGE  2
+Project 'INFRARED Remote Control Grabber'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+  00000020          00041 DelayValue              EQU     20h     ; delay value
+                    00042 
+  00000021          00043 DataBuf                 EQU     21h
+  0000004F          00044 DataBufEnd              EQU     4FH
+                    00045 
+                    00013         INCLUDE "Pins.asm"
+                    00001 ;----------------- Pins descriptions --------------
+                    00002 
+                    00003 ;Port_A
+                    00004 
+  00000006          00005 _SerialPortTX   EQU     Port_B
+  00000000          00006 _TX             EQU     0       ; serial output transmit signal
+                    00007 
+  00000010          00008 _Init_A         EQU     B'00010000'     ; everything's set to Out except RX
+                    00009 
+                    00010 ;Port_B
+                    00011 
+  00000006          00012 Port9           EQU     Port_B
+  00000001          00013 _Speaker        EQU     1       ; out (Speaker)
+  00000002          00014 _GreenLEDon     EQU     2       ; out (Green LED indicator)
+  00000003          00015 _RedLEDon       EQU     3       ; out (Red LED indicator)
+  00000003          00016 _InfraRedData   EQU     3
+                    00017 
+  00000008          00018 _Init_B0        EQU     B'00001000'     ; for Out
+                    00019 
+                    00020 ;**************************************************************************************************
+                    00021 ;                       Pin Assignements
+                    00022 ;**************************************************************************************************
+                    00023 #define RX_MASK 0x10            ; RX pin is connected to RA4, ie. bit 4
+                    00024 #define RX_Pin  Port_A,4        ; RX Pin : RA4
+                    00025 #define RX      RxTemp,4
+                    00026 
+                    00027 #define _txmtProgress   SerialStatus,0
+                    00028 #define _txmtEnable     SerialStatus,1
+                    00029 
+                    00030 #define _rcvProgress    SerialStatus,2
+                    00031 #define _rcvOver        SerialStatus,3
+                    00032 #define _ParityErr      SerialStatus,4
+                    00033 #define _FrameErr       SerialStatus,5
+                    00034 
+                    00035 #define _parityBit      SerialStatus,7
+                    00036 
+                    00037 
+                    00014         INCLUDE "Const.asm"
+                    00001 ;PIC 16F84
+                    00002 ;--------- Constants -------------------
+                    00003 
+                    00004 ;------- Mode values: ------------
+  00000001          00005 _RawCodeLow             EQU     .1      ; Processing low levels of IR signal
+  00000002          00006 _RawCodeHigh            EQU     .2      ; Processing high levels of IR signal
+  00000004          00007 _DoNothing              EQU     .4      ;
+                    00008 
+                    00015 
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  1:59:54         PAGE  3
+Project 'INFRARED Remote Control Grabber'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+  00000000          00016 _ResetVector    set     00h
+  00000004          00017 _IntVector      set     04h
+  00000001          00018 TRUE    equ     1
+  00000000          00019 FALSE   equ     0
+                    00020 
+  00000001          00021 DEBUG_MODE      set     TRUE
+0000                00022         ORG     _ResetVector
+                    00023 
+0000 2805           00024         GOTO    Start
+                    00025 
+0004                00026         ORG     _IntVector
+0004 28DC           00027         goto    Interrupt
+                    00028 
+                    00029 
+                    00030 ;--------------------- Main program ---------------------------------
+0005                00031 Start:
+                    00032 ;--------- Debug -------------------
+                    00033  if (DEBUG_MODE)
+0005                00034 Test:
+0005 20B2           00035         CALL    PowerOnInit
+0006                00036 MainCycle:
+                    00037 
+0006 20A1           00038         CALL    ClearBuffer
+                    00039 
+0007 20EC           00040         CALL    InitSerialPort
+0008 203E           00041         CALL    GetCommand              ; get command from PC
+                    00042 
+0009 20C6           00043         CALL    GreenLEDon
+000A 200D           00044         CALL    GetSignal
+000B 20C9           00045         CALL    GreenLEDoff
+                    00046 
+000C 2806           00047         GOTO    MainCycle
+                    00048 
+                    00049 
+                    00050 ;----------- Read incoming Infrared signal and place results into memory --------
+000D                00051 GetSignal:
+000D 081F           00052         MOVF    Mode,w
+000E 3C04           00053         SUBLW   _DoNothing
+000F 1903           00054         BTFSC   STATUS,Z
+0010 2834           00055         GOTO    ShowData        ; transfer 'clean' data
+                    00056 
+0011 3024           00057         MOVLW   DataBuf+3
+0012 0084           00058         MOVWF   FSR
+                    00059 
+0013                00060 WaitForData:
+0013 1986           00061         BTFSC   Port_B,_InfraRedData
+0014 2813           00062         GOTO    WaitForData
+                    00063 
+0015                00064 CollectionNotFinished:
+0015 109A           00065         BCF     Flag,_Overflow
+0016 2086           00066         CALL    CountZeroState
+0017 081C           00067         MOVF    TimeCounterL,w
+                    00068 
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  1:59:54         PAGE  4
+Project 'INFRARED Remote Control Grabber'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0018 1C9A           00069         BTFSS   Flag,_Overflow
+0019 281E           00070         GOTO    C1
+                    00071 ; if overflow
+001A 1E1A           00072         BTFSS   Flag,_DoEverything
+001B 2834           00073         GOTO    ShowData
+001C 30FF           00074         MOVLW   0FFh
+001D 009C           00075         MOVWF   TimeCounterL
+                    00076 
+001E                00077 C1:
+001E 081F           00078         MOVF    Mode,w
+001F 3C01           00079         SUBLW   _RawCodeLow
+0020 1903           00080         BTFSC   STATUS,Z
+0021 20AB           00081         CALL    StoreData
+                    00082 
+0022 109A           00083         BCF     Flag,_Overflow
+0023 208C           00084         CALL    CountHighState
+0024 081C           00085         MOVF    TimeCounterL,w
+                    00086 
+0025 1C9A           00087         BTFSS   Flag,_Overflow
+0026 282B           00088         GOTO    C2
+                    00089 ; if overflow
+0027 1E1A           00090         BTFSS   Flag,_DoEverything
+0028 2834           00091         GOTO    ShowData
+0029 30FF           00092         MOVLW   0FFh
+002A 009C           00093         MOVWF   TimeCounterL
+                    00094 
+002B                00095 C2:
+002B 081F           00096         MOVF    Mode,w
+002C 3C02           00097         SUBLW   _RawCodeHigh
+002D 1903           00098         BTFSC   STATUS,Z
+002E 20AB           00099         CALL    StoreData
+002F 2830           00100         GOTO    Continue
+                    00101 
+0030                00102 Continue:
+0030 0804           00103         MOVF    FSR,w
+0031 3C50           00104         SUBLW   DataBufEnd+1
+0032 1803           00105         BTFSC   STATUS,C
+0033 2815           00106         GOTO    CollectionNotFinished
+                    00107 
+0034                00108 ShowData:
+0034 3021           00109         MOVLW   DataBuf
+0035 0084           00110         MOVWF   FSR
+0036                00111 NotFinished:
+0036 0800           00112         MOVF    INDF0,w
+0037 20F8           00113         CALL    RS232_PutChar1
+0038 0A84           00114         INCF    FSR,f
+0039 0804           00115         MOVF    FSR,w
+003A 3C50           00116         SUBLW   DataBufEnd+1
+003B 1D03           00117         BTFSS   STATUS,Z
+003C 2836           00118         GOTO    NotFinished
+003D 0008           00119         RETURN
+                    00120 
+                    00121 ;-------------- Get a command from PC ---------------
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  1:59:54         PAGE  5
+Project 'INFRARED Remote Control Grabber'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+003E                00122 GetCommand:
+003E                00123 WaitForFirstByte:
+003E 1815           00124         btfsc   _txmtProgress           ;
+003F 283E           00125         GOTO    $-1
+0040 1995           00126         btfsc   _rcvOver                ; _rcvOver Gets Cleared when a Byte Is Received (in RxReg)
+0041 2840           00127         GOTO    $-1
+0042 2133           00128         call    GetChar                 ; wait for a byte reception
+0043 1995           00129         btfsc   _rcvOver                ; _rcvOver Gets Cleared when a Byte Is Received (in RxReg)
+0044 2843           00130         GOTO    $-1
+0045 1A95           00131         BTFSC   _FrameErr
+0046 286D           00132         GOTO    RxError
+0047 0813           00133         MOVF    RxReg,w
+0048 00A1           00134         MOVWF   DataBuf+0       ; First received byte
+                    00135 
+0049                00136 WaitForSecondByte:
+0049 1815           00137         btfsc   _txmtProgress           ;
+004A 2849           00138         GOTO    $-1
+004B 1995           00139         btfsc   _rcvOver                ; _rcvOver Gets Cleared when a Byte Is Received (in RxReg)
+004C 284B           00140         GOTO    $-1
+004D 2133           00141         call    GetChar                 ; wait for a byte reception
+004E 1995           00142         btfsc   _rcvOver                ; _rcvOver Gets Cleared when a Byte Is Received (in RxReg)
+004F 284E           00143         GOTO    $-1
+0050 1A95           00144         BTFSC   _FrameErr
+0051 286D           00145         GOTO    RxError
+0052 0813           00146         MOVF    RxReg,w
+0053 00A2           00147         MOVWF   DataBuf+1       ; Second received byte
+                    00148 
+0054 1815           00149         btfsc   _txmtProgress           ;
+0055 2854           00150         GOTO    $-1
+0056 1995           00151         btfsc   _rcvOver                ; _rcvOver Gets Cleared when a Byte Is Received (in RxReg)
+0057 2856           00152         GOTO    $-1
+0058 2133           00153         call    GetChar                 ; wait for a byte reception
+0059 1995           00154         btfsc   _rcvOver                ; _rcvOver Gets Cleared when a Byte Is Received (in RxReg)
+005A 2859           00155         GOTO    $-1
+005B 1A95           00156         BTFSC   _FrameErr
+005C 286D           00157         GOTO    RxError
+                    00158 
+005D 0813           00159         MOVF    RxReg,w
+005E 00A0           00160         MOVWF   DelayValue      
+005F 00A3           00161         MOVWF   DataBuf+2       ; Third received byte
+                    00162 
+                    00163 ; check for command
+0060 0821           00164         MOVF    DataBuf+0,w
+0061 3C55           00165         SUBLW   'U'
+0062 1903           00166         BTFSC   STATUS,Z
+0063 2873           00167         GOTO    Check1Passed
+0064 0821           00168         MOVF    DataBuf+0,w
+0065 3C45           00169         SUBLW   'E'
+0066 1903           00170         BTFSC   STATUS,Z
+0067 286B           00171         GOTO    Check1APassed
+0068 3004           00172         MOVLW   _DoNothing
+0069 009F           00173         MOVWF   Mode
+006A 2885           00174         GOTO    GetCommandRet
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  1:59:54         PAGE  6
+Project 'INFRARED Remote Control Grabber'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+006B                00175 Check1APassed:
+006B 161A           00176         BSF     Flag,_DoEverything
+006C 2874           00177         GOTO    CHK1
+006D                00178 RxError:
+006D 20C6           00179         CALL    GreenLEDon
+006E 30FF           00180         MOVLW   .255
+006F 00A0           00181         MOVWF   DelayValue
+0070 209B           00182         CALL    Dly
+0071 20C9           00183         CALL    GreenLEDoff
+0072 283E           00184         GOTO    WaitForFirstByte
+0073                00185 Check1Passed:
+0073 121A           00186         BCF     Flag,_DoEverything
+0074                00187 CHK1:
+0074 0822           00188         MOVF    DataBuf+1,w
+0075 3C4C           00189         SUBLW   'L'
+0076 1D03           00190         BTFSS   STATUS,Z
+0077 287B           00191         GOTO    NotD
+0078 3001           00192         MOVLW   _RawCodeLow
+0079 009F           00193         MOVWF   Mode
+007A 2885           00194         GOTO    Check2Passed
+007B                00195 NotD:
+007B 0822           00196         MOVF    DataBuf+1,w
+007C 3C48           00197         SUBLW   'H'
+007D 1D03           00198         BTFSS   STATUS,Z
+007E 2882           00199         GOTO    NotU
+007F 3002           00200         MOVLW   _RawCodeHigh
+0080 009F           00201         MOVWF   Mode
+0081 2885           00202         GOTO    Check2Passed
+0082                00203 NotU:
+0082 3004           00204         MOVLW   _DoNothing
+0083 009F           00205         MOVWF   Mode
+0084 2885           00206         GOTO    GetCommandRet
+0085                00207 Check2Passed:
+                    00208 
+0085                00209 GetCommandRet:
+0085 0008           00210         RETURN
+                    00211 
+0086                00212 CountZeroState:
+0086 2092           00213         CALL    ResetCounter
+0087                00214 WaitForData0:
+0087 1986           00215         BTFSC   Port_B,_InfraRedData
+0088 288B           00216         GOTO    WaitForData1x
+0089 2095           00217         CALL    IncCounter
+008A 2887           00218         GOTO    WaitForData0
+008B                00219 WaitForData1x:
+008B 0008           00220         RETURN
+                    00221 
+008C                00222 CountHighState:
+008C 2092           00223         CALL    ResetCounter
+008D                00224 WaitForData0H:
+008D 1D86           00225         BTFSS   Port_B,_InfraRedData
+008E 2891           00226         GOTO    WaitForData1Hx
+008F 2095           00227         CALL    IncCounter
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  1:59:54         PAGE  7
+Project 'INFRARED Remote Control Grabber'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0090 288D           00228         GOTO    WaitForData0H
+0091                00229 WaitForData1Hx:
+0091 0008           00230         RETURN
+                    00231 
+0092                00232 ResetCounter:
+0092 019B           00233         CLRF    TimeCounterH
+0093 019C           00234         CLRF    TimeCounterL
+0094 0008           00235         RETURN
+                    00236 
+0095                00237 IncCounter:
+0095 209B           00238         CALL    Dly
+0096 0A9C           00239         INCF    TimeCounterL,f
+0097 1D03           00240         BTFSS   STATUS,Z
+0098 0008           00241         RETURN
+                    00242 ;       INCF    TimeCounterH,f
+                    00243 ;       BTFSS   STATUS,Z
+                    00244 ;       RETURN
+0099 149A           00245         BSF     Flag,_Overflow
+009A 0008           00246         RETURN  
+                    00247 
+009B                00248 Dly:
+009B 0820           00249         MOVF    DelayValue,w    ;       MOVLW   .8
+009C 008F           00250         MOVWF   Dly_temp
+009D                00251 Dl:
+009D 038F           00252         DECF    Dly_temp,f
+009E 1D03           00253         BTFSS   STATUS,Z
+009F 289D           00254         GOTO    Dl
+00A0 0008           00255         RETURN
+                    00256 
+                    00257 ;--------------------- Clear Data Area ---------------------
+00A1                00258 ClearBuffer:
+00A1 3021           00259         MOVLW   DataBuf
+00A2 0084           00260         MOVWF   FSR
+00A3                00261 Clrb0:
+00A3 30FE           00262         MOVLW   0feh
+00A4 0080           00263         MOVWF   INDF0
+00A5 0A84           00264         INCF    FSR,f
+00A6 0804           00265         MOVF    FSR,w
+00A7 3C50           00266         SUBLW   DataBufEnd+1
+00A8 1D03           00267         BTFSS   STATUS,Z
+00A9 28A3           00268         GOTO    Clrb0
+00AA 0008           00269         RETURN
+                    00270 
+00AB                00271 StoreData:
+                    00272 ;       MOVF    TimeCounterH,w
+                    00273 ;       MOVWF   INDF0
+                    00274 ;       INCF    FSR,f
+00AB 081C           00275         MOVF    TimeCounterL,w
+00AC 0080           00276         MOVWF   INDF0
+00AD 0A84           00277         INCF    FSR,f
+00AE 0008           00278         RETURN
+                    00279 
+                    00280 ;-------- End of debug section -------
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  1:59:54         PAGE  8
+Project 'INFRARED Remote Control Grabber'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00281  endif
+00AF 20B2           00282         CALL    PowerOnInit
+                    00283 ;       CALL    SelfTest
+                    00284 
+00B0                00285 Begin:
+00B0 20CC           00286         CALL    GreenLEDtoggle
+                    00287 
+00B1 28B0           00288         GOTO    Begin
+                    00289 
+                    00290 
+                    00291 
+                    00292 ;----------------- Initialization on power-on -------------------
+00B2                00293 PowerOnInit:
+                    00294 ;Set Bank 0 (00h-7fh)
+00B2 1303           00295                 BCF     STATUS,RP1
+00B3 1283           00296                 BCF     STATUS,RP0
+                    00297 
+                    00298 ;Set Bank 1 (80h -ffh)
+00B4 1683           00299                 BSF     STATUS,RP0
+00B5 3010           00300                 MOVLW   _Init_A
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+00B6 0085           00301                 MOVWF   TRISA           ;Set data direction for Port_A
+00B7 3008           00302                 MOVLW   _Init_B0
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+00B8 0086           00303                 MOVWF   TRISB           ;Set data direction for Port_B
+00B9 1283           00304                 BCF     STATUS,RP0
+00BA 018C           00305                 CLRF    RAMportA
+00BB 018D           00306                 CLRF    RAMportB
+00BC 140D           00307                 BSF     RAMportB,_TX    ; init TX
+00BD 20D2           00308                 CALL    UpdatePortA
+00BE 20D7           00309                 CALL    UpdatePortB
+00BF 0008           00310                 RETURN
+                    00311 
+                    00312 ;--------------------------------------------------------------------           
+00C0                00313 RedLEDon:
+00C0 158D           00314                 BSF     RAMportB,_RedLEDon      ; light red LED on
+00C1 20D7           00315                 CALL    UpdatePortB
+00C2 0008           00316                 RETURN
+                    00317 
+                    00318 ;----------------------------------------------------------------------
+00C3                00319 RedLEDoff:
+00C3 118D           00320                 BCF     RAMportB,_RedLEDon      ; light red LED off
+00C4 20D7           00321                 CALL    UpdatePortB
+00C5 0008           00322                 RETURN
+                    00323 
+                    00324 ;--------------------------------------------------------------------           
+00C6                00325 GreenLEDon:
+00C6 150D           00326                 BSF     RAMportB,_GreenLEDon    ; green LED on
+00C7 20D7           00327                 CALL    UpdatePortB
+00C8 0008           00328                 RETURN
+                    00329 
+                    00330 ;----------------------------------------------------------------------
+00C9                00331 GreenLEDoff:
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  1:59:54         PAGE  9
+Project 'INFRARED Remote Control Grabber'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00C9 110D           00332                 BCF     RAMportB,_GreenLEDon    ; green LED off
+00CA 20D7           00333                 CALL    UpdatePortB
+00CB 0008           00334                 RETURN
+                    00335 
+                    00336 ;----------------------------------------------------------------------
+00CC                00337 GreenLEDtoggle:
+00CC 1D0D           00338                 BTFSS   RAMportB,_GreenLEDon
+00CD 28D0           00339                 GOTO    GreenLEDset
+00CE 20C9           00340                 CALL    GreenLEDoff
+00CF 28D1           00341                 GOTO    GLT1
+00D0                00342 GreenLEDset:
+00D0 20C6           00343                 CALL    GreenLEDon
+00D1                00344 GLT1:
+00D1 0008           00345                 RETURN
+                    00346 
+                    00347 
+                    00348 ;-------------- Update port A using memory mirror copy ------------
+00D2                00349 UpdatePortA:
+00D2 008E           00350                 MOVWF   RAMportTemp
+00D3 080C           00351                 MOVF    RAMportA,w
+00D4 0085           00352                 MOVWF   Port_A
+00D5 080E           00353                 MOVF    RAMportTemp,w
+00D6 0008           00354                 RETURN
+                    00355 
+                    00356 ;-------------- Update port B using memory mirror copy ------------
+00D7                00357 UpdatePortB:
+00D7 008E           00358                 MOVWF   RAMportTemp
+00D8 080D           00359                 MOVF    RAMportB,w
+00D9 0086           00360                 MOVWF   Port_B
+00DA 080E           00361                 MOVF    RAMportTemp,w
+00DB 0008           00362                 RETURN
+                    00363 
+                    00364 ;-----------------------------------------------------------------------------
+                    00365 ; Serial data format:
+                    00366 ;  01234567
+                    00367 ; 0xxxxxxxx1
+                    00368 ; 0-Start bit (log 0=+12V)
+                    00369 ; 1-Stop bit (log 1=-12V)
+                    00370 
+                    00371 ;----------------------------- Serial port routines --------------------------
+                    00372 ;- Derived from AN555 
+                    00373 ;       TITLE           "RS232 Communications : Half Duplex : PIC16C8x"
+                    00374 ;       SUBTITLE        "Software Implementation : Interrupt Driven"
+                    00375 ;  Description :
+                    00376 ;               Half Duplex RS-232 Mode Is implemented in Software.
+                    00377 ;               Both Reception & Transmission are Interrupt driven
+                    00378 ;               Only 1 peripheral (RTCC) used for both transmission & reception
+                    00379 ;               RTCC is used for both timing generation (for bit transmission & bit polling)
+                    00380 ;               and Start Bit Detection in reception mode.
+                    00381 ;               This is explained in more detail in the Interrupt Subroutine.
+                    00382 ;               Programmable Baud Rate (speed depnding on Input Clock Freq.), programmable
+                    00383 ;               #of bits, Parity enable/disable, odd/even parity is implemented.
+                    00384 ;                       Parity & Framing errors are detected on Reception
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  1:59:54         PAGE 10
+Project 'INFRARED Remote Control Grabber'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00385 ;
+                    00386 ;                               RS-232 Parameters
+                    00387 ;
+                    00388 ;The RS-232 Parameters are defined as shown below:
+                    00389 ;
+                    00390 ;               _ClkIn          :       Input Clock Frequency of the processor
+                    00391 ;                                       (NOTE : RC Clock Mode Is Not Suggested due to wide variations)
+                    00392 ;               _BaudRate       :       Desired Baud Rate. Any valid value can be used.
+                    00393 ;                                       The highest Baud Rate achievable depends on Input Clock Freq.
+                    00394 ;                                       300 to 4800 Baud was tested using 4 Mhz Input Clock
+                    00395 ;                                       300 to 19200 Baud was tested using 10 Mhz Input Clock
+                    00396 ;                                       Higher rates can be obtained using higher Input Clock Frequencies.
+                    00397 ;                                       Once the _BaudRate & _ClkIn are specified the program
+                    00398 ;                                       automatically selectes all the appropiate timings
+                    00399 ;               _DataBits       :       Can specify 1 to 8 Bits.
+                    00400 ;               _StopBits       :       Limited to 1 Stop Bit. Must set it to 1.
+                    00401 ;               _PARITY_ENABLE  :       Parity Enable Flag. Set it to TRUE or FALSE. If PARITY
+                    00402 ;                                       is used, then set it to TRUE, else FALSE. See "_ODD_PARITY" flag
+                    00403 ;                                       description below
+                    00404 ;               _ODD_PARITY     :       Set it to TRUE or FALSE. If TRUE, then ODD PARITY is used, else
+                    00405 ;                                       EVEN Parity Scheme is used.
+                    00406 ;                                       This Flag is ignored if _PARITY_ENABLE is set to FALSE.
+                    00407 ;                
+                    00408 ;
+                    00409 ;  Usage :
+                    00410 ;               An example is given in the main program on how to Receive & Transmit Data
+                    00411 ;               In the example, the processor waits until a command is received. The command is interprete
+                          d
+                    00412 ;               as the A/D Channel Number of PIC16C71. Upon reception of a command, the desired A/D channe
+                          l
+                    00413 ;               is selected and after A/D conversion, the 8 Bit A/D data is transmitted back to the Host.
+                    00414 ;
+                    00415 ;                       The RS-232 Control/Status Reg's bits are explained below :
+                    00416 ;
+                    00417 ;       "SerialStatus"          : RS-232 Status/Control Register
+                    00418 ;
+                    00419 ;       Bit 0   :       _txmtProgress   (1 if transmission in progress, 0 if transmission is complete)
+                    00420 ;                                       After a byte is transmitted by calling "PutChar" function, the
+                    00421 ;                                       user's code can poll this bit to check if transmission is complete
+                          .
+                    00422 ;                                       This bit is reset after the STOP bit has been transmitted
+                    00423 ;       Bit 1   :       _txmtEnable     Set this bit to 1 on initialization to enable transmission.
+                    00424 ;                                       This bit can be used to Abort a transmission while the transmitter
+                    00425 ;                                       is in progress (i.e when _txmtProgress = 1)
+                    00426 ;       Bit 2   :       _rcvProgress    Indicates that the receiver is in middle of reception.It is reset 
+                          when
+                    00427 ;                                       a byte is received.
+                    00428 ;       Bit 3   :       _rcvOver        This bit indicates the completion of Reception of a Byte. The user
+                          's
+                    00429 ;                                       code can poll this bit after calling "GetChar" function. Once "Get
+                          Char"
+                    00430 ;                                       function is called, this bit is 1 and is set to 0 after reception 
+                          of
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  1:59:54         PAGE 11
+Project 'INFRARED Remote Control Grabber'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00431 ;                                       a complete byte (parity bit if enabled & stop bit)
+                    00432 ;       Bit 4   :       _ParityErr      A 1 indicates Parity Error on Reception (for both even & odd parit
+                          y) 
+                    00433 ;       Bit 5   :       _FrameErr       A 1 indicates Framing Error On Reception
+                    00434 ;
+                    00435 ;       Bit 6   :       _unused_        Unimplemented Bit
+                    00436 ;
+                    00437 ;       Bit 7   :       _parityBit      The 9 th bit of transmission or reception (status of PARITY bit
+                    00438 ;                                       if parity is enabled)
+                    00439 ;
+                    00440 ;       To Transmit A Byte Of Data :
+                    00441 ;                       1) Make sure _txmtProgress & _rcvOver bits are cleared
+                    00442 ;                       2) Load TxReg with data to be transmitted
+                    00443 ;                       3) CALL  PutChar function                   
+                    00444 ;
+                    00445 ;       To Receive A Byte Of Data :
+                    00446 ;                       1) Make sure _txmtProgress & _rcvOver bits are cleared
+                    00447 ;                       2) CALL GetChar function
+                    00448 ;                       3) The received Byte is in TxReg after _rcvOver bit is cleared
+                    00449 ;
+                    00450 ;
+                    00451 ;
+                    00452 ;       Program:          RS232.ASM 
+                    00453 ;       Revision Date:   
+                    00454 ;                         May 17,1994 Scott Fink    (Rev 2)
+                    00455 ;                                       Corrected 7 bit and parity operation, corrected stop bit generatio
+                          n, corrected
+                    00456 ;                                       receive prescaler settings.  Protected against inadvertant WDT res
+                          et.
+                    00457 ;                         1-16-97      Compatibility with MPASMWIN 1.40
+                    00458 
+                    00459 ;                       July-26-1998    Deleted RTS/CTS functionality
+                    00460 
+                    00461 ;*********************************************************************************************************
+                    00462 ;                               Setup RS-232 Parameters
+                    00463 ;*********************************************************************************************************
+                    00464 
+  007A1200          00465 _ClkIn          equ     .8000000         ; Input Clock Frequency is 4 Mhz
+  00000960          00466 _BaudRate       set     .2400            ; Baud Rate (bits per second) is
+                    00467 ; .2400 is maximum for .3580000Hz resonator
+                    00468 
+  00000008          00469 _DataBits       set     .8               ; 8 bit data, can be 1 to 8
+  00000001          00470 _StopBits       set     .1               ; 1 Stop Bit, 2 Stop Bits is not implemented
+                    00471 
+                    00472 #define _PARITY_ENABLE  FALSE           ; NO Parity
+                    00473 #define _ODD_PARITY     FALSE           ; EVEN Parity, if Parity enabled
+                    00474 
+                    00475 ;*****************************************************************************************
+                    00476 ;                               RS-232 Header File
+                    00477 ;   PIC16C6X/7X/8X
+                    00478 ;*****************************************************************************************
+                    00479 
+  001E8480          00480 _ClkOut         equ     (_ClkIn >> 2)           ; Instruction Cycle Freq = CLKIN/4 
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  1:59:54         PAGE 12
+Project 'INFRARED Remote Control Grabber'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00481 ;
+                    00482 
+  00000341          00483 _CyclesPerBit   set     (_ClkOut/_BaudRate)
+  00000003          00484 _tempCompute    set     (_CyclesPerBit >> 8)
+                    00485 ;
+                    00486 ;*****************************************************************************************
+                    00487 ;               Auto Generation Of Prescaler & Rtcc Values
+                    00488 ;   Computed during Assembly Time
+                    00489 ;*****************************************************************************************
+                    00490 
+                    00491 ;  At first set Default values for RtccPrescale & RtccPreLoad
+                    00492 ;
+  00000000          00493 RtccPrescale    set     0
+  00000341          00494 RtccPreLoad     set     _CyclesPerBit
+  00000000          00495 UsePrescale     set     FALSE
+                    00496 
+                    00497  if (_tempCompute >= 1)
+  00000000          00498 RtccPrescale    set     0
+  000001A0          00499 RtccPreLoad     set     (_CyclesPerBit >> 1)
+                    00500 
+  00000001          00501 UsePrescale     set     TRUE
+                    00502  endif
+                    00503 
+                    00504  if (_tempCompute >= .2)
+  00000001          00505 RtccPrescale    set     1
+  000000D0          00506 RtccPreLoad     set     (_CyclesPerBit >> 2)
+                    00507  endif
+                    00508 
+                    00509  if (_tempCompute >= .4)
+                    00510 RtccPrescale    set     2
+                    00511 RtccPreLoad     set     (_CyclesPerBit >> 3)
+                    00512  endif
+                    00513 
+                    00514  if (_tempCompute >= .8)
+                    00515 RtccPrescale    set     3
+                    00516 RtccPreLoad     set     (_CyclesPerBit >> 4)
+                    00517  endif
+                    00518 
+                    00519 
+                    00520  if (_tempCompute >= .16)
+                    00521 RtccPrescale    set     4
+                    00522 RtccPreLoad     set     (_CyclesPerBit >> 5)
+                    00523  endif
+                    00524 
+                    00525 
+                    00526  if (_tempCompute >= .32)
+                    00527 RtccPrescale    set     5
+                    00528 RtccPreLoad     set     (_CyclesPerBit >> 6)
+                    00529  endif
+                    00530 
+                    00531  
+                    00532  if (_tempCompute >= .64)
+                    00533 RtccPrescale    set     6
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  1:59:54         PAGE 13
+Project 'INFRARED Remote Control Grabber'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00534 RtccPreLoad     set     (_CyclesPerBit >> 7)
+                    00535  endif
+                    00536 
+                    00537 
+                    00538  if   (_tempCompute >= .128)
+                    00539 RtccPrescale    set     7
+                    00540 RtccPreLoad     set     (_CyclesPerBit >> 8)
+                    00541  endif
+                    00542 
+                    00543 ;
+                    00544      if( (RtccPrescale == 0) && (RtccPreLoad < .60))
+                    00545                 messg   "Warning : Baud Rate May Be Too High For This Input Clock"
+                    00546      endif
+                    00547 ;
+                    00548 ; Compute RTCC & Presclaer Values For 1.5 Times the Baud Rate for Start Bit Detection
+                    00549 ;
+                    00550 
+  000004E1          00551 _SBitCycles     set     (_ClkOut/_BaudRate) + ((_ClkOut/2)/_BaudRate)
+  00000004          00552 _tempCompute    set     (_SBitCycles >> 8)
+                    00553 
+  00000008          00554 _BIT1_INIT      set     08
+  00000000          00555 SBitPrescale    set     0
+  000004E1          00556 SBitRtccLoad    set     _SBitCycles
+                    00557 
+                    00558 
+                    00559  if (_tempCompute >= 1)
+  00000000          00560 SBitPrescale    set     0
+  00000270          00561 SBitRtccLoad    set     (_SBitCycles >> 1)
+  00000000          00562 _BIT1_INIT      set     0
+                    00563  endif
+                    00564 
+                    00565  if (_tempCompute >= 2)
+  00000001          00566 SBitPrescale    set     1
+  00000138          00567 SBitRtccLoad    set     (_SBitCycles >> 2)
+                    00568  endif
+                    00569 
+                    00570  if (_tempCompute >= 4)
+  00000002          00571 SBitPrescale    set     2
+  0000009C          00572 SBitRtccLoad    set     (_SBitCycles >> 3)
+                    00573  endif
+                    00574 
+                    00575  if (_tempCompute >= 8)
+                    00576 SBitPrescale    set     3
+                    00577 SBitRtccLoad    set     (_SBitCycles >> 4)
+                    00578  endif
+                    00579 
+                    00580 
+                    00581  if (_tempCompute >= .16)
+                    00582 SBitPrescale    set     4
+                    00583 SBitRtccLoad    set     (_SBitCycles >> 5)
+                    00584  endif
+                    00585 
+                    00586 
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  1:59:54         PAGE 14
+Project 'INFRARED Remote Control Grabber'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00587  if (_tempCompute >= .32)
+                    00588 SBitPrescale    set     5
+                    00589 SBitRtccLoad    set     (_SBitCycles >> 6)
+                    00590  endif
+                    00591 
+                    00592 
+                    00593  if (_tempCompute >= .64)
+                    00594 SBitPrescale    set     6
+                    00595 SBitRtccLoad    set     (_SBitCycles >> 7)
+                    00596  endif
+                    00597 
+                    00598 
+                    00599  if   (_tempCompute >= .128)
+                    00600 SBitPrescale    set     7
+                    00601 SBitRtccLoad    set     (_SBitCycles >> 8)
+                    00602  endif
+                    00603 
+                    00604     
+                    00605 
+                    00606 ;
+                    00607 ;*****************************************************************************************
+                    00608 ;
+                    00609 #define _Cycle_Offset1  .24                     ;account for interrupt latency, call time
+                    00610 
+                    00611 LOAD_RTCC       MACRO   Mode, K, Prescale
+                    00612 
+                    00613     if(UsePrescale == 0 && Mode == 0)
+                    00614         movlw   -K + _Cycle_Offset1
+                    00615     else
+                    00616         movlw   -K + (_Cycle_Offset1 >> (Prescale+1))  ; Re Load RTCC init value + INT Latency Offset
+                    00617     endif
+                    00618         movwf   TMR0            ; Note that Prescaler is cleared when RTCC is written
+                    00619 
+                    00620                 ENDM
+                    00621 ;*****************************************************************************************
+                    00622 
+                    00623 ;***************************************************************************************************
+                    00624 
+  00000038          00625 _OPTION_SBIT    set     0x38            ; Increment on Ext Clock (falling edge), for START Bit Detect
+                    00626 
+                    00627   if UsePrescale
+  00000000          00628 _OPTION_INIT    set     0x00            ; Prescaler is used depending on Input Clock & Baud Rate
+                    00629   else
+                    00630 _OPTION_INIT    set     0x0F
+                    00631   endif
+                    00632 
+                    00633 ;*********************************************************************************************************
+                    00634 ;                               RS-232 Routines
+                    00635 ;;********************************************************************************************************
+                          *
+                    00636 ;                               Interrupt Service Routine
+                    00637 ;
+                    00638 ; Only RTCC Inturrupt Is used. RTCC Inturrupt is used as timing for Serial Port Receive & Transmit
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  1:59:54         PAGE 15
+Project 'INFRARED Remote Control Grabber'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00639 ; Since RS-232 is implemented only as a Half Duplex System, The RTCC is shared by both Receive &
+                    00640 ; Transmit Modules.
+                    00641 ;       Transmission :
+                    00642 ;                       RTCC is setup for Internal Clock increments and interrupt is generated when
+                    00643 ;                       RTCC overflows. Prescaler is assigned, depending on The INPUT CLOCK & the
+                    00644 ;                       desired BAUD RATE.
+                    00645 ;       Reception :
+                    00646 ;                       When put in receive mode, RTCC is setup for external clock mode (FALLING EDGE)
+                    00647 ;                       and preloaded with 0xFF. When a Falling Edge is detected on RTCC Pin, RTCC 
+                    00648 ;                       rolls over and an Interrupt is generated (thus Start Bit Detect). Once the start
+                    00649 ;                       bit is detected, RTCC is changed to INTERNAL CLOCK mode and RTCC is preloaded
+                    00650 ;                       with a certain value for regular timing interrupts to Poll RTCC Pin (i.e RX pin). 
+                    00651 ;
+                    00652 ;*********************************************************************************************************
+                    00653 
+00DC                00654 Interrupt:
+00DC 1D0B           00655         btfss   INTCON,RTI_Flag
+00DD 0009           00656         retfie                          ; other interrupt, simply return & enable GIE
+                    00657 ;
+                    00658 ; Save Status On INT : WREG & STATUS Regs
+                    00659 ;
+00DE 0098           00660         movwf   SaveWReg
+00DF 0E03           00661         swapf   STATUS,W               ; affects no STATUS bits : Only way OUT to save STATUS Reg ?????
+00E0 0099           00662         movwf   SaveStatus
+                    00663 ;
+00E1 1815           00664         btfsc   _txmtProgress
+00E2 28FF           00665         goto    _TxmtNextBit            ; Txmt Next Bit
+00E3 1915           00666         btfsc   _rcvProgress
+00E4 2967           00667         goto    _RcvNextBit             ; Receive Next Bit
+00E5 294F           00668         goto    _SBitDetected           ; Must be start Bit     
+                    00669 ;
+00E6                00670 RestoreIntStatus:
+00E6 0E19           00671         swapf   SaveStatus,W
+00E7 0083           00672         movwf   STATUS                 ; restore STATUS Reg
+00E8 0E98           00673         swapf   SaveWReg, F             ; save WREG
+00E9 0E18           00674         swapf   SaveWReg,W              ; restore WREG
+00EA 110B           00675         bcf     INTCON,RTI_Flag
+00EB 0009           00676         retfie
+                    00677 ;
+                    00678 ;*********************************************************************************************************
+                    00679 ;  
+                    00680 ;  
+                    00681 ;
+                    00682 ; Configure TX Pin as output, make sure TX Pin Comes up in high state on Reset
+                    00683 ; Configure, RX_Pin (RTCC pin) as Input, which is used to poll data on reception
+                    00684 ;
+                    00685 ;  Program Memory :     9 locations
+                    00686 ;  Cycles         :     10
+                    00687 ;*********************************************************************************************************
+                    00688                                                 
+00EC                00689 InitSerialPort:
+00EC 0195           00690         clrf    SerialStatus
+00ED 0008           00691         return
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  1:59:54         PAGE 16
+Project 'INFRARED Remote Control Grabber'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00692 ;
+                    00693 ;*********************************************************************************************************
+                    00694 
+                    00695 ;*********************************************************************************************************
+                    00696 ;                               PutChar Function
+                    00697 ;
+                    00698 ;       Function to transmit A Byte Of Data
+                    00699 ;       Before calling this routine, load the Byte to be transmitted into TxReg
+                    00700 ;       Make sure _txmtProgress & _rcvOver bits (in Status Reg) are cleared before
+                    00701 ;       calling this routine
+                    00702 ;
+                    00703 ;  Program Memory :     6 locations (10 locations if PARITY is Used)
+                    00704 ;  Cycles         :     8 (13 if PARITY is Used)
+                    00705 ;
+                    00706 ;*********************************************************************************************************
+00EE                00707 RS232_PutChar:
+00EE 1495           00708         bsf     _txmtEnable                     ; enable transmission
+00EF 1415           00709         bsf     _txmtProgress
+                    00710 
+00F0 3009           00711         movlw   _DataBits+1
+00F1 0096           00712         movwf   BitCount
+00F2 3001           00713         movlw   1
+00F3 0097           00714         movwf   ExtraBitCount   
+                    00715 
+00F4 0396           00716         decf    BitCount,f
+                    00717 
+00F5 211E           00718         call    _TxmtStartBit
+00F6 168B           00719         bsf     INTCON,RTI_En                           ; Enable RTCC Overflow INT
+00F7 0009           00720         retfie                                  ; return with _GIE Bit Set
+                    00721 
+00F8                00722 RS232_PutChar1:
+00F8 0091           00723         MOVWF   temp12
+00F9 0092           00724         movwf   TxReg
+00FA 20EE           00725         call    RS232_PutChar
+00FB 1815           00726         btfsc   _txmtProgress
+00FC 28FB           00727         goto    $-1                     ; Loop Until Transmission Over, User Can Perform Other Jobs
+00FD 0811           00728         MOVF    temp12,w
+00FE 0008           00729         RETURN
+                    00730 ;
+                    00731 ;*********************************************************************************************************
+                    00732 ;                       Internal Subroutine
+                    00733 ; entered from Interrupt Service Routine when Start Bit Is detected.
+                    00734 ;
+                    00735 ;  Program Memory :   30 locations  (38 locations if PARITY is used)
+                    00736 ;  Cycles         :   15 Worst Case
+                    00737 ;
+                    00738 ;*********************************************************************************************************
+                    00739 
+00FF                00740 _TxmtNextBit:
+00FF 1283           00741         bcf     STATUS,RP0
+                    00742         LOAD_RTCC  0,RtccPreLoad, RtccPrescale  ; Macro to reload RTCC
+                        M 
+                        M     if(UsePrescale == 0 && 0    == 0)
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  1:59:54         PAGE 17
+Project 'INFRARED Remote Control Grabber'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                        M         movlw   -RtccPreLoad + _Cycle_Offset1
+                        M     else
+0100 3036               M         movlw   -RtccPreLoad + (_Cycle_Offset1 >> (RtccPrescale+1)) ; Re Load RTCC init value + INT Latenc
+                          y Offset
+                        M     endif
+0101 0081               M         movwf   TMR0            ; Note that Prescaler is cleared when RTCC is written
+                        M 
+                    00743 
+0102 0896           00744         movf    BitCount, F                     ;done with data xmission?
+0103 1903           00745         btfsc   STATUS,Z
+0104 2907           00746         goto    _ParityOrStop                   ;yes, do parity or stop bit
+                    00747 
+0105 0396           00748         decf    BitCount, F
+0106 290E           00749         goto    _NextTxmtBit                    ;no, send another
+                    00750 
+0107                00751 _ParityOrStop:
+0107 0897           00752         movf    ExtraBitCount,f                 ;check if sending stop bit
+0108 1903           00753         btfsc   STATUS,Z
+0109 2919           00754         goto    DoneTxmt
+010A 0397           00755         decf    ExtraBitCount,f
+                    00756 
+010B                00757 _StopBit:
+010B 140D           00758         bsf     RAMportB,_TX                            ; STOP Bit is High
+010C 20D7           00759         CALL    UpdatePortB
+010D 28E6           00760         goto    RestoreIntStatus
+                    00761 ;       goto    DoneTxmt
+                    00762 
+010E                00763 _NextTxmtBit:
+010E 1403           00764         bsf     STATUS,C
+010F 0C92           00765         rrf     TxReg, F
+0110 1C03           00766         btfss   STATUS,C
+0111 100D           00767         bcf     RAMportB,_TX
+0112 20D7           00768         CALL    UpdatePortB
+0113 1803           00769         btfsc   STATUS,C
+0114 140D           00770         bsf     RAMportB,_TX
+0115 20D7           00771         CALL    UpdatePortB
+                    00772 
+0116 1C95           00773         btfss   _txmtEnable
+0117 168B           00774         bsf     INTCON,RTI_En                           ; disable further interrupts, Transmission Aborted
+                    00775 
+0118 28E6           00776         goto    RestoreIntStatus
+                    00777 
+0119                00778 DoneTxmt
+0119 140D           00779         bsf     RAMportB,_TX                            ;STOP Bit is High
+011A 20D7           00780         CALL    UpdatePortB
+011B 128B           00781         bcf     INTCON,RTI_En                           ;disable further interrupts
+011C 1015           00782         bcf     _txmtProgress                   ;indicates end of xmission
+011D 28E6           00783         goto    RestoreIntStatus
+                    00784 ;
+                    00785 ;*********************************************************************************************************
+                    00786 ;                       Internal Subroutine
+                    00787 ; entered from Interrupt Service Routine when Start Bit Is detected.
+                    00788 ;
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  1:59:54         PAGE 18
+Project 'INFRARED Remote Control Grabber'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00789 ;  Program Memory :     9 locations
+                    00790 ;  Cycles         :     10
+                    00791 ;
+                    00792 ;*********************************************************************************************************
+011E                00793 _TxmtStartBit:
+011E 1283           00794         bcf     STATUS,RP0
+011F 0181           00795         clrf    TMR0
+0120 0064           00796         clrwdt
+0121 1683           00797         bsf     STATUS,RP0
+0122 3007           00798         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0123 0081           00799         movwf   OPTIONREG
+0124 1283           00800         bcf     STATUS,RP0
+0125 0181           00801         clrf    TMR0
+0126 1683           00802         bsf     STATUS,RP0
+0127 300F           00803         movlw   0Fh
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0128 0081           00804         movwf   OPTIONREG
+0129 0064           00805         clrwdt
+012A 3001           00806         movlw   (_OPTION_INIT | RtccPrescale)
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+012B 0081           00807         movwf   OPTIONREG                               ; Set Option Reg Located In Page 1
+012C 1283           00808         bcf     STATUS,RP0                              ; make sure to select Page 0
+012D 100D           00809         bcf     RAMportB,_TX                            ; Send Start Bit
+012E 20D7           00810         CALL    UpdatePortB
+012F 3030           00811         movlw   -RtccPreLoad                    ; Prepare for Timing Interrupt
+0130 0081           00812         movwf   TMR0
+0131 110B           00813         bcf     INTCON,RTI_Flag
+0132 0008           00814         return
+                    00815 
+                    00816 ;*****************************************************************************************
+                    00817 ;                       GetChar Function
+                    00818 ;  Receives a Byte Of Data
+                    00819 ;               When reception is complete, _rcvOver Bit is cleared
+                    00820 ;               The received data is in RxReg
+                    00821 ;
+                    00822 ;  Program Memory :     15 locations (17 locations if PARITY is used)
+                    00823 ;  Cycles         :     16 (18 if PARITY is USED)
+                    00824 ;
+                    00825 ;*****************************************************************************************
+0133                00826 GetChar:
+0133 1283           00827         bcf     STATUS,RP0
+0134 1595           00828         bsf     _rcvOver                ; Enable Reception, this bit gets reset on Byte Rcv Complete
+                    00829 
+0135 3009           00830         movlw   _DataBits+1
+0136 0096           00831         movwf   BitCount
+0137 3001           00832         movlw   1
+0138 0097           00833         movwf   ExtraBitCount   
+                    00834 
+0139 0193           00835         clrf    RxReg
+013A 1295           00836         bcf     _FrameErr
+013B 1215           00837         bcf     _ParityErr           ; Init Parity & Framing Errors
+013C 0181           00838         clrf    TMR0
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  1:59:54         PAGE 19
+Project 'INFRARED Remote Control Grabber'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+013D 0064           00839         clrwdt
+013E 1683           00840         bsf     STATUS,RP0
+013F 3007           00841         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0140 0081           00842         movwf   OPTIONREG
+0141 1283           00843         bcf     STATUS,RP0
+0142 0181           00844         clrf    TMR0
+0143 1683           00845         bsf     STATUS,RP0
+0144 300F           00846         movlw   0Fh
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0145 0081           00847         movwf   OPTIONREG
+0146 0064           00848         clrwdt
+0147 3038           00849         movlw   _OPTION_SBIT         ; Inc On Ext Clk Falling Edge
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0148 0081           00850         movwf   OPTIONREG                    ; Set Option Reg Located In Page 1
+0149 1283           00851         bcf     STATUS,RP0                   ; make sure to select Page 0
+014A 30FF           00852         movlw   0xFF
+014B 0081           00853         movwf   TMR0                 ; A Start Bit will roll over RTCC & Gen INT
+014C 110B           00854         bcf     INTCON,RTI_Flag
+014D 168B           00855         bsf     INTCON,RTI_En                ; Enable RTCC Interrupt
+014E 0009           00856         retfie                       ; Enable Global Interrupt
+                    00857 
+                    00858 ;*****************************************************************************************
+                    00859 ;                       Internal Subroutine
+                    00860 ; entered from Interrupt Service Routine when Start Bit Is detected.
+                    00861 ;
+                    00862 ;  Program Memory :     14 locations
+                    00863 ;  Cycles         :     12 (worst case)
+                    00864 ;
+                    00865 ;*****************************************************************************************
+014F                00866 _SBitDetected:
+014F 1283           00867         bcf     STATUS,RP0
+0150 1A05           00868         btfsc   RX_Pin                          ; Make sure Start Bit Interrupt is not a Glitch
+0151 2964           00869         goto    _FalseStartBit                  ; False Start Bit       
+0152 1515           00870         bsf     _rcvProgress
+0153 0181           00871         clrf    TMR0
+0154 0064           00872         clrwdt
+0155 1683           00873         bsf     STATUS,RP0
+0156 3007           00874         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0157 0081           00875         movwf   OPTIONREG
+0158 1283           00876         bcf     STATUS,RP0
+0159 0181           00877         clrf    TMR0
+015A 1683           00878         bsf     STATUS,RP0
+015B 300F           00879         movlw   0Fh
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+015C 0081           00880         movwf   OPTIONREG
+015D 0064           00881         clrwdt
+015E 3002           00882         movlw   (_BIT1_INIT | SBitPrescale)     ; Switch Back to INT Clock
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+015F 0081           00883         movwf   OPTIONREG                               ; Set Option Reg Located In Page 1
+0160 1283           00884         bcf     STATUS,RP0                              ; make sure to select Page 0
+                    00885         LOAD_RTCC  1,(SBitRtccLoad), SBitPrescale
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  1:59:54         PAGE 20
+Project 'INFRARED Remote Control Grabber'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                        M 
+                        M     if(UsePrescale == 0 && 1    == 0)
+                        M         movlw   -(SBitRtccLoad) + _Cycle_Offset1
+                        M     else
+0161 3067               M         movlw   -(SBitRtccLoad) + (_Cycle_Offset1 >> (SBitPrescale+1)) ; Re Load RTCC init value + INT Lat
+                          ency Offset
+                        M     endif
+0162 0081               M         movwf   TMR0            ; Note that Prescaler is cleared when RTCC is written
+                        M 
+0163 28E6           00886         goto    RestoreIntStatus
+                    00887 
+0164                00888 _FalseStartBit:
+0164 30FF           00889         movlw   0xFF
+0165 0081           00890         movwf   TMR0                            ; reload RTCC with 0xFF for start bit detection
+0166 28E6           00891         goto    RestoreIntStatus
+                    00892 
+                    00893 ;*****************************************************************************************
+                    00894 ;                       Internal Subroutine
+                    00895 ; entered from Interrupt Service Routine when Start Bit Is detected.
+                    00896 ;
+                    00897 ;  Program Memory :     28 locations ( 43 locations with PARITY enabled)
+                    00898 ;  Cycles         :     24 Worst Case 
+                    00899 ;
+                    00900 ;*****************************************************************************************
+0167                00901 _RcvNextBit:
+0167 0064           00902         clrwdt
+0168 1683           00903         bsf     STATUS,RP0
+0169 3007           00904         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+016A 0081           00905         movwf   OPTIONREG
+016B 1283           00906         bcf     STATUS,RP0
+016C 0181           00907         clrf    TMR0
+016D 0064           00908         clrwdt
+016E 1683           00909         bsf     STATUS,RP0
+016F 3007           00910         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0170 0081           00911         movwf   OPTIONREG
+0171 1283           00912         bcf     STATUS,RP0
+0172 0181           00913         clrf    TMR0
+0173 1683           00914         bsf     STATUS,RP0
+0174 300F           00915         movlw   0Fh
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0175 0081           00916         movwf   OPTIONREG
+0176 0064           00917         clrwdt
+0177 3001           00918         movlw   (_OPTION_INIT | RtccPrescale)   ; Switch Back to INT Clock
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0178 0081           00919         movwf   OPTIONREG                               ; Set Option Reg Located In Page 1
+                    00920 
+0179 1283           00921         bcf     STATUS,RP0
+017A 0805           00922         movf    Port_A,W        ; read RX pin immediately into WREG
+017B 0094           00923         movwf   RxTemp
+                    00924         LOAD_RTCC  0,RtccPreLoad, RtccPrescale  ; Macro to reload RTCC
+                        M 
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  1:59:54         PAGE 21
+Project 'INFRARED Remote Control Grabber'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                        M     if(UsePrescale == 0 && 0    == 0)
+                        M         movlw   -RtccPreLoad + _Cycle_Offset1
+                        M     else
+017C 3036               M         movlw   -RtccPreLoad + (_Cycle_Offset1 >> (RtccPrescale+1)) ; Re Load RTCC init value + INT Latenc
+                          y Offset
+                        M     endif
+017D 0081               M         movwf   TMR0            ; Note that Prescaler is cleared when RTCC is written
+                        M 
+017E 0805           00925         movf    Port_A,W
+017F 0614           00926         xorwf   RxTemp,W
+0180 3910           00927         andlw   RX_MASK         ; mask for only RX PIN (RA4)
+0181 1903           00928         btfsc   STATUS,Z
+0182 2985           00929         goto    _PinSampled     ; both samples are same state
+0183                00930 _SampleAgain:
+0183 0805           00931         movf    Port_A,W
+0184 0094           00932         movwf   RxTemp          ; 2 out of 3 majority sampling done
+0185                00933 _PinSampled:
+0185 0896           00934         movf    BitCount,f
+0186 1903           00935         btfsc   STATUS,Z
+0187 298A           00936         goto    _RcvP_Or_S
+                    00937 
+0188 0B96           00938         decfsz  BitCount, F
+0189 2990           00939         goto    _NextRcvBit
+                    00940 
+018A                00941 _RcvP_Or_S:
+018A                00942 _RcvStopBit:
+018A 1E14           00943         btfss   RX
+018B 1695           00944         bsf     _FrameErr               ; may be framing Error or Glitch        
+018C 128B           00945         bcf     INTCON,RTI_En                   ; disable further interrupts
+018D 1115           00946         bcf     _rcvProgress
+018E 1195           00947         bcf     _rcvOver                ; Byte Received, Can RCV/TXMT an other Byte
+                    00948 
+018F 28E6           00949         goto    RestoreIntStatus
+                    00950 
+0190                00951 _NextRcvBit:
+0190 1003           00952         bcf     STATUS,C
+0191 1A14           00953         btfsc   RX                      ; prepare bit for shift
+0192 1403           00954         bsf     STATUS,C        
+0193 0C93           00955         rrf     RxReg, F                ; shift in received data        
+0194 28E6           00956         goto    RestoreIntStatus
+                    00957 
+                    00958                 END
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  1:59:54         PAGE 22
+Project 'INFRARED Remote Control Grabber'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+Begin                             000000B0
+BitCount                          00000016
+C                                 00000000
+C1                                0000001E
+C2                                0000002B
+CHK1                              00000074
+Carry                             00000000
+Check1APassed                     0000006B
+Check1Passed                      00000073
+Check2Passed                      00000085
+ClearBuffer                       000000A1
+Clrb0                             000000A3
+CollectionNotFinished             00000015
+Continue                          00000030
+CountHighState                    0000008C
+CountZeroState                    00000086
+DC                                00000001
+DCarry                            00000001
+DEBUG_MODE                        00000001
+DataBuf                           00000021
+DataBufEnd                        0000004F
+DelayValue                        00000020
+Dl                                0000009D
+Dly                               0000009B
+Dly_temp                          0000000F
+DoneTxmt                          00000119
+EEI_En                            00000006
+ExtraBitCount                     00000017
+F                                 00000001
+FALSE                             00000000
+FSR                               00000004
+Flag                              0000001A
+GIE                               00000007
+GLT1                              000000D1
+GetChar                           00000133
+GetCommand                        0000003E
+GetCommandRet                     00000085
+GetSignal                         0000000D
+GreenLEDoff                       000000C9
+GreenLEDon                        000000C6
+GreenLEDset                       000000D0
+GreenLEDtoggle                    000000CC
+INDF0                             00000000
+INTCON                            0000000B
+INT_En                            00000004
+INT_Flag                          00000001
+IRP                               00000007
+IncCounter                        00000095
+InitSerialPort                    000000EC
+IntEdg                            00000006
+Interrupt                         000000DC
+LOAD_RTCC                         
+LSB                               00000000
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  1:59:54         PAGE 23
+Project 'INFRARED Remote Control Grabber'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+MSB                               00000007
+MainCycle                         00000006
+Mode                              0000001F
+NO                                00000000
+NotD                              0000007B
+NotFinished                       00000036
+NotU                              00000082
+OPTIONREG                         00000081
+Offset1                           00000010
+PCL                               00000002
+PCLATH                            0000000A
+PD                                00000003
+PS0                               00000000
+PS1                               00000001
+PS2                               00000002
+PSA                               00000003
+P_Down                            00000003
+Port9                             00000006
+Port_A                            00000005
+Port_B                            00000006
+PowerOnInit                       000000B2
+RAMportA                          0000000C
+RAMportB                          0000000D
+RAMportTemp                       0000000E
+RBI_En                            00000003
+RBI_Flag                          00000000
+RBPull                            00000007
+RP0                               00000005
+RP1                               00000006
+RS232_PutChar                     000000EE
+RS232_PutChar1                    000000F8
+RTI_En                            00000005
+RTI_Flag                          00000002
+RX                                RxTemp,4
+RX_MASK                           0x10
+RX_Pin                            Port_A,4
+RedLEDoff                         000000C3
+RedLEDon                          000000C0
+ResetCounter                      00000092
+RestoreIntStatus                  000000E6
+RtccPreLoad                       000000D0
+RtccPrescale                      00000001
+RxError                           0000006D
+RxReg                             00000013
+RxTemp                            00000014
+SBitPrescale                      00000002
+SBitRtccLoad                      0000009C
+STATUS                            00000003
+SaveStatus                        00000019
+SaveWReg                          00000018
+SerialStatus                      00000015
+ShowData                          00000034
+Start                             00000005
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  1:59:54         PAGE 24
+Project 'INFRARED Remote Control Grabber'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+StoreData                         000000AB
+T0CS                              00000005
+T0SE                              00000004
+TMR0                              00000001
+TO                                00000004
+TRISA                             00000085
+TRISB                             00000086
+TRUE                              00000001
+T_Out                             00000004
+Test                              00000005
+TimeCounterH                      0000001B
+TimeCounterL                      0000001C
+TxReg                             00000012
+UpdatePortA                       000000D2
+UpdatePortB                       000000D7
+UsePrescale                       00000001
+W                                 00000000
+WaitForData                       00000013
+WaitForData0                      00000087
+WaitForData0H                     0000008D
+WaitForData1Hx                    00000091
+WaitForData1x                     0000008B
+WaitForFirstByte                  0000003E
+WaitForSecondByte                 00000049
+YES                               00000001
+Z                                 00000002
+Z_bit                             00000002
+_BIT1_INIT                        00000000
+_BaudRate                         00000960
+_ClkIn                            007A1200
+_ClkOut                           001E8480
+_Cycle_Offset1                    .24
+_CyclesPerBit                     00000341
+_DataBits                         00000008
+_DoEverything                     00000004
+_DoNothing                        00000004
+_FalseStartBit                    00000164
+_FrameErr                         SerialStatus,5
+_GreenLEDon                       00000002
+_InfraRedData                     00000003
+_Init_A                           00000010
+_Init_B0                          00000008
+_IntVector                        00000004
+_NextRcvBit                       00000190
+_NextTxmtBit                      0000010E
+_ODD_PARITY                       FALSE
+_OPTION_INIT                      00000000
+_OPTION_SBIT                      00000038
+_Overflow                         00000001
+_PARITY_ENABLE                    FALSE
+_ParityErr                        SerialStatus,4
+_ParityOrStop                     00000107
+_PinSampled                       00000185
+MPASM 02.15.06 Intermediate   PROJECT.ASM   9-26-1998  1:59:54         PAGE 25
+Project 'INFRARED Remote Control Grabber'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+_RawCodeHigh                      00000002
+_RawCodeLow                       00000001
+_RcvNextBit                       00000167
+_RcvP_Or_S                        0000018A
+_RcvStopBit                       0000018A
+_RedLEDon                         00000003
+_ResetVector                      00000000
+_SBitCycles                       000004E1
+_SBitDetected                     0000014F
+_SampleAgain                      00000183
+_SerialPortTX                     00000006
+_Speaker                          00000001
+_StopBit                          0000010B
+_StopBits                         00000001
+_StoreHighState                   00000003
+_StoreZeroState                   00000002
+_TX                               00000000
+_TxmtNextBit                      000000FF
+_TxmtStartBit                     0000011E
+__16F84                           00000001
+_parityBit                        SerialStatus,7
+_rcvOver                          SerialStatus,3
+_rcvProgress                      SerialStatus,2
+_tempCompute                      00000004
+_txmtEnable                       SerialStatus,1
+_txmtProgress                     SerialStatus,0
+f                                 00000001
+temp12                            00000011
+w                                 00000000
+
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+0000 : X---XXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0040 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0080 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+00C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0100 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0140 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0180 : XXXXXXXXXXXXXXXX XXXXX----------- ---------------- ----------------
+
+All other memory blocks unused.
+
+Program Memory Words Used:   402
+Program Memory Words Free:   622
+
+
+Errors   :     0
+Warnings :     0 reported,     0 suppressed
+Messages :    15 reported,     0 suppressed
+
+

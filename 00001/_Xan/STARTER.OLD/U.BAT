@@ -1,0 +1,1 @@
+arj u project.arj *.asm *.equ *.doc

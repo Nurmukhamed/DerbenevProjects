@@ -1,0 +1,2072 @@
+; Date: 2003-0602
+;------- Project 'LineChk1' -------
+; Status: somewhat functional
+
+#define CLOCK	D'4000000'
+#define	PIC16F870	1
+#define DEBUG	0
+
+
+			TITLE	"PROJECT"
+
+			LIST P=16F870
+#include <p16f870.inc>        ; processor specific variable definitions
+	__CONFIG _CP_OFF & _HS_OSC & _WDT_OFF & _DEBUG_OFF & _WRT_ENABLE_OFF & _CPD_OFF & _LVP_OFF & _BODEN_ON & _PWRTE_ON
+
+#INCLUDE	"ram.asm"
+#INCLUDE	"pins.asm"
+#INCLUDE	"const.asm"
+
+			ORG	0000h
+
+			GOTO	Start		; 0000
+			NOP			; 0001
+			NOP			; 0002
+			NOP			; 0003
+			GOTO	IntHandle	; 0004
+
+;--------------------------------------------------------------------
+Start:
+			CALL	PowerOnInit
+			CALL	CheckResetType
+
+			CALL	PowerUpDelay
+
+			CALL	InitRelays
+
+			CALL	TestAllLEDs
+			CALL	ResetAllLEDs
+
+			CALL	ReadConfigFromEEPROM
+
+			CALL	InitSerial
+			CALL	ADC_Init
+
+			CALL	CheckTerminalActivity
+			BTFSC	STATUS,Z
+			CALL	TerminalMenu	; data on PC serial port detected
+
+;			CALL	InitRelays
+;			CALL	ResetAllLEDs
+
+			CLRF	ChannelNumber
+#if 0
+aaa:
+;	CALL	T_GetChar
+	MOVLW	'1'
+	CALL	T_SendChar
+            CALL    MeasureVoltage
+	MOVLW	'2'
+	CALL	T_SendChar
+            CALL    CalculateVoltage
+	MOVLW	'3'
+	CALL	T_SendChar
+            CALL    DisplayVoltage
+	goto	aaa
+#endif
+#if 0
+	GOTO	$+1
+	GOTO	$+1
+	GOTO	$+1
+;	GOTO	$+1
+aaa:
+	CALL	T_GetChar
+	MOVF	ChannelNumber,w
+	ADDLW	'0'
+	CALL	T_SendChar
+			MOVF	ChannelNumber,w
+			CALL	ActivateConnectRelay
+		MOVF	ChannelNumber,w
+		CALL	ActivateGreenLED
+	CALL	T_GetChar
+		MOVF	ChannelNumber,w
+		CALL	ActivateRedLED
+	CALL	T_GetChar
+		MOVF	ChannelNumber,w
+		CALL	DeactivateRedLED
+
+	CALL	T_GetChar
+			CALL	DeactivateConnectRelays
+		MOVF	ChannelNumber,w
+		CALL	DeactivateGreenLED
+
+			INCF	ChannelNumber,f
+			MOVF	ChannelNumber,w
+			SUBWF	NumberOfLines,w
+			BTFSS	STATUS,C
+			CLRF	ChannelNumber
+	GOTO	aaa
+#endif
+	GOTO	$+1
+	GOTO	$+1
+;--------------------------------------------------------------------
+MainCycle:
+			CLRWDT
+
+			MOVF	ChannelNumber,w
+			CALL	DeactivateDisconnectRelay
+
+; turn off LEDs while testing corresponding channel
+			MOVF	ChannelNumber,w
+			CALL	DeactivateRedLED
+			MOVF	ChannelNumber,w
+			CALL	DeactivateGreenLED
+; disconnect all lines from ADC
+			CALL	DeactivateConnectRelays
+			CALL	Delay10ms
+			CALL	Delay10ms
+; connect selected line to test
+
+			MOVF	ChannelNumber,w
+			CALL	ActivateConnectRelay
+			CALL	Delay10ms
+			CALL	Delay10ms
+		CALL	Delay1s
+		CALL	Delay1s
+
+			BSF	RAMportA,_EnableBusyDet
+			CALL	UpdatePortA
+; delay before next
+			MOVLW	D'7'
+			MOVWF	NumberOfSeconds
+; measure line first time
+			CALL    MeasureVoltage
+			CALL    CalculateVoltage
+			CALL    DisplayVoltage
+
+			CALL	VerifyLineState
+			MOVWF	CurrentLineState
+MainCycle01:
+; measure line each second
+			CALL    MeasureVoltage
+			CALL    CalculateVoltage
+
+			CALL	VerifyLineState
+			MOVWF	NewLineState
+			SUBWF	CurrentLineState,w
+			BTFSS	STATUS,Z
+			CALL	LogLineStatusChange
+			MOVF	NewLineState,w
+			MOVWF	CurrentLineState
+; display result LED
+		CALL	UpdateStatusLED
+#if 0
+			CALL	Delay1s
+			DECFSZ	NumberOfSeconds,f
+			GOTO	MainCycle01
+#else
+MainCycle01a:
+; check busy signal detection if line state is '_Talk'
+		MOVLW	_Talk
+		SUBWF	CurrentLineState,w
+		BTFSS	STATUS,Z
+		GOTO	MainCycle01a1
+		BTFSC	PORTA,_Busy
+		CALL	ResetLine
+MainCycle01a1:
+			CALL	GetPCF_Seconds
+			BTFSC	Flag,_SecondsChanged
+			GOTO	MainCycle01b		; second passed
+; can do something here
+			CALL	CheckT_RX_Status
+			BTFSS	STATUS,Z
+			CALL	TerminalMenu
+;			CALL	ToggleSpeaker
+; flash LED
+	CALL	UpdateLED_FlashCounter
+		MOVLW	0x01
+		BTFSC	STATUS,Z
+		XORWF	LED_RamReg0,f
+		CALL	UpdateReg0
+		CALL	UpdateReg1
+		CALL	UpdateReg2
+		CALL	UpdateReg3
+		GOTO	MainCycle01a
+MainCycle01b:
+			DECFSZ	NumberOfSeconds,f
+			GOTO	MainCycle01
+
+; disconnect line from ADC
+			CALL	DeactivateConnectRelays
+#endif
+			INCF	ChannelNumber,f
+			MOVF	ChannelNumber,w
+			SUBWF	NumberOfLines,w
+			BTFSS	STATUS,C
+			CLRF	ChannelNumber
+
+			GOTO	MainCycle
+
+;--------------------------------------------------------------------
+ReadConfigFromEEPROM:
+; verify checksum in EEPROM
+			MOVLW	0x00
+			MOVWF	EE_Address
+			CALL	EE_Read
+			MOVLW	HIGH	_EEPROM_Checksum
+			SUBWF	EE_Data,w
+			BTFSS	STATUS,Z
+			GOTO	EE_ChecksumMismatch
+			INCF	EE_Address,f
+			CALL	EE_Read
+			MOVLW	LOW	_EEPROM_Checksum
+			SUBWF	EE_Data,w
+			BTFSS	STATUS,Z
+			GOTO	EE_ChecksumMismatch
+; EEPROM checksum verified OK
+; Read NumberOfLines
+			INCF	EE_Address,f
+			CALL	EE_Read
+			MOVWF	NumberOfLines
+			RETURN
+;--------------------------------------------------------------------
+EE_ChecksumMismatch:
+; set default values
+			MOVLW	0x00
+			MOVWF	EE_Address
+			MOVLW	HIGH	_EEPROM_Checksum
+			MOVWF	EE_Data
+			CALL	EE_WriteVfy
+			INCF	EE_Address,f
+			MOVLW	LOW	_EEPROM_Checksum
+			MOVWF	EE_Data
+			CALL	EE_WriteVfy
+; set default number of lines
+			INCF	EE_Address,f
+			MOVLW	_MaxChannelNumber	; *
+			MOVWF	EE_Data
+			CALL	EE_WriteVfy
+			RETURN
+;--------------------------------------------------------------------
+ResetLine:
+			MOVF	ChannelNumber,w
+			CALL	ActivateDisconnectRelay
+			CALL	Delay1s
+			MOVF	ChannelNumber,w
+			CALL	DeactivateDisconnectRelay
+	CALL	UpdateLog_Reset
+			RETURN
+
+;--------------------------------------------------------------------
+; in: CurrentLineState, NewLineState
+LogLineStatusChange:
+			CALL	DisplayCR_LF
+			CALL	DisplayLineNumber
+			MOVF	CurrentLineState,w
+			CALL	DisplayHexValue
+			MOVLW	'>'
+			CALL	T_SendChar
+			MOVF	NewLineState,w
+			CALL	DisplayHexValue
+			CALL	DisplayCR_LF
+
+			CALL    DisplayVoltage
+			RETURN
+;--------------------------------------------------------------------
+UpdateLog_Reset:
+			CALL	DisplayCR_LF
+			CALL	DisplayLineNumber
+
+			MOVLW	'f'
+			CALL	T_SendChar
+			MOVLW	'o'
+			CALL	T_SendChar
+			MOVLW	'r'
+			CALL	T_SendChar
+			MOVLW	'c'
+			CALL	T_SendChar
+			MOVLW	'e'
+			CALL	T_SendChar
+			MOVLW	'd'
+			CALL	T_SendChar
+			MOVLW	' '
+			CALL	T_SendChar
+			MOVLW	'r'
+			CALL	T_SendChar
+			MOVLW	'e'
+			CALL	T_SendChar
+			MOVLW	's'
+			CALL	T_SendChar
+			MOVLW	'e'
+			CALL	T_SendChar
+			MOVLW	't'
+			CALL	T_SendChar
+			CALL	DisplayCR_LF
+			RETURN
+
+;--------------------------------------------------------------------
+; in: ChannelNumber
+DisplayLineNumber:
+			MOVLW	'L'
+			CALL	T_SendChar
+			MOVLW	'i'
+			CALL	T_SendChar
+			MOVLW	'n'
+			CALL	T_SendChar
+			MOVLW	'e'
+			CALL	T_SendChar
+			MOVLW	' '
+			CALL	T_SendChar
+			MOVF	ChannelNumber,w
+			CALL	Bin2BCD
+			CALL	DisplayHexValue
+			MOVLW	' '
+			CALL	T_SendChar
+			RETURN
+
+;--------------------------------------------------------------------
+IntHandle:
+			CLRF	INTCON
+			RETFIE
+
+;--------------------------------------------------------------------
+; EEPROM routines
+#INCLUDE		"eeprom.asm"
+EE_WriteVfy:
+			MOVF	EE_Data,w
+			MOVWF	temp
+			CALL	EE_Write
+			CALL	EE_Read
+			MOVF	EE_Data,w
+			SUBWF	temp,w
+			BTFSS	STATUS,Z
+			GOTO	EE_WriteVfyError
+			RETURN
+;--------------------------------------------------------------------
+#INCLUDE		"bin2bcd0.asm"
+
+;--------------------------------------------------------------------
+_MaxLED_FlashCounter	EQU	D'50'
+UpdateLED_FlashCounter:
+; increment byte. if byte>max then clear
+			INCF	LED_FlashCounter,f
+			MOVF	LED_FlashCounter,w
+			SUBLW	_MaxLED_FlashCounter
+			BTFSS	STATUS,C
+			CLRF	LED_FlashCounter
+			MOVF	LED_FlashCounter,w
+			RETURN
+;--------------------------------------------------------------------
+ToggleSpeaker:
+			MOVLW	(1<<_Speaker)
+			XORWF	RAMportC,f
+			GOTO	UpdatePortC
+
+;--------------------------------------------------------------------
+; light corresponding status LED according to line state
+; in: w: CurrentLineState
+UpdateStatusLED:
+			MOVWF	temp
+			SUBLW	_NotConnected
+			BTFSS	STATUS,Z
+			GOTO	UpdateStatusLED_01
+; 
+			CALL	ActivateRedLEDc
+			CALL	DeactivateGreenLEDc
+			GOTO	UpdateStatusLED_Ret
+UpdateStatusLED_01:
+			MOVF	temp,w
+			SUBLW	_Talk
+			BTFSS	STATUS,Z
+			GOTO	UpdateStatusLED_02
+; 
+			CALL	ActivateRedLEDc
+			CALL	ActivateGreenLEDc
+			GOTO	UpdateStatusLED_Ret
+UpdateStatusLED_02:
+			MOVF	temp,w
+			SUBLW	_Free
+			BTFSS	STATUS,Z
+			GOTO	UpdateStatusLED_03
+; 
+			CALL	DeactivateRedLEDc
+			CALL	ActivateGreenLEDc
+			GOTO	UpdateStatusLED_Ret
+UpdateStatusLED_03:
+			CALL	DeactivateRedLEDc
+			CALL	DeactivateGreenLEDc
+			GOTO	UpdateStatusLED_Ret
+UpdateStatusLED_Ret:
+			RETURN
+;--------------------------------------------------------------------
+; in: ResultS+0(LSB),ResultS+1(MSB) - voltage (integer)
+; out: LineState:
+_NotConnected		EQU	0x00
+_Talk			EQU	0x01
+_Free			EQU	0x02
+_Ring			EQU	0x03
+_Error			EQU	0x04
+VerifyLineState:
+			MOVF	ResultS+1,f
+			BTFSS	STATUS,Z
+			GOTO	VerifyLineStateErr
+; Compare lower bytes
+			MOVLW	_MinLineVoltageTalk
+			SUBWF	ResultS+0,w
+			BTFSS	STATUS,C
+			RETLW	_NotConnected
+
+			MOVLW	_MaxLineVoltageTalk
+			SUBWF	ResultS+0,w
+			BTFSS	STATUS,C
+			RETLW	_Talk
+
+			MOVLW	_MinRingLineVoltage
+			SUBWF	ResultS+0,w
+			BTFSS	STATUS,C
+			RETLW	_Free
+
+			MOVLW	_MaxRingLineVoltage
+			SUBWF	ResultS+0,w
+			BTFSS	STATUS,C
+			RETLW	_Ring
+			RETLW	_Error
+VerifyLineStateErr:
+			MOVLW	_ArgumentIsOutOfRange
+			GOTO	CriticalError
+
+;--------------------------------------------------------------------
+DisplayVoltage:
+			CALL	DisplayCR_LF
+			CALL	DisplayLineNumber
+			
+			MOVF	ResultS+1,w	; high
+			CALL	DisplayHexValue
+			MOVF	ResultS+0,w	; high
+			CALL	DisplayHexValue
+
+			MOVLW	'V'
+			CALL	T_SendChar
+
+			CALL	DisplayCR_LF
+			RETURN
+
+;--------------------------------------------------------------------
+CheckResetType:
+; verify checksum in RAM
+			MOVLW	HIGH	_RamChecksum
+			SUBWF	RAM_ChecksumH,w
+			BTFSS	STATUS,Z
+			GOTO	CheckResetTypeInit
+			MOVLW	LOW	_RamChecksum
+			SUBWF	RAM_ChecksumL,w
+			BTFSS	STATUS,Z
+			GOTO	CheckResetTypeInit
+; checksum is OK, it means likely WDT reset
+;
+	CALL	DisplayCR_LF
+	MOVLW	'S'
+	CALL	T_SendChar
+	MOVLW	'W'
+	CALL	T_SendChar
+	MOVLW	' '
+	CALL	T_SendChar
+	MOVLW	'R'
+	CALL	T_SendChar
+	MOVLW	'E'
+	CALL	T_SendChar
+	MOVLW	'S'
+	CALL	T_SendChar
+	MOVLW	'E'
+	CALL	T_SendChar
+	MOVLW	'T'
+	CALL	T_SendChar
+	CALL	DisplayCR_LF
+			GOTO	CheckResetTypeRet
+; initialize checksum
+CheckResetTypeInit:
+			MOVLW	HIGH	_RamChecksum
+			MOVWF	RAM_ChecksumH
+			MOVLW	LOW	_RamChecksum
+			MOVWF	RAM_ChecksumL
+; POWER-ON RESET
+	CALL	DisplayCR_LF
+	MOVLW	'P'
+	CALL	T_SendChar
+	MOVLW	'O'
+	CALL	T_SendChar
+	MOVLW	'R'
+	CALL	T_SendChar
+	MOVLW	' '
+	CALL	T_SendChar
+	MOVLW	'R'
+	CALL	T_SendChar
+	MOVLW	'E'
+	CALL	T_SendChar
+	MOVLW	'S'
+	CALL	T_SendChar
+	MOVLW	'E'
+	CALL	T_SendChar
+	MOVLW	'T'
+	CALL	T_SendChar
+	CALL	DisplayCR_LF
+			GOTO	CheckResetTypeRet
+CheckResetTypeRet:
+			RETURN
+
+;--------------------------------------------------------------------
+#INCLUDE	"pcf8583.asm"
+;--------------------------------------------------------------------
+#INCLUDE	"delay4.asm"
+
+;--------------------------------------------------------------------
+ADC_Init:
+#if PIC16F870
+; Set PORTA to proper operations
+			BSF	STATUS,RP0
+;			MOVLW	(1<<ADFM)|(1<<PCFG2)|(1<<PCFG1)
+			MOVLW	(1<<ADFM)|(1<<PCFG3)|(1<<PCFG2)|(1<<PCFG0)
+			MOVWF	ADCON1	& 0x7F
+			BCF	STATUS,RP0
+#else
+	ERROR	"Unsupported PIC"
+#endif
+			RETURN
+
+;--------------------------------------------------------------------
+_MaxVoltage		EQU	D'200'
+; in: ADC_DataS+0(LSB), ADC_DataS+1(MSB)
+; out: ResultS+0(LSB),ResultS+1(MSB) - voltage (integer)
+CalculateVoltage:
+; _MaxVoltage
+		movlw  LOW  _MaxVoltage
+		movwf  TempResult0+0
+		movlw  HIGH  _MaxVoltage
+		movwf  TempResult0+1
+		movlw  0x00
+		movwf  TempResult1+0
+		movlw  0x00
+		movwf  TempResult1+1
+
+		movf   ADC_DataS+0,W
+		movwf  TempArg1+0
+		movf   ADC_DataS+1,W
+		movwf  TempArg1+1
+		MOVLW	0x00
+		movwf  TempArg0+0
+		movwf  TempArg0+1
+		call   L0x03C3		; multiply (long) ?
+
+; 1023=0x03FF
+		movlw  0xFF
+		movwf  TempResult0+0
+		movlw  0x03
+		movwf  TempResult0+1
+		movlw  0x00
+		movwf  TempResult1+0
+		movlw  0x00
+		movwf  TempResult1+1
+		call   L0x034E		; divide ?
+
+		movf   TempArg1+0,W
+;		movwf  ResultL+0
+	MOVWF	ResultS+0
+		movf   TempArg1+1,W
+;		movwf  ResultL+1
+	MOVWF	ResultS+1
+;		movf   TempArg0+0,W
+;		movwf  ResultL+2
+;		movf   TempArg0+1,W
+;		movwf  ResultL+3
+		RETURN
+
+L0x034E:
+		clrf   FSR
+		clrf   TempByte4
+		clrf   TempByte0
+		clrf   TempByte1
+		clrf   TempByte2
+		clrf   TempByte3
+		movf   TempResult0+0,W
+		iorwf  TempResult0+1,W
+		iorwf  TempResult1+0,W
+		iorwf  TempResult1+1,W
+		btfsc  STATUS,Z
+		retlw  0x00
+		movlw  0xC0
+		andwf  TempByte4,f
+		goto   L0x0363
+L0x035D:
+		bcf    STATUS,C
+		rlf    TempResult0+0,f
+		rlf    TempResult0+1,f
+		rlf    TempResult1+0,f
+		rlf    TempResult1+1,f
+		incf   TempByte4,f
+L0x0363:
+		btfss  TempResult1+1,0x7
+		goto   L0x035D
+		incf   TempByte4,f
+L0x0366:
+		bcf    STATUS,C
+		rlf    TempByte0,f
+		rlf    TempByte1,f
+		rlf    TempByte2,f
+		rlf    TempByte3,f
+		movf   TempResult1+1,W
+		subwf  TempArg0+1,W
+		btfss  STATUS,Z
+		goto   L0x0379
+		movf   TempResult1+0,W
+		subwf  TempArg0+0,W
+		btfss  STATUS,Z
+		goto   L0x0379
+		movf   TempResult0+1,W
+		subwf  TempArg1+1,W
+		btfss  STATUS,Z
+		goto   L0x0379
+		movf   TempResult0+0,W
+		subwf  TempArg1+0,W
+L0x0379:
+		btfss  STATUS,C
+		goto   L0x038A
+		bsf    TempByte0,0x0
+		movf   TempResult0+0,W
+		subwf  TempArg1+0,f
+		movf   TempResult0+1,W
+		btfss  STATUS,C
+		incfsz TempResult0+1,W
+		subwf  TempArg1+1,f
+		movf   TempResult1+0,W
+		btfss  STATUS,C
+		incfsz TempResult1+0,W
+		subwf  TempArg0+0,f
+		movf   TempResult1+1,W
+		btfss  STATUS,C
+		incfsz TempResult1+1,W
+		subwf  TempArg0+1,f
+L0x038A:
+		bcf    STATUS,C
+		rrf    TempResult1+1,f
+		rrf    TempResult1+0,f
+		rrf    TempResult0+1,f
+		rrf    TempResult0+0,f
+		decf   TempByte4,f
+		movf   TempByte4,W
+		andlw  0x3F
+		btfss  STATUS,Z
+		goto   L0x0366
+		btfss  TempByte4,0x6
+		goto   L0x03A3
+		bcf    STATUS,C
+		movlw  0xFF
+		addwf  TempArg1+0,f
+		comf   TempArg1+0,f
+		btfss  STATUS,C
+		addwf  TempArg1+1,f
+		comf   TempArg1+1,f
+		btfss  STATUS,C
+		addwf  TempArg0+0,f
+		comf   TempArg0+0,f
+		btfss  STATUS,C
+		addwf  TempArg0+1,f
+		comf   TempArg0+1,f
+L0x03A3:
+		movf   TempArg1+0,W
+		movwf  TempResult0+0
+		movf   TempArg1+1,W
+		movwf  TempResult0+1
+		movf   TempArg0+0,W
+		movwf  TempResult1+0
+		movf   TempArg0+1,W
+		movwf  TempResult1+1
+		movf   TempByte0,W
+		movwf  TempArg1+0
+		movf   TempByte1,W
+		movwf  TempArg1+1
+		movf   TempByte2,W
+		movwf  TempArg0+0
+		movf   TempByte3,W
+		movwf  TempArg0+1
+		btfss  TempByte4,0x7
+		goto   L0x03F1
+		bcf    STATUS,C
+		movlw  0xFF
+		addwf  TempArg1+0,f
+		comf   TempArg1+0,f
+		btfss  STATUS,C
+		addwf  TempArg1+1,f
+		comf   TempArg1+1,f
+		btfss  STATUS,C
+		addwf  TempArg0+0,f
+		comf   TempArg0+0,f
+		btfss  STATUS,C
+		addwf  TempArg0+1,f
+		comf   TempArg0+1,f
+		goto   L0x03F1
+L0x03C3:
+		clrf   FSR
+		movf   TempArg1+0,W
+		movwf  TempByte0
+		movf   TempArg1+1,W
+		movwf  TempByte1
+		movf   TempArg0+0,W
+		movwf  TempByte2
+		movf   TempArg0+1,W
+		movwf  TempByte3
+		clrf   TempArg0+0
+		clrf   TempArg0+1
+		clrf   TempArg1+0
+		clrf   TempArg1+1
+L0x03D0:
+		bcf    STATUS,C
+		rrf    TempByte3,f
+		rrf    TempByte2,f
+		rrf    TempByte1,f
+		rrf    TempByte0,f
+		btfss  STATUS,C
+		goto   L0x03E5
+		movf   TempResult0+0,W
+		addwf  TempArg1+0,f
+		movf   TempResult0+1,W
+		btfsc  STATUS,C
+		incfsz TempResult0+1,W
+		addwf  TempArg1+1,f
+		movf   TempResult1+0,W
+		btfsc  STATUS,C
+		incfsz TempResult1+0,W
+		addwf  TempArg0+0,f
+		movf   TempResult1+1,W
+		btfsc  STATUS,C
+		incfsz TempResult1+1,W
+		addwf  TempArg0+1,f
+L0x03E5:
+		movf   TempByte0,W
+		iorwf  TempByte1,W
+		iorwf  TempByte2,W
+		iorwf  TempByte3,W
+		btfsc  STATUS,Z
+		goto   L0x03F1
+		bcf    STATUS,C
+		rlf    TempResult0+0,f
+		rlf    TempResult0+1,f
+		rlf    TempResult1+0,f
+		rlf    TempResult1+1,f
+		goto   L0x03D0
+L0x03F1:
+		movf   FSR,f
+		btfsc  STATUS,Z
+		retlw  0x00
+		movf   TempArg0+1,W
+		movwf  INDF
+		decf   FSR,f
+		movf   TempArg0+0,W
+		movwf  INDF
+		decf   FSR,f
+		movf   TempArg1+1,W
+		movwf  INDF
+		decf   FSR,f
+		movf   TempArg1+0,W
+		movwf  INDF
+		retlw  0x00
+
+;--------------------------------------------------------------------
+; Out: ADC_DataS+0 (low), ADC_DataS+1 (H)
+MeasureVoltage:
+#if 0
+_TestADC    EQU D'100'
+            MOVLW   HIGH    _TestADC
+            MOVWF   ADC_DataS+1
+            MOVLW   LOW    _TestADC
+            MOVWF   ADC_DataS+0
+            RETURN
+#endif
+			GOTO	GetADC_Data
+;--------------------------------------------------------------------
+_NumberOfSamples	EQU	D'16'
+; Out: ADC_DataS+0 (low), ADC_DataS+1 (H)
+GetADC_Data:
+			CLRF	ADC_DataH_temp
+			CLRF	ADC_DataL_temp
+			MOVLW	_NumberOfSamples
+			MOVWF	SampleCounter
+GetADC_Data01:
+			CALL	GetADC_A0
+			MOVF	ADC_DataS+0,w
+			ADDWF	ADC_DataL_temp,f
+			BTFSC	STATUS,C
+			INCF	ADC_DataH_temp,f
+			MOVF	ADC_DataS+1,w
+			ADDWF	ADC_DataH_temp,f
+
+			DECFSZ	SampleCounter,f
+			GOTO	GetADC_Data01
+#if _NumberOfSamples==D'16'
+; result is /16
+			SWAPF	ADC_DataL_temp,w
+			ANDLW	0x0F
+			MOVWF	ADC_DataS+0
+			SWAPF	ADC_DataH_temp,w
+			ANDLW	0xF0
+			IORWF	ADC_DataS+0,f
+;
+			SWAPF	ADC_DataH_temp,w
+			ANDLW	0x0F
+			MOVWF	ADC_DataH_temp
+#else
+	ERROR	"Unsupported value"
+#endif
+			RETURN
+
+;--------------------------------------------------------------------
+_ADC_Timeout		EQU	0xFFFF
+; out: ADC_DataS+0(LSB), ADC_DataS+1(MSB)
+GetADC_A0:
+			BCF	PIR1,ADIF
+			MOVLW	(1<<ADON)|(1<<ADCS1)	; OSC/32 - ok
+;			MOVLW	(1<<ADON)|(1<<ADCS0)	; OSC/8 - ok
+			MOVWF	ADCON0
+			GOTO	$+1
+			BSF	ADCON0,GO
+;
+			MOVLW	HIGH	_ADC_Timeout
+			MOVWF	ADC_CounterH
+			MOVLW	LOW	_ADC_Timeout
+			MOVWF	ADC_CounterL
+GetADC_A0_01:
+			BTFSS	ADCON0,NOT_DONE
+			GOTO	GetADC_A0_02
+; can do something here while waiting
+			DECF	ADC_CounterL,f
+			MOVLW	0xFF
+			SUBWF	ADC_CounterL,w
+			BTFSC	STATUS,Z
+			DECF	ADC_CounterL,f
+			MOVF	ADC_CounterL,w
+			IORWF	ADC_CounterH,w
+			BTFSC	STATUS,Z
+			GOTO	ADC_TimeoutError
+			GOTO	GetADC_A0_01
+GetADC_A0_02:
+; get result
+			MOVF	ADRESH,w
+			MOVWF	ADC_DataS+1
+			BSF	STATUS,RP0
+			MOVF	ADRESL & 0x7f,w
+			BCF	STATUS,RP0
+			MOVWF	ADC_DataS+0
+			RETURN
+
+ADC_TimeoutError:
+; clear result
+;			MOVLW   0x00
+;			MOVWF   ADC_DataS+0
+;			MOVWF   ADC_DataS+0
+
+			MOVLW   _ADC_TimeoutError
+			GOTO	CriticalError
+			RETURN
+
+;--------------------------------------------------------------------
+PowerUpDelay:
+			GOTO	Delay1s
+;--------------------------------------------------------------------
+Delay1s:
+; 1s
+			CALL	Delay100ms
+			CALL	Delay100ms
+			CALL	Delay100ms
+			CALL	Delay100ms
+			CALL	Delay100ms
+			CALL	Delay100ms
+			CALL	Delay100ms
+			CALL	Delay100ms
+			CALL	Delay100ms
+			CALL	Delay100ms
+			RETURN
+
+;--------------------------------------------------------------------
+Delay100ms:
+			CALL	Delay10ms
+			CALL	Delay10ms
+			CALL	Delay10ms
+			CALL	Delay10ms
+			CALL	Delay10ms
+			CALL	Delay10ms
+			CALL	Delay10ms
+			CALL	Delay10ms
+			CALL	Delay10ms
+			CALL	Delay10ms
+			RETURN
+;--------------------------------------------------------------------
+TestAllLEDs:
+			CALL	ResetAllLEDs
+			CALL	Delay1s
+; all Red to ON
+			CLRF	ChannelNumber
+TestAllLEDs01:
+			CALL	ActivateRedLEDc
+			CALL	DeactivateGreenLEDc
+
+			INCF	ChannelNumber,f
+			MOVF	ChannelNumber,w
+			SUBLW	_MaxChannelNumber
+			BTFSC	STATUS,C
+			GOTO	TestAllLEDs01
+		CALL	Delay1s
+		CALL	Delay1s
+; all Green to ON
+			CLRF	ChannelNumber
+TestAllLEDs02:
+			CALL	ActivateGreenLEDc
+
+			INCF	ChannelNumber,f
+			MOVF	ChannelNumber,w
+			SUBLW	_MaxChannelNumber
+			BTFSC	STATUS,C
+			GOTO	TestAllLEDs02
+		CALL	Delay1s
+		CALL	Delay1s
+; all Red to OFF
+			CLRF	ChannelNumber
+TestAllLEDs03:
+			CALL	DeactivateRedLEDc
+
+			INCF	ChannelNumber,f
+			MOVF	ChannelNumber,w
+			SUBLW	_MaxChannelNumber
+			BTFSC	STATUS,C
+			GOTO	TestAllLEDs03
+		CALL	Delay1s
+		CALL	Delay1s
+			RETURN
+
+;--------------------------------------------------------------------
+ResetAllLEDs:
+			CLRF	ChannelNumber
+ResetAllLEDs01:
+			MOVF	ChannelNumber,w
+			CALL	DeactivateRedLED
+			MOVF	ChannelNumber,w
+			CALL	DeactivateGreenLED
+
+			INCF	ChannelNumber,f
+			MOVF	ChannelNumber,w
+			SUBLW	_MaxChannelNumber
+			BTFSC	STATUS,C
+			GOTO	ResetAllLEDs01
+			RETURN
+
+;--------------------------------------------------------------------
+InitRelays:
+			CALL	DeactivateConnectRelays
+			CLRF	ChannelNumber
+InitRelays01:
+		CALL	ActivateRedLEDc
+		CALL	DeactivateGreenLEDc
+			MOVF	ChannelNumber,w
+			CALL	DeactivateDisconnectRelay
+			CALL	Delay10ms
+		CALL	DeactivateRedLEDc
+;		CALL	DeactivateGreenLEDc
+		CALL	Delay10ms
+
+			INCF	ChannelNumber,f
+			MOVF	ChannelNumber,w
+			SUBLW	_MaxChannelNumber
+			BTFSC	STATUS,C
+			GOTO	InitRelays01
+			RETURN
+
+;--------------------------------------------------------------------
+_NotEnableRelayDecoder	EQU	0x4	; bit 4 of Register U11
+DeactivateConnectRelays:
+; disable decoder output
+			MOVLW	1<<_NotEnableRelayDecoder
+			IORWF	ConnectRelayRamReg,f
+			GOTO	UpdateConnectRelayReg
+;--------------------------------------------------------------------
+; in: W=0x00.._MaxChannelNumber
+ActivateConnectRelay:
+; check range
+			MOVWF	temp
+			MOVLW	_MaxChannelNumber+1
+			SUBWF	temp,w
+			BTFSC	STATUS,C
+			GOTO	RelayNumberOutOfRangeError
+
+			MOVF	temp,w
+			MOVWF	ConnectRelayRamReg
+; relay number within range
+;--------------------------------------------------------------------
+UpdateConnectRelayReg:
+			CALL	ResetStrobe
+;
+			MOVLW	0x08
+			MOVWF	BitMask
+			MOVF	ConnectRelayRamReg,w
+			MOVWF	temp
+UpdateConnectRelayReg01:
+			BCF	Flag,_Success
+			BTFSC	temp,7
+			BSF	Flag,_Success
+; set/reset data
+			BTFSS	Flag,_Success
+			CALL	ResetDat
+			BTFSC	Flag,_Success
+			CALL	SetDat
+; latch bit for Reg6
+			BSF	RAMportB,_CP6
+			CALL	UpdatePortB
+			BCF	RAMportB,_CP6
+			CALL	UpdatePortB
+
+; prepare for next bit
+			RLF	temp,f
+
+			DECFSZ	BitMask,f
+			GOTO	UpdateConnectRelayReg01
+; latch output data
+			CALL	SetStrobe
+			CALL	ResetStrobe
+
+			RETURN
+;--------------------------------------------------------------------
+; in: W=0x00.._MaxChannelNumber
+ActivateDisconnectRelay:
+; check range
+			MOVWF	LED_Number
+			MOVWF	temp
+			MOVLW	_MaxChannelNumber+1
+			SUBWF	temp,w
+			BTFSC	STATUS,C
+			GOTO	RelayNumberOutOfRangeError
+			SUBWF	temp,w
+; relay number within range
+; calculate register number
+			RRF	temp,f
+			RRF	temp,f
+			RRF	temp,f
+			MOVLW	0x01		; 
+			ANDWF	temp,w
+			MOVWF	RegisterNumber
+; calculate bit number
+			MOVLW	0x07		; 
+			ANDWF	LED_Number,w
+			MOVWF	BitNumber
+; calculate bit mask
+			MOVF	BitNumber,w
+			CALL	GetBitmask
+			MOVWF	BitMask
+; update corresponding register
+			MOVF	RegisterNumber,w
+			SUBLW	0x00
+			BTFSC	STATUS,Z
+			GOTO	SetDisconnectRelayReg0
+			SUBLW	0x00
+
+			MOVF	RegisterNumber,w
+			SUBLW	0x01
+			BTFSC	STATUS,Z
+			GOTO	SetDisconnectRelayReg1
+;			SUBLW	0x01
+
+			MOVLW	_ErrorCode01
+			GOTO	ShouldNeverHappenError
+;			RETURN
+
+;--------------------------------------------------------------------
+; in: W=0x00.._MaxChannelNumber
+DeactivateDisconnectRelay:
+; check range
+			MOVWF	LED_Number
+			MOVWF	temp
+			MOVLW	_MaxChannelNumber+1
+			SUBWF	temp,w
+			BTFSC	STATUS,C
+			GOTO	RelayNumberOutOfRangeError
+			SUBWF	temp,w
+; relay number within range
+; calculate register number
+			RRF	temp,f
+			RRF	temp,f
+			RRF	temp,f
+			MOVLW	0x01		; 
+			ANDWF	temp,w
+			MOVWF	RegisterNumber
+; calculate bit number
+			MOVLW	0x07		; 
+			ANDWF	LED_Number,w
+			MOVWF	BitNumber
+; calculate bit mask
+			MOVF	BitNumber,w
+			CALL	GetBitmask
+			MOVWF	BitMask
+; update corresponding register
+			MOVF	RegisterNumber,w
+			SUBLW	0x00
+			BTFSC	STATUS,Z
+			GOTO	ResetDisconnectRelayReg0
+			SUBLW	0x00
+
+			MOVF	RegisterNumber,w
+			SUBLW	0x01
+			BTFSC	STATUS,Z
+			GOTO	ResetDisconnectRelayReg1
+;			SUBLW	0x01
+
+			MOVLW	_ErrorCode02
+			GOTO	ShouldNeverHappenError
+;			RETURN
+
+;--------------------------------------------------------------------
+; in: w=0x00..0x07
+GetBitmask:
+			MOVWF	Offset
+			MOVLW	LOW	BitMaskTable	;
+			ADDWF	Offset,f
+			MOVLW	HIGH	BitMaskTable
+			BTFSC	STATUS,C
+			ADDLW	0x01
+			MOVWF	PCLATH
+
+			MOVF	Offset,w
+#if (BitMaskTable>>8)!=(BitMaskTableEnd>>8)
+	Error "Segment Error"
+#endif
+			MOVWF	PCL			; load computed offset in PCL
+BitMaskTable:
+			RETLW	0x01
+			RETLW	0x02
+			RETLW	0x04
+			RETLW	0x08
+			RETLW	0x10
+			RETLW	0x20
+			RETLW	0x40
+			RETLW	0x80
+BitMaskTableEnd:
+
+;--------------------------------------------------------------------
+; sets RAM location and DisconnectRelayRegister0 according to BitMask
+SetDisconnectRelayReg0:
+			MOVF	BitMask,w
+			IORWF	DisconnectRelayRamReg0,f
+			MOVF	DisconnectRelayRamReg0,w
+			GOTO	UpdateDisconnectRelayReg0
+
+;--------------------------------------------------------------------
+; sets RAM location and DisconnectRelayRegister1 according to BitMask
+SetDisconnectRelayReg1:
+			MOVF	BitMask,w
+			IORWF	DisconnectRelayRamReg1,f
+			MOVF	DisconnectRelayRamReg1,w
+			GOTO	UpdateDisconnectRelayReg1
+
+;--------------------------------------------------------------------
+; resets RAM location and DisconnectRelayRegister0 according to BitMask
+ResetDisconnectRelayReg0:
+			MOVLW	0xFF
+			XORWF	BitMask,w
+			ANDWF	DisconnectRelayRamReg0,f
+			MOVF	DisconnectRelayRamReg0,w
+			GOTO	UpdateDisconnectRelayReg0
+
+;--------------------------------------------------------------------
+; resets RAM location and DisconnectRelayRegister1 according to BitMask
+ResetDisconnectRelayReg1:
+			MOVLW	0xFF
+			XORWF	BitMask,w
+			ANDWF	DisconnectRelayRamReg1,f
+			MOVF	DisconnectRelayRamReg1,w
+			GOTO	UpdateDisconnectRelayReg1
+
+;--------------------------------------------------------------------
+; in: DisconnectRelayRamReg0
+UpdateDisconnectRelayReg0:
+			CALL	ResetStrobe
+;
+			MOVLW	0x08
+			MOVWF	BitMask
+			MOVF	DisconnectRelayRamReg0,w
+			MOVWF	temp
+UpdateDisconnectRelayReg0a:
+			BCF	Flag,_Success
+			BTFSC	temp,7
+			BSF	Flag,_Success
+; set/reset data
+			BTFSS	Flag,_Success
+			CALL	ResetDat
+			BTFSC	Flag,_Success
+			CALL	SetDat
+; latch bit for Reg4
+			BSF	RAMportB,_CP4
+			CALL	UpdatePortB
+			BCF	RAMportB,_CP4
+			CALL	UpdatePortB
+
+; prepare for next bit
+			RLF	temp,f
+
+			DECFSZ	BitMask,f
+			GOTO	UpdateDisconnectRelayReg0a
+; latch output data
+			CALL	SetStrobe
+			CALL	ResetStrobe
+			RETURN
+
+;--------------------------------------------------------------------
+; in: DisconnectRelayRamReg1
+UpdateDisconnectRelayReg1:
+			CALL	ResetStrobe
+;
+			MOVLW	0x08
+			MOVWF	BitMask
+			MOVF	DisconnectRelayRamReg1,w
+			MOVWF	temp
+UpdateDisconnectRelayReg1a:
+			BCF	Flag,_Success
+			BTFSC	temp,7
+			BSF	Flag,_Success
+; set/reset data
+			BTFSS	Flag,_Success
+			CALL	ResetDat
+			BTFSC	Flag,_Success
+			CALL	SetDat
+; latch bit for Reg5
+			BSF	RAMportB,_CP5
+			CALL	UpdatePortB
+			BCF	RAMportB,_CP5
+			CALL	UpdatePortB
+
+; prepare for next bit
+			RLF	temp,f
+
+			DECFSZ	BitMask,f
+			GOTO	UpdateDisconnectRelayReg1a
+; latch output data
+			CALL	SetStrobe
+			CALL	ResetStrobe
+			RETURN
+
+;--------------------------------------------------------------------
+ActivateGreenLEDc:
+			MOVF	ChannelNumber,w
+;--------------------------------------------------------------------
+; in: W=0x00.._MaxChannelNumber - LED number
+ActivateGreenLED:
+; check range
+			MOVWF	LED_Number
+			MOVLW	_MaxChannelNumber+1
+			SUBWF	LED_Number,w
+			BTFSC	STATUS,C
+			GOTO	LED_NumberOutOfRangeError
+; LED number within range
+; calculate register number
+			RRF	LED_Number,w
+			MOVWF	temp
+			RRF	temp,w
+			ANDLW	0x03		; 
+			MOVWF	RegisterNumber
+; calculate bit number
+			MOVLW	0x03		; 
+			ANDWF	LED_Number,w
+			MOVWF	BitNumber
+; calculate bit mask
+			MOVF	BitNumber,w
+			CALL	GetRegBitmask
+			MOVWF	BitMask
+; shift one bit left to select Green LED
+		ADDWF	BitMask,f
+; update corresponding register
+			MOVF	RegisterNumber,w
+			SUBLW	0x00
+			BTFSC	STATUS,Z
+			GOTO	SetReg0
+			SUBLW	0x00
+
+			MOVF	RegisterNumber,w
+			SUBLW	0x01
+			BTFSC	STATUS,Z
+			GOTO	SetReg1
+			SUBLW	0x01
+
+			MOVF	RegisterNumber,w
+			SUBLW	0x02
+			BTFSC	STATUS,Z
+			GOTO	SetReg2
+			SUBLW	0x02
+
+			MOVF	RegisterNumber,w
+			SUBLW	0x03
+			BTFSC	STATUS,Z
+			GOTO	SetReg3
+;			SUBLW	0x03
+
+			MOVLW	_ErrorCode03
+			GOTO	ShouldNeverHappenError
+;			RETURN
+
+;--------------------------------------------------------------------
+ActivateRedLEDc:
+			MOVF	ChannelNumber,w
+; in: W=0x00.._MaxChannelNumber - LED number
+ActivateRedLED:
+; check range
+			MOVWF	LED_Number
+			MOVLW	_MaxChannelNumber+1
+			SUBWF	LED_Number,w
+			BTFSC	STATUS,C
+			GOTO	LED_NumberOutOfRangeError
+; LED number within range
+; calculate register number
+			RRF	LED_Number,w
+			MOVWF	temp
+			RRF	temp,w
+			ANDLW	0x03		; 
+			MOVWF	RegisterNumber
+; calculate bit number
+			MOVLW	0x03		; 
+			ANDWF	LED_Number,w
+			MOVWF	BitNumber
+
+; calculate bit mask
+			MOVF	BitNumber,w
+			CALL	GetRegBitmask
+			MOVWF	BitMask
+; update corresponding register
+			MOVF	RegisterNumber,w
+			SUBLW	0x00
+			BTFSC	STATUS,Z
+			GOTO	SetReg0
+			SUBLW	0x00
+
+			MOVF	RegisterNumber,w
+			SUBLW	0x01
+			BTFSC	STATUS,Z
+			GOTO	SetReg1
+			SUBLW	0x01
+
+			MOVF	RegisterNumber,w
+			SUBLW	0x02
+			BTFSC	STATUS,Z
+			GOTO	SetReg2
+			SUBLW	0x02
+
+			MOVF	RegisterNumber,w
+			SUBLW	0x03
+			BTFSC	STATUS,Z
+			GOTO	SetReg3
+;			SUBLW	0x03
+
+			MOVLW	_ErrorCode03
+			GOTO	ShouldNeverHappenError
+;			RETURN
+
+;--------------------------------------------------------------------
+; sets RAM location and Register0 according to BitMask
+SetReg0:
+			MOVF	BitMask,w
+			IORWF	LED_RamReg0,f
+			MOVF	LED_RamReg0,w
+			GOTO	UpdateReg0
+;--------------------------------------------------------------------
+; sets RAM location and Register1 according to BitMask
+SetReg1:
+			MOVF	BitMask,w
+			IORWF	LED_RamReg1,f
+			MOVF	LED_RamReg1,w
+			GOTO	UpdateReg1
+;--------------------------------------------------------------------
+; sets RAM location and Register2 according to BitMask
+SetReg2:
+			MOVF	BitMask,w
+			IORWF	LED_RamReg2,f
+			MOVF	LED_RamReg2,w
+			GOTO	UpdateReg2
+;--------------------------------------------------------------------
+; sets RAM location and Register3 according to BitMask
+SetReg3:
+			MOVF	BitMask,w
+			IORWF	LED_RamReg3,f
+			MOVF	LED_RamReg3,w
+			GOTO	UpdateReg3
+
+;--------------------------------------------------------------------
+DeactivateGreenLEDc:
+			MOVF	ChannelNumber,w
+; in: W=0..15 - LED number
+DeactivateGreenLED:
+; check range
+			MOVWF	LED_Number
+			MOVLW	_MaxChannelNumber+1
+			SUBWF	LED_Number,w
+			BTFSC	STATUS,C
+			GOTO	LED_NumberOutOfRangeError
+; LED number within range
+; calculate register number
+			RRF	LED_Number,w
+			MOVWF	temp
+			RRF	temp,w
+			ANDLW	0x03		; 
+			MOVWF	RegisterNumber
+; calculate bit number
+			MOVLW	0x03		; 
+			ANDWF	LED_Number,w
+			MOVWF	BitNumber
+
+; update LED_Register0
+			MOVF	BitNumber,w
+			CALL	GetRegBitmask
+			MOVWF	BitMask
+; shift one bit left to select Green LED
+		ADDWF	BitMask,f
+
+; update corresponding register
+			MOVF	RegisterNumber,w
+			SUBLW	0x00
+			BTFSC	STATUS,Z
+			GOTO	ResetReg0
+			SUBLW	0x00
+
+			MOVF	RegisterNumber,w
+			SUBLW	0x01
+			BTFSC	STATUS,Z
+			GOTO	ResetReg1
+			SUBLW	0x01
+
+			MOVF	RegisterNumber,w
+			SUBLW	0x02
+			BTFSC	STATUS,Z
+			GOTO	ResetReg2
+			SUBLW	0x02
+
+			MOVF	RegisterNumber,w
+			SUBLW	0x03
+			BTFSC	STATUS,Z
+			GOTO	ResetReg3
+;			SUBLW	0x03
+
+			GOTO	ShouldNeverHappenError
+			RETURN
+
+;--------------------------------------------------------------------
+DeactivateRedLEDc:
+			MOVF	ChannelNumber,w
+; in: W=0..15 - LED number
+DeactivateRedLED:
+; check range
+			MOVWF	LED_Number
+			MOVLW	_MaxChannelNumber+1
+			SUBWF	LED_Number,w
+			BTFSC	STATUS,C
+			GOTO	LED_NumberOutOfRangeError
+; LED number within range
+; calculate register number
+			RRF	LED_Number,w
+			MOVWF	temp
+			RRF	temp,w
+			ANDLW	0x03		; 
+			MOVWF	RegisterNumber
+; calculate bit number
+			MOVLW	0x03		; 
+			ANDWF	LED_Number,w
+			MOVWF	BitNumber
+
+; update LED_Register0
+			MOVF	BitNumber,w
+			CALL	GetRegBitmask
+			MOVWF	BitMask
+; update corresponding register
+			MOVF	RegisterNumber,w
+			SUBLW	0x00
+			BTFSC	STATUS,Z
+			GOTO	ResetReg0
+			SUBLW	0x00
+
+			MOVF	RegisterNumber,w
+			SUBLW	0x01
+			BTFSC	STATUS,Z
+			GOTO	ResetReg1
+			SUBLW	0x01
+
+			MOVF	RegisterNumber,w
+			SUBLW	0x02
+			BTFSC	STATUS,Z
+			GOTO	ResetReg2
+			SUBLW	0x02
+
+			MOVF	RegisterNumber,w
+			SUBLW	0x03
+			BTFSC	STATUS,Z
+			GOTO	ResetReg3
+;			SUBLW	0x03
+
+			GOTO	ShouldNeverHappenError
+			RETURN
+
+;--------------------------------------------------------------------
+; resets RAM location and Register0 according to BitMask
+ResetReg0:
+			MOVLW	0xFF
+			XORWF	BitMask,w
+			ANDWF	LED_RamReg0,f
+			MOVF	LED_RamReg0,w
+			GOTO	UpdateReg0
+;--------------------------------------------------------------------
+; resets RAM location and Register1 according to BitMask
+ResetReg1:
+			MOVLW	0xFF
+			XORWF	BitMask,w
+			ANDWF	LED_RamReg1,f
+			MOVF	LED_RamReg1,w
+			GOTO	UpdateReg1
+;--------------------------------------------------------------------
+; resets RAM location and Register2 according to BitMask
+ResetReg2:
+			MOVLW	0xFF
+			XORWF	BitMask,w
+			ANDWF	LED_RamReg2,f
+			MOVF	LED_RamReg2,w
+			GOTO	UpdateReg2
+;--------------------------------------------------------------------
+; resets RAM location and Register3 according to BitMask
+ResetReg3:
+			MOVLW	0xFF
+			XORWF	BitMask,w
+			ANDWF	LED_RamReg3,f
+			MOVF	LED_RamReg3,w
+			GOTO	UpdateReg3
+
+;--------------------------------------------------------------------
+; in: LED_RamReg0
+UpdateReg0:
+			CALL	ResetStrobe
+;
+			MOVLW	0x08
+			MOVWF	BitMask
+			MOVF	LED_RamReg0,w
+			MOVWF	temp
+UpdateReg0a:
+			BCF	Flag,_Success
+			BTFSC	temp,7
+			BSF	Flag,_Success
+; set/reset data
+			BTFSS	Flag,_Success
+			CALL	ResetDat
+			BTFSC	Flag,_Success
+			CALL	SetDat
+; latch bit for Reg0
+			BSF	RAMportB,_CP0
+			CALL	UpdatePortB
+			BCF	RAMportB,_CP0
+			CALL	UpdatePortB
+; prepare for next bit
+			RLF	temp,f
+
+			DECFSZ	BitMask,f
+			GOTO	UpdateReg0a
+; latch output data
+			CALL	SetStrobe
+			CALL	ResetStrobe
+			RETURN
+
+;--------------------------------------------------------------------
+; in: LED_RamReg1
+UpdateReg1:
+			CALL	ResetStrobe
+;
+			MOVLW	0x08
+			MOVWF	BitMask
+			MOVF	LED_RamReg1,w
+			MOVWF	temp
+UpdateReg1a:
+			BCF	Flag,_Success
+			BTFSC	temp,7
+			BSF	Flag,_Success
+; set/reset data
+			BTFSS	Flag,_Success
+			CALL	ResetDat
+			BTFSC	Flag,_Success
+			CALL	SetDat
+; latch bit for Reg1
+			BSF	RAMportB,_CP1
+			CALL	UpdatePortB
+			BCF	RAMportB,_CP1
+			CALL	UpdatePortB
+
+; prepare for next bit
+			RLF	temp,f
+
+			DECFSZ	BitMask,f
+			GOTO	UpdateReg1a
+; latch output data
+			CALL	SetStrobe
+			CALL	ResetStrobe
+			RETURN
+
+;--------------------------------------------------------------------
+; in: LED_RamReg2
+UpdateReg2:
+			CALL	ResetStrobe
+;
+			MOVLW	0x08
+			MOVWF	BitMask
+			MOVF	LED_RamReg2,w
+			MOVWF	temp
+UpdateReg2a:
+			BCF	Flag,_Success
+			BTFSC	temp,7
+			BSF	Flag,_Success
+; set/reset data
+			BTFSS	Flag,_Success
+			CALL	ResetDat
+			BTFSC	Flag,_Success
+			CALL	SetDat
+; latch bit for Reg2
+			BSF	RAMportB,_CP2
+			CALL	UpdatePortB
+			BCF	RAMportB,_CP2
+			CALL	UpdatePortB
+
+; prepare for next bit
+			RLF	temp,f
+
+			DECFSZ	BitMask,f
+			GOTO	UpdateReg2a
+; latch output data
+			CALL	SetStrobe
+			CALL	ResetStrobe
+			RETURN
+
+;--------------------------------------------------------------------
+; in: LED_RamReg3
+UpdateReg3:
+			CALL	ResetStrobe
+;
+			MOVLW	0x08
+			MOVWF	BitMask
+			MOVF	LED_RamReg3,w
+			MOVWF	temp
+UpdateReg3a:
+			BCF	Flag,_Success
+			BTFSC	temp,7
+			BSF	Flag,_Success
+; set/reset data
+			BTFSS	Flag,_Success
+			CALL	ResetDat
+			BTFSC	Flag,_Success
+			CALL	SetDat
+; latch bit for Reg3
+			BSF	RAMportB,_CP3
+			CALL	UpdatePortB
+			BCF	RAMportB,_CP3
+			CALL	UpdatePortB
+
+; prepare for next bit
+			RLF	temp,f
+
+			DECFSZ	BitMask,f
+			GOTO	UpdateReg3a
+; latch output data
+			CALL	SetStrobe
+			CALL	ResetStrobe
+			RETURN
+
+;--------------------------------------------------------------------
+ResetStrobe:
+			BCF	RAMportC,_STR
+			GOTO	UpdatePortC
+;--------------------------------------------------------------------
+SetStrobe:
+			BSF	RAMportC,_STR
+			GOTO	UpdatePortC
+;--------------------------------------------------------------------
+ResetDat:
+			BCF	RAMportC,_DAT
+			GOTO	UpdatePortC
+;--------------------------------------------------------------------
+SetDat:
+			BSF	RAMportC,_DAT
+			GOTO	UpdatePortC
+
+;--------------------------------------------------------------------
+GetRegBitmask:
+			MOVWF	Offset
+			MOVLW	LOW	RegBitMaskTable	;
+			ADDWF	Offset,f
+			MOVLW	HIGH	RegBitMaskTable
+			BTFSC	STATUS,C
+			ADDLW	0x01
+			MOVWF	PCLATH
+
+			MOVF	Offset,w
+#if (RegBitMaskTable>>8)!=(RegBitMaskTableEnd>>8)
+	Error "Segment Error"
+#endif
+			MOVWF	PCL			; load computed offset in PCL
+RegBitMaskTable:
+			RETLW	0x01
+			RETLW	0x04
+			RETLW	0x10
+			RETLW	0x40
+RegBitMaskTableEnd:
+
+;--------------------------------------------------------------------
+EE_WriteVfyError:
+			MOVLW	_EE_WriteVfyError
+			GOTO	CriticalError
+;--------------------------------------------------------------------
+ShouldNeverHappenError:
+;			MOVLW	_ShouldNeverHappenError
+			GOTO	CriticalError
+;--------------------------------------------------------------------
+RelayNumberOutOfRangeError:
+			MOVLW	_RelayNumberOutOfRangeError
+			GOTO	CriticalError
+LED_NumberOutOfRangeError:
+			MOVLW	_LED_NumberOutOfRangeError
+			GOTO	CriticalError
+;--------------------------------------------------------------------
+CriticalError:
+			MOVWF	ErrorCode
+			MOVLW	'E'
+			CALL	T_SendChar
+			MOVF	ErrorCode,w
+			CALL	DisplayHexValue
+CriticalError01:
+			CALL	ToggleSpeaker
+			CALL	Delay1ms
+			CALL	ToggleSpeaker
+			CALL	Delay1ms
+			GOTO	CriticalError01
+
+;--------------------------------------------------------------------
+Delay1ms:
+#if CLOCK!=D'4000000'
+	ERROR	"Unsupported clock speed"
+#endif
+			MOVLW	D'99'
+			MOVWF	DelayVal0
+Delay1ms01:
+			CLRWDT
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			DECFSZ	DelayVal0,f
+			GOTO	Delay1ms01
+			NOP
+			GOTO	$+1
+			GOTO	$+1
+			RETURN
+
+;--------------------------------------------------------------------
+UpdatePortA:
+			MOVWF	RAMportAtemp
+			MOVF	RAMportA,w
+			MOVWF	PORTA
+			MOVF	RAMportAtemp,w
+			RETURN
+;--------------------------------------------------------------------
+UpdatePortB:
+			MOVWF	RAMportBtemp
+			MOVF	RAMportB,w
+			MOVWF	PORTB
+			MOVF	RAMportBtemp,w
+			RETURN
+;--------------------------------------------------------------------
+UpdatePortC:
+			MOVWF	RAMportCtemp
+			MOVF	RAMportC,w
+			MOVWF	PORTC
+			MOVF	RAMportCtemp,w
+			RETURN
+
+;--------------------------------------------------------------------
+#include "rs232sw.asm"
+
+;--------------------------------------------------------------------
+;----------------- Display Hexadecimal Value (Byte) -----------------
+DisplayHexValue:
+			MOVWF	HexValue
+			SWAPF	HexValue,w
+; process higher 4 bits
+			CALL	DisplayHex01
+; Process lower 4 Bits
+			MOVF	HexValue,w
+			CALL	DisplayHex01
+			MOVF	HexValue,w
+			RETURN
+
+;--------------------------------------------------------------------
+DisplayHex01:
+			ANDLW	0Fh
+			SUBLW	.10-1
+			BTFSC	STATUS,C
+			GOTO	NumberL
+; Letter (A..F)
+			XORLW	0FFh
+			ADDLW	'A'
+			GOTO	NumberL1
+NumberL:
+			ADDLW	0F6h	; =-10
+			XORLW	0FFh
+			ADDLW	'0'
+NumberL1:
+			GOTO	T_SendChar
+
+;--------------------------------------------------------------------
+; Timing: 7 (including CALL)
+ClearElapsedTime:
+			CLRF	ElapsedTimeG
+			CLRF	ElapsedTimeH
+			CLRF	ElapsedTimeL
+			RETURN
+
+;--------------------------------------------------------------------
+; Timing: 9 commands (incl. CALL)
+IncElapsedTime:
+			INCFSZ	ElapsedTimeL,f
+			GOTO	IE0
+			INCFSZ	ElapsedTimeH,f
+			GOTO	IncElapsedTimeRet
+			INCF	ElapsedTimeG,f
+			RETURN
+IE0:
+			GOTO	IncElapsedTimeRet
+IncElapsedTimeRet:
+			RETURN
+;--------------------------------------------------------------------
+; Fixed timing: 25 cycles (incl. CALL)
+TimeoutCheck:
+; Compare ElapsedTime And specified Time
+; Compare highest bytes
+			MOVF	TimeoutG,w		;
+			SUBWF	ElapsedTimeG,w		; W:=ElapsedTimeG-nn
+			BTFSS	STATUS,C
+			GOTO	TE_ExitG		; C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+			BTFSS	STATUS,Z
+			GOTO	TE_TimeoutG		; ElapsedTimeH>SpecifiedTimeH
+			NOP
+; Compare higher bytes
+; 18 cycles (incl. CALL)
+;TimeoutCheck:
+			MOVF	TimeoutH,w		;
+			SUBWF	ElapsedTimeH,w		; W:=ElapsedTimeH-nn
+			BTFSS	STATUS,C
+			GOTO	TE_Exit01		; C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+			BTFSC	STATUS,Z
+			GOTO	CompareL
+			GOTO	Timeout01		; ElapsedTimeH>SpecifiedTimeH
+Timeout01:
+			GOTO	$+1
+			GOTO	Timeout
+TE_TimeoutG:
+			GOTO	$+1
+TE_ExitG:
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			NOP
+TE_Exit01:
+			GOTO	$+1
+			GOTO	$+1
+			NOP
+			GOTO	TE_Exit
+CompareL:
+; Compare lower bytes
+			MOVF	TimeoutL,W		;
+			SUBWF	ElapsedTimeL,w		;W:=ElapsedTimeL-nn
+			BTFSS	STATUS,C		;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+			GOTO	TE_Exit
+			NOP
+; If ElapsedTime>Timeout Value then we're here
+Timeout:
+			NOP
+			ANDLW	0x00
+			RETURN			; Timeout has been reached
+TE_Exit:
+			MOVLW	0x01
+			IORLW	0x00		; Timeout hasn't been reached
+			RETURN
+
+;--------------------------------------------------------------------
+PowerOnInit:
+; disable interrupts
+			CLRF	INTCON
+
+; Set Bank 0 (00h-7fh)
+			BCF	STATUS,RP1
+			BCF	STATUS,RP0
+
+; Set Bank 1 (80h -ffh)
+			BSF	STATUS,RP0
+; set operating mode for PORTA - digital operations
+			MOVLW	(1<<PCFG2)|(1<<PCFG1)
+			MOVWF	ADCON1	& 0x7F
+
+; initialize ports
+			MOVLW	_Init_A
+			MOVWF	PORTA	; TRISA		; Set data direction for PORTA
+			MOVLW	_Init_B
+			MOVWF	PORTB	; TRISB		; Set data direction for PORTB
+			MOVLW	_Init_C1
+			MOVWF	PORTC	; TRISC		; Set data direction for PORTC
+			BCF	STATUS,RP0
+
+; initialize variables
+			CLRF	RAMportB
+
+			CLRF	LED_RamReg0
+			CLRF	LED_RamReg1
+			CLRF	LED_RamReg2
+			CLRF	LED_RamReg3
+
+			RETURN
+
+;--------------------------------------------------------------------
+TerminalMenu:
+TerminalMenu00:
+; show welcome message
+			MOVLW	HIGH	WelcomeMessageString
+			MOVWF	DataSetAddrH
+			MOVLW	LOW	WelcomeMessageString
+			MOVWF	DataSetAddrL
+			MOVLW	_WelcomeMessageStringLength
+			MOVWF	DataSetLength
+
+			CALL	DisplayMessage
+
+TerminalMenu01:
+			CALL	T_GetChar
+			MOVWF	CharCode
+; exit if ESC
+			MOVLW	_ESC
+			SUBWF	CharCode,w
+			BTFSC	STATUS,Z
+			GOTO	TerminalMenuRet
+; check for '1'
+			MOVLW	'1'
+			SUBWF	CharCode,w
+			BTFSC	STATUS,Z
+			GOTO	Test01
+
+			GOTO	TerminalMenu00
+TerminalMenuRet:
+			RETURN
+;--------------------------------------------------------------------
+Test01:
+Test01_Loop:
+			MOVLW	0x55
+			CALL	DisplayHexValue
+			MOVLW	0xAA
+			CALL	DisplayHexValue
+
+			MOVLW	' '
+			CALL	T_SendChar
+
+			CALL	GetPCF_Minutes
+			MOVF	Minutes,w
+			CALL	DisplayHexValue
+
+			CALL	GetPCF_Seconds
+			MOVF	Seconds,w
+			CALL	DisplayHexValue
+
+			CALL	DisplayCR_LF
+
+			CALL	CheckT_RX_Status
+			BTFSS	STATUS,Z
+			GOTO	Test01_Ret
+; no terminal activity
+			GOTO	Test01_Loop
+Test01_Ret:
+			RETURN
+;--------------------------------------------------------------------
+; in: DataSetAddrH, DataSetAddrL, DataSetLength
+DisplayMessage:
+			CLRF	ByteCounter	; pointer
+DisplayMessage01:
+; get data byte from program memory
+			MOVF	ByteCounter,w
+			CALL	GetDataByte
+			CALL	T_SendChar
+
+			INCF	ByteCounter,f
+			INCF	ByteCounter,w
+			SUBWF	DataSetLength,w
+			BTFSC	STATUS,C
+			GOTO	DisplayMessage01
+			RETURN
+
+;--------------------------------------------------------------------
+DisplayCR_LF:
+			MOVLW	CR
+			CALL	T_SendChar
+			MOVLW	LF
+			GOTO	T_SendChar
+
+;--------------------------------------------------------------------
+; get current character from table in program memory
+; in: W=offset
+GetDataByte:
+			MOVWF	Offset
+			MOVF	DataSetAddrL,w
+			ADDWF	Offset,f	
+			MOVF	DataSetAddrH,w
+			BTFSC	STATUS,C
+			ADDLW	1
+			MOVWF	PCLATH
+			MOVF	Offset,w
+			MOVWF	PCL
+
+;--------------------------------------------------------------------
+; out: Z=1 when data detected
+CheckTerminalActivity:
+			CALL	SetWaitTerminalTimeout
+			CALL	ClearElapsedTime
+CheckTerminalActivity01:
+			CALL	CheckT_RX_Status
+			BTFSS	STATUS,Z
+			GOTO	CheckTerminalActivityOn
+; no terminal activity
+			CALL	IncElapsedTime
+			CALL	TimeoutCheck
+			BTFSS	STATUS,Z		; 1
+			GOTO	CheckTerminalActivity01
+; if timeout - no data detected
+			GOTO	ReturnOne
+CheckTerminalActivityOn:
+			GOTO	ReturnZero
+
+;--------------------------------------------------------------------
+_WaitTerminalTimeout	EQU	0x8000		;
+SetWaitTerminalTimeout:
+			MOVLW	0x00
+			MOVWF	TimeoutG
+			MOVLW	HIGH	_WaitTerminalTimeout
+			MOVWF	TimeoutH
+			MOVLW	LOW	_WaitTerminalTimeout
+			MOVWF	TimeoutL
+			RETURN
+;--------------------------------------------------------------------
+WelcomeMessageString:
+			RETLW	CR
+			RETLW	LF
+			RETLW	LF
+			RETLW	'P'
+			RETLW	'h'
+			RETLW	'o'
+			RETLW	'n'
+			RETLW	'e'
+			RETLW	' '
+			RETLW	'l'
+			RETLW	'i'
+			RETLW	'n'
+			RETLW	'e'
+			RETLW	' '
+			RETLW	'm'
+			RETLW	'o'
+			RETLW	'n'
+			RETLW	'i'
+			RETLW	't'
+			RETLW	'o'
+			RETLW	'r'
+			RETLW	' '
+			RETLW	CR
+			RETLW	LF
+
+_WelcomeMessageStringLength	EQU	$-WelcomeMessageString
+
+;--------------------------------------------------------------------
+			END

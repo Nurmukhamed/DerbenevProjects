@@ -1,0 +1,101 @@
+;--------------------------------------------------------------------
+;LED_RefreshSample:
+;			CALL	LED_Refresh
+;			GOTO	LED_RefreshSample
+
+;--------------------------------------------------------------------
+; Used memory:
+; RefreshCounter
+
+;--------------------------------------------------------------------
+_MaxRefreshValue	EQU	0x2	; 0,1,2
+; initialize counter
+			CLRF	RefreshCounter
+;--------------------------------------------------------------------
+LED_Refresh:
+			INCF	RefreshCounter,w
+			SUBLW	_MaxRefreshValue
+			BTFSS	STATUS,C
+			MOVLW	_MaxRefreshValue
+			SUBLW	_MaxRefreshValue
+			MOVWF	RefreshCounter
+
+			ADDLW	LOW RefreshTable
+			MOVWF	RefreshOffset
+			MOVLW	HIGH RefreshTable
+			BTFSC	STATUS,C
+			ADDLW	1
+			MOVWF	PCLATH
+			MOVF	RefreshOffset,w		
+			MOVWF	PCL			; load computed offset in PCL
+;--------------------------------------------------------------------
+RefreshTable:
+; deselect all
+			GOTO	Refresh0
+			GOTO	Refresh1
+			GOTO	Refresh2
+RefreshTableEnd:
+;--------------------------------------------------------------------
+Refresh0:
+			CALL	SelectNone
+	CALL	HW_CheckButtons01
+			MOVF	Digit0,w
+			MOVWF	PORTB
+			BCF	RAMportA,_NotSelect0
+			MOVF	RAMportA,w
+			MOVWF	PORTA
+			RETURN
+;--------------------------------------------------------------------
+Refresh1:
+			CALL	SelectNone
+	CALL	HW_CheckButtons01
+			MOVF	Digit1,w
+			MOVWF	PORTB
+			BCF	RAMportA,_NotSelect1
+			MOVF	RAMportA,w
+			MOVWF	PORTA
+			RETURN
+;--------------------------------------------------------------------
+Refresh2:
+			CALL	SelectNone
+	CALL	HW_CheckButtons01
+			MOVF	Digit2,w
+			MOVWF	PORTB
+			BCF	RAMportA,_NotSelect2
+			MOVF	RAMportA,w
+			MOVWF	PORTA
+			RETURN
+
+;--------------------------------------------------------------------
+SelectNone:
+			MOVLW	(1<<_NotSelect0)|(1<<_NotSelect1)|(1<<_NotSelect2)|(1<<_NotSelect3)
+			IORWF	RAMportA,f
+			MOVF	RAMportA,w
+			MOVWF	PORTA
+			RETURN
+;--------------------------------------------------------------------
+HW_CheckButtons01:
+	CLRF	ButtonState
+	retlw 0x00
+			MOVLW	0xFF
+			MOVWF	PORTB
+; reprogram port to input
+		BSF	STATUS,RP0
+		MOVLW	(1<<_Button0)|(1<<_Button1)
+		IORWF	PORTA,f
+		BCF	STATUS,RP0
+; check buttons
+			MOVF	BUTTON_PORT,w
+			ANDLW	(1<<_Button0)|(1<<_Button1)
+			XORLW	(1<<_Button0)|(1<<_Button1)
+		MOVWF	ButtonState
+; reprogram port to output
+		MOVF	RAMportA,w
+		MOVWF	PORTA
+
+		BSF	STATUS,RP0
+		MOVLW	((1<<_Button0)|(1<<_Button1))^0xFF
+		ANDWF	PORTA,f
+		BCF	STATUS,RP0
+			RETURN
+

@@ -1,0 +1,560 @@
+MPASM 03.20.02 Released       BUSYDET.ASM   3-27-2004  12:23:39         PAGE  1
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00001                         TITLE   "PROJECT"
+                      00002                         LIST P=12F629
+                      00003 #include <p12f629.inc>        ; processor specific variable definitions
+                      00001         LIST
+                      00002 ; P12F629.INC  Standard Header File, Version 1.04    Microchip Technology, Inc.
+                      00222         LIST
+2007   3F40           00004         __CONFIG  _CP_ON & _WDT_OFF & _BODEN_ON & _PWRTE_ON & _LP_OSC & _MCLRE_OFF
+                      00005 
+                      00006 ;ZQ=32000 Hz
+                      00007 ;--------------------------------------------------------------------
+                      00008 ; Constants
+  00000000            00009 wasRep  equ     0
+  00000006            00010 min_per equ     d'6'
+  0000000C            00011 max_per equ     d'12'   ;not including
+  00000005            00012 min_tone        equ     d'5'    ;100 mS
+  00000002            00013 ovf_tone        equ     d'2'
+  0000004B            00014 max_tone        equ     d'75'   ;1.5 s
+                      00015 ;tone_limit     equ     d'15'
+  000000DF            00016 optval  equ     B'11011111'
+  00000020            00017 intval  equ     B'00100000'
+                      00018 ; valueadcon1   equ     B'00000111'     ; for PIC12F675
+                      00019 
+                      00020 ;--------------------------------------------------------------------
+                      00021 ; bits
+                      00022 ; FLAGS
+  00000000            00023 tmr_ovf         equ     0x0
+  00000001            00024 tone_ok         equ     0x1
+                      00025 ; GPIO
+  00000000            00026 _Busy   equ             0
+                      00027 ;line   equ             3
+  00000003            00028 in      equ             3
+  00000001            00029 tone    equ             1
+  00000002            00030 _LED    equ             2
+                      00031 
+                      00032 ;=========================== Constants =============================
+  00000000            00033 valueGPIO       equ     B'00000000'
+  00000008            00034 modeGPIO        equ     (1<<in)
+                      00035 
+                      00036 ;=========================== RAM ====================================
+                      00037         CBLOCK  20h
+  00000020            00038         flags
+  00000021            00039         tone_cnt
+  00000022            00040         changes
+  00000023            00041         time1
+  00000024            00042         copyGPIO
+  00000025            00043         counter_low
+  00000026            00044         counter_high
+  00000027            00045         tone_on
+  00000028            00046         tone_off
+  00000029            00047         cycles
+                      00048         ENDC
+                      00049 
+                      00050 ;--------------------------------------------------------------------
+MPASM 03.20.02 Released       BUSYDET.ASM   3-27-2004  12:23:39         PAGE  2
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00051 
+                      00052 ;--------------------------------------------------------------------
+0000                  00053         ORG     0x0000
+0000   2808           00054         goto    start
+                      00055 ;--------------------------------------------------------------------
+                      00056 ; interrupt handler
+0004                  00057         ORG     0x0004
+                      00058 ;IntHandle:
+0004   110B           00059         bcf     INTCON,T0IF
+0005   1420           00060         bsf     flags,tmr_ovf
+0006   1622           00061         bsf     changes,4
+                      00062 ;       call    ind1
+                      00063 ;       RETFIE
+                      00064 ; return with interrupts disabled
+0007   0008           00065         return
+                      00066 
+                      00067 ;--------------------------------------------------------------------
+                      00068 
+0008                  00069 start:
+0008   20A5           00070         call    init    ;ports etc.
+0009   01A1           00071         clrf    tone_cnt
+                      00072         
+                      00073 #if 0
+                      00074 ; wait for line to be active (OH)
+                      00075 lp102:
+                      00076         btfss   GPIO,line       
+                      00077         goto    lp102
+                      00078         movlw   d'1'; 0.3 seconds off-hook
+                      00079         movwf   counter_high
+                      00080         clrf    counter_low
+                      00081 chk_low:
+                      00082         btfss   GPIO,line
+                      00083         goto    lp102
+                      00084         decfsz  counter_low,f
+                      00085         goto    chk_low
+                      00086         decfsz  counter_high,f
+                      00087         goto    chk_low
+                      00088 wait_tone1:
+                      00089         btfss   GPIO,line
+                      00090         goto    lp102
+                      00091 #endif
+000A                  00092 wait_tone1:
+000A   1024           00093         BCF     copyGPIO,_Busy
+000B   1124           00094         BCF     copyGPIO,_LED
+000C   0824           00095         MOVF    copyGPIO,w
+000D   0085           00096         MOVWF   GPIO
+                      00097 
+000E   2069           00098         call    tone_detect
+000F   1CA0           00099         btfss   flags,tone_ok
+0010   280A           00100         goto    wait_tone1
+                      00101 ;remove
+                      00102 ;       bsf     copyGPIO,_Busy
+                      00103 ;       movf    copyGPIO,w
+MPASM 03.20.02 Released       BUSYDET.ASM   3-27-2004  12:23:39         PAGE  3
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00104 ;       movwf   GPIO
+0011   01A9           00105         clrf    cycles
+0012                  00106 wt56:
+0012   3080           00107         movlw   d'128'
+0013   00A5           00108         movwf   counter_low
+0014   01A7           00109         clrf    tone_on
+0015   01A8           00110         clrf    tone_off
+                      00111 
+0016                  00112 wait_2s_tone:
+                      00113 ;       call    no_busy1
+0016   2069           00114         call    tone_detect     ;16ms
+0017   1CA0           00115         btfss   flags,tone_ok
+0018   281C           00116         goto    comp55
+0019   0AA7           00117         incf    tone_on,f
+001A   0BA5           00118         decfsz  counter_low,f
+001B   2816           00119         goto    wait_2s_tone
+001C                  00120 comp55:
+001C   08A5           00121         movf    counter_low,f
+001D   1903           00122         btfsc   STATUS,Z
+001E   2848           00123         goto    long_tone
+001F   3005           00124         movlw   min_tone
+0020   0227           00125         subwf   tone_on,w
+0021   1C03           00126         btfss   STATUS,C        
+0022   284B           00127         goto    no_busy  ; tone_on<min_tone
+0023   304B           00128         movlw   max_tone
+0024   0227           00129         subwf   tone_on,w
+0025   1803           00130         btfsc   STATUS,C
+0026   284B           00131         goto    no_busy  ; tone_on>=max_tone
+0027   3080           00132         movlw   d'128'
+0028   00A5           00133         movwf   counter_low
+0029                  00134 wait_2s_pause:
+                      00135 ;       call    no_busy1
+0029   2069           00136         call    tone_detect
+002A   18A0           00137         btfsc   flags,tone_ok
+002B   2831           00138         goto    comp56
+002C   1820           00139         btfsc   flags,tmr_ovf
+002D   0AA8           00140         incf    tone_off,f
+002E   0AA8           00141         incf    tone_off,f
+002F   0BA5           00142         decfsz  counter_low,f
+0030   2829           00143         goto    wait_2s_pause
+0031                  00144 comp56:
+0031   08A5           00145         movf    counter_low,f
+0032   1903           00146         btfsc   STATUS,Z
+0033   284B           00147         goto    no_busy
+0034   3005           00148         movlw   min_tone
+0035   0228           00149         subwf   tone_off,w
+0036   1C03           00150         btfss   STATUS,C        
+0037   284B           00151         goto    no_busy
+0038   304B           00152         movlw   max_tone
+0039   0228           00153         subwf   tone_off,w
+003A   1803           00154         btfsc   STATUS, C       
+003B   2847           00155         goto    long_pause
+003C   0AA9           00156         incf    cycles,f
+MPASM 03.20.02 Released       BUSYDET.ASM   3-27-2004  12:23:39         PAGE  4
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+003D   1D29           00157         btfss   cycles,2        ;4 ;3= 8 successive busy cycles
+003E   2812           00158         goto    wt56
+                      00159 ;comp57:
+003F   01A1           00160         clrf    tone_cnt
+                      00161 ;       call    no_busy1
+0040   0827           00162         movf    tone_on,w
+0041   02A8           00163         subwf   tone_off,f
+0042   1C03           00164         btfss   STATUS, C       
+0043   2851           00165         goto    busy1
+0044   0228           00166         subwf   tone_off,w
+0045   1C03           00167         btfss   STATUS, C       
+0046   2851           00168         goto    busy1   
+0047                  00169 long_pause:
+0047   01A1           00170         clrf    tone_cnt
+0048                  00171 long_tone:
+0048   0AA1           00172         incf    tone_cnt,f
+0049   1A21           00173         btfsc   tone_cnt,4
+004A   2851           00174         goto    busy1
+004B                  00175 no_busy:
+                      00176 #if 0
+                      00177         BCF     copyGPIO,_Busy
+                      00178         BCF     copyGPIO,_LED
+                      00179         movf    copyGPIO,w
+                      00180         movwf   GPIO
+                      00181 #endif
+004B   280A           00182         goto    wait_tone1
+                      00183 ;remove
+004C                  00184 no_busy1:
+                      00185 ;       bsf     copyGPIO,_Busy
+004C   0824           00186         movf    copyGPIO,w
+004D   0085           00187         movwf   GPIO
+                      00188 ;       bcf     copyGPIO,_Busy
+004E   0824           00189         movf    copyGPIO,w
+004F   0085           00190         movwf   GPIO
+0050   0008           00191         return
+0051                  00192 busy1:
+0051   01A1           00193         clrf    tone_cnt
+0052   1524           00194                 bsf     copyGPIO,_LED
+0053   1424           00195                 bsf     copyGPIO,_Busy
+                      00196 ;;      bsf     copyGPIO, pbx
+0054   0000           00197         NOP
+0055   0824           00198         movf    copyGPIO,w
+0056   0085           00199         movwf   GPIO
+0057   3007           00200         movlw   7
+0058   00A6           00201         movwf   counter_high
+0059   01A5           00202         clrf    counter_low
+005A                  00203 wt100:
+005A   0BA5           00204         decfsz  counter_low,f
+005B   285A           00205         goto    wt100
+005C   0BA6           00206         decfsz  counter_high,f
+005D   285A           00207         goto    wt100
+005E   1124           00208                 bcf     copyGPIO,_LED
+005F   1024           00209                 bcf     copyGPIO,_Busy
+MPASM 03.20.02 Released       BUSYDET.ASM   3-27-2004  12:23:39         PAGE  5
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0060   0824           00210         movf    copyGPIO,w
+0061   0085           00211         movwf   GPIO
+0062   280A           00212         goto    wait_tone1
+0063                  00213 ind1:
+0063   0000           00214         nop
+                      00215 ;       bsf     GPIO,_LED
+0064   0000           00216         nop
+0065   0000           00217         nop
+0066   0000           00218         nop
+                      00219 ;       bcf     GPIO,_LED
+0067   0000           00220         NOP
+0068   0008           00221         return
+0069                  00222 tone_detect:
+0069   3002           00223         movlw   2       ;2-for timer reload 
+006A   01A2           00224         clrf    changes
+006B   1020           00225         bcf     flags, tmr_ovf
+006C   10A0           00226         bcf     flags, tone_ok
+006D   0081           00227         movwf   TMR0
+006E   178B           00228         bsf     INTCON,GIE      ;timer interrupt enable
+006F                  00229 lp222:
+006F   1A22           00230         btfsc   changes,4 ; 16 semiperiods passed
+0070   28A0           00231         goto    no_tone
+0071   1985           00232         btfsc   GPIO, in ; |_
+0072   286F           00233         goto    lp222
+0073                  00234 rise220:
+0073   1A22           00235         btfsc   changes,4 ; 16 semiperiods passed
+0074   28A0           00236         goto    no_tone
+0075   1D85           00237         btfss   GPIO, in ; _|   ;exit by timer or GPIO interrupt
+0076   2873           00238         goto    rise220
+0077   0081           00239         movwf   TMR0
+0078                  00240 fall221:
+0078   1A22           00241         btfsc   changes,4 ; 16 semiperiods passed
+0079   2883           00242         goto    calc45
+007A   1985           00243         btfsc   GPIO, in
+007B   2878           00244         goto    fall221
+007C   0AA2           00245         incf    changes,f
+007D                  00246 rise221:
+007D   1A22           00247         btfsc   changes,4 ; 16 semiperiods passed
+007E   2883           00248         goto    calc45
+007F   1D85           00249         btfss   GPIO, in
+0080   287D           00250         goto    rise221
+0081   0AA2           00251         incf    changes,f
+                      00252 ;last modif
+0082   2878           00253         goto    fall221
+0083                  00254 calc45: 
+0083   138B           00255         bcf     INTCON,GIE      ;timer interrupt disable
+0084   0801           00256         movf    TMR0,w
+0085   00A3           00257         movwf   time1
+0086   03A3           00258         decf    time1,f ;  1 command correction for w transfer
+0087   03A3           00259         decf    time1,f ;  2 command correction for int dis
+0088   1820           00260         btfsc   flags, tmr_ovf
+0089   28A0           00261         goto    no_tone 
+                      00262 ; divide by 16
+MPASM 03.20.02 Released       BUSYDET.ASM   3-27-2004  12:23:39         PAGE  6
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+008A   1003           00263         bcf     STATUS, C
+008B   0CA3           00264         rrf     time1,f
+008C   1003           00265         bcf     STATUS,C
+008D   0CA3           00266         rrf     time1,f
+008E   1003           00267         bcf     STATUS,C
+008F   0CA3           00268         rrf     time1,f
+0090   1003           00269         bcf     STATUS,C
+0091   0CA3           00270         rrf     time1,f
+                      00271 ; comp66:
+0092   2063           00272         call    ind1
+0093   3006           00273         movlw   min_per
+0094   0223           00274         subwf   time1,W
+0095   1C03           00275         btfss   STATUS, C
+0096   28A0           00276         goto    no_tone
+0097   300C           00277         movlw   max_per
+0098   0223           00278         subwf   time1,W
+0099   1803           00279         btfsc   STATUS,C
+009A   28A0           00280         goto    no_tone
+009B   14A4           00281         bsf     copyGPIO, tone
+009C   0824           00282         movf    copyGPIO,w
+009D   0085           00283         movwf   GPIO
+009E   14A0           00284         bsf     flags, tone_ok
+009F   0008           00285         return
+00A0                  00286 no_tone:
+00A0   10A4           00287         bcf     copyGPIO,tone
+00A1   0824           00288         movf    copyGPIO,w
+00A2   0085           00289         movwf   GPIO
+00A3   10A0           00290         bcf     flags,tone_ok
+00A4   0008           00291         return
+                      00292 
+00A5                  00293 init:
+                      00294 ;       clrf    ADCON0
+00A5   3004           00295         movlw   B'00000100'
+00A6   00A4           00296         movwf   copyGPIO
+00A7   1683           00297         bsf     STATUS, RP0
+00A8   30DF           00298         movlw   optval
+00A9   0081           00299         movwf   OPTION_REG & 0x7F
+00AA   3008           00300         movlw   modeGPIO        
+00AB   0085           00301         movwf   TRISIO  & 0x7F
+00AC   3020           00302         movlw   intval
+00AD   008B           00303         movwf   INTCON
+                      00304 ;       movlw   B'00000111'
+                      00305 ;       movwf   ADCON1
+00AE   018C           00306         clrf    PIE1    & 0x7F
+00AF   1283           00307         bcf     STATUS, RP0
+00B0   3000           00308         movlw   valueGPIO
+00B1   0085           00309         movwf   GPIO
+00B2   0008           00310         return
+                      00311 
+                      00312 ;       org     2007h
+                      00313 ;       dw      _CP_OFF & _WDT_OFF & _PWRTE_ON & _LP_OSC & _MCLRE_OFF
+                      00314         
+                      00315         end
+MPASM 03.20.02 Released       BUSYDET.ASM   3-27-2004  12:23:39         PAGE  7
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+ADIE                              00000006
+ADIF                              00000006
+C                                 00000000
+CAL0                              00000002
+CAL1                              00000003
+CAL2                              00000004
+CAL3                              00000005
+CAL4                              00000006
+CAL5                              00000007
+CINV                              00000004
+CIS                               00000003
+CM0                               00000000
+CM1                               00000001
+CM2                               00000002
+CMCON                             00000019
+CMIE                              00000003
+CMIF                              00000003
+COUT                              00000006
+DC                                00000001
+EEADR                             0000009B
+EECON1                            0000009C
+EECON2                            0000009D
+EEDATA                            0000009A
+EEIE                              00000007
+EEIF                              00000007
+F                                 00000001
+FSR                               00000004
+GIE                               00000007
+GPIE                              00000003
+GPIF                              00000000
+GPIO                              00000005
+INDF                              00000000
+INTCON                            0000000B
+INTE                              00000004
+INTEDG                            00000006
+INTF                              00000001
+IOC                               00000096
+IOCB                              00000096
+IRP                               00000007
+NOT_BOD                           00000000
+NOT_GPPU                          00000007
+NOT_PD                            00000003
+NOT_POR                           00000001
+NOT_T1SYNC                        00000002
+NOT_TO                            00000004
+OPTION_REG                        00000081
+OSCCAL                            00000090
+PCL                               00000002
+PCLATH                            0000000A
+PCON                              0000008E
+PEIE                              00000006
+PIE1                              0000008C
+PIR1                              0000000C
+MPASM 03.20.02 Released       BUSYDET.ASM   3-27-2004  12:23:39         PAGE  8
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+PS0                               00000000
+PS1                               00000001
+PS2                               00000002
+PSA                               00000003
+RD                                00000000
+RP0                               00000005
+RP1                               00000006
+STATUS                            00000003
+T0CS                              00000005
+T0IE                              00000005
+T0IF                              00000002
+T0SE                              00000004
+T1CKPS0                           00000004
+T1CKPS1                           00000005
+T1CON                             00000010
+T1IE                              00000000
+T1IF                              00000000
+T1OSCEN                           00000003
+TMR0                              00000001
+TMR1CS                            00000001
+TMR1GE                            00000006
+TMR1H                             0000000F
+TMR1IE                            00000000
+TMR1IF                            00000000
+TMR1L                             0000000E
+TMR1ON                            00000000
+TRISIO                            00000085
+VR0                               00000000
+VR1                               00000001
+VR2                               00000002
+VR3                               00000003
+VRCON                             00000099
+VREN                              00000007
+VRR                               00000005
+W                                 00000000
+WPU                               00000095
+WR                                00000001
+WREN                              00000002
+WRERR                             00000003
+Z                                 00000002
+_BODEN_OFF                        00003FBF
+_BODEN_ON                         00003FFF
+_Busy                             00000000
+_CPD_OFF                          00003FFF
+_CPD_ON                           00003EFF
+_CP_OFF                           00003FFF
+_CP_ON                            00003F7F
+_EC_OSC                           00003FFB
+_EXTRC_OSC_CLKOUT                 00003FFF
+_EXTRC_OSC_NOCLKOUT               00003FFE
+_HS_OSC                           00003FFA
+_INTRC_OSC_CLKOUT                 00003FFD
+_INTRC_OSC_NOCLKOUT               00003FFC
+MPASM 03.20.02 Released       BUSYDET.ASM   3-27-2004  12:23:39         PAGE  9
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+_LED                              00000002
+_LP_OSC                           00003FF8
+_MCLRE_OFF                        00003FDF
+_MCLRE_ON                         00003FFF
+_PWRTE_OFF                        00003FFF
+_PWRTE_ON                         00003FEF
+_WDT_OFF                          00003FF7
+_WDT_ON                           00003FFF
+_XT_OSC                           00003FF9
+__12F629                          00000001
+busy1                             00000051
+calc45                            00000083
+changes                           00000022
+comp55                            0000001C
+comp56                            00000031
+copyGPIO                          00000024
+counter_high                      00000026
+counter_low                       00000025
+cycles                            00000029
+fall221                           00000078
+flags                             00000020
+in                                00000003
+ind1                              00000063
+init                              000000A5
+intval                            00000020
+long_pause                        00000047
+long_tone                         00000048
+lp222                             0000006F
+max_per                           0000000C
+max_tone                          0000004B
+min_per                           00000006
+min_tone                          00000005
+modeGPIO                          00000008
+no_busy                           0000004B
+no_busy1                          0000004C
+no_tone                           000000A0
+optval                            000000DF
+ovf_tone                          00000002
+rise220                           00000073
+rise221                           0000007D
+start                             00000008
+time1                             00000023
+tmr_ovf                           00000000
+tone                              00000001
+tone_cnt                          00000021
+tone_detect                       00000069
+tone_off                          00000028
+tone_ok                           00000001
+tone_on                           00000027
+valueGPIO                         00000000
+wait_2s_pause                     00000029
+wait_2s_tone                      00000016
+wait_tone1                        0000000A
+MPASM 03.20.02 Released       BUSYDET.ASM   3-27-2004  12:23:39         PAGE 10
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+wasRep                            00000000
+wt100                             0000005A
+wt56                              00000012
+
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+0000 : X---XXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0040 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0080 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXX-------------
+2000 : -------X-------- ---------------- ---------------- ----------------
+
+All other memory blocks unused.
+
+Program Memory Words Used:   176
+Program Memory Words Free:   848
+
+
+Errors   :     0
+Warnings :     0 reported,     0 suppressed
+Messages :     0 reported,     0 suppressed
+
+

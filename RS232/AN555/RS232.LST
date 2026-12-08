@@ -1,0 +1,971 @@
+MPASM 01.40 Released            RS232.ASM   1-16-1997  16:16:19         PAGE  1
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00001         TITLE           "RS232 Communications : Half Duplex : PIC16C6x/7x/8x"
+                    00002         SUBTITLE        "Software Implementation : Interrupt Driven"
+                    00003 
+                    00004 ;*********************************************************************************************************
+                    00005 ;                       Software Implementation Of RS232 Communications Using PIC16CXX
+                    00006 ;                                              Half-Duplex 
+                    00007 ;
+                    00008 ;  These routines are intended to be used with PIC16C6X/7X family. These routines can be
+                    00009 ;  used with processors in the 16C6X/7X family which do not have on board Hardware Async
+                    00010 ;  Serial Port.
+                    00011 ;  MX..
+                    00012 ;
+                    00013 ;  Description :
+                    00014 ;               Half Duplex RS-232 Mode Is implemented in Software.
+                    00015 ;               Both Reception & Transmission are Interrupt driven
+                    00016 ;               Only 1 peripheral (RTCC) used for both transmission & reception
+                    00017 ;               RTCC is used for both timing generation (for bit transmission & bit polling)
+                    00018 ;               and Start Bit Detection in reception mode.
+                    00019 ;               This is explained in more detail in the Interrupt Subroutine.
+                    00020 ;               Programmable Baud Rate (speed depnding on Input Clock Freq.), programmable
+                    00021 ;               #of bits, Parity enable/disable, odd/even parity is implemented.
+                    00022 ;                       Parity & Framing errors are detected on Reception
+                    00023 ;
+                    00024 ;                               RS-232 Parameters
+                    00025 ;
+                    00026 ;The RS-232 Parameters are defined as shown below:
+                    00027 ;
+                    00028 ;               _ClkIn          :       Input Clock Frequency of the processor
+                    00029 ;                                       (NOTE : RC Clock Mode Is Not Suggested due to wide variations)
+                    00030 ;               _BaudRate       :       Desired Baud Rate. Any valid value can be used.
+                    00031 ;                                       The highest Baud Rate achievable depends on Input Clock Freq.
+                    00032 ;                                       300 to 4800 Baud was tested using 4 Mhz Input Clock
+                    00033 ;                                       300 to 19200 Baud was tested using 10 Mhz Input Clock
+                    00034 ;                                       Higher rates can be obtained using higher Input Clock Frequencies.
+                    00035 ;                                       Once the _BaudRate & _ClkIn are specified the program
+                    00036 ;                                       automatically selectes all the appropiate timings
+                    00037 ;               _DataBits       :       Can specify 1 to 8 Bits.
+                    00038 ;               _StopBits       :       Limited to 1 Stop Bit. Must set it to 1.
+                    00039 ;               _PARITY_ENABLE  :       Parity Enable Flag. Set it to TRUE or FALSE. If PARITY
+                    00040 ;                                       is used, then set it to TRUE, else FALSE. See "_ODD_PARITY" flag
+                    00041 ;                                       description below
+                    00042 ;               _ODD_PARITY     :       Set it to TRUE or FALSE. If TRUE, then ODD PARITY is used, else
+                    00043 ;                                       EVEN Parity Scheme is used.
+                    00044 ;                                       This Flag is ignored if _PARITY_ENABLE is set to FALSE.
+                    00045 ;                
+                    00046 ;
+                    00047 ;  Usage :
+                    00048 ;               An example is given in the main program on how to Receive & Transmit Data
+                    00049 ;               In the example, the processor waits until a command is received. The command is interprete
+                          d
+                    00050 ;               as the A/D Channel Number of PIC16C71. Upon reception of a command, the desired A/D channe
+                          l
+                    00051 ;               is selected and after A/D conversion, the 8 Bit A/D data is transmitted back to the Host.
+MPASM 01.40 Released            RS232.ASM   1-16-1997  16:16:19         PAGE  2
+RS232 Communications : Half Duplex : PIC16C6x/7x/8x
+Software Implementation : Interrupt Driven
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00052 ;
+                    00053 ;                       The RS-232 Control/Status Reg's bits are explained below :
+                    00054 ;
+                    00055 ;       "SerialStatus"          : RS-232 Status/Control Register
+                    00056 ;
+                    00057 ;       Bit 0   :       _txmtProgress   (1 if transmission in progress, 0 if transmission is complete)
+                    00058 ;                                       After a byte is transmitted by calling "PutChar" function, the
+                    00059 ;                                       user's code can poll this bit to check if transmission is complete
+                          .
+                    00060 ;                                       This bit is reset after the STOP bit has been transmitted
+                    00061 ;       Bit 1   :       _txmtEnable     Set this bit to 1 on initialization to enable transmission.
+                    00062 ;                                       This bit can be used to Abort a transmission while the transmitter
+                    00063 ;                                       is in progress (i.e when _txmtProgress = 1)
+                    00064 ;       Bit 2   :       _rcvProgress    Indicates that the receiver is in middle of reception.It is reset 
+                          when
+                    00065 ;                                       a byte is received.
+                    00066 ;       Bit 3   :       _rcvOver        This bit indicates the completion of Reception of a Byte. The user
+                          's
+                    00067 ;                                       code can poll this bit after calling "GetChar" function. Once "Get
+                          Char"
+                    00068 ;                                       function is called, this bit is 1 and is set to 0 after reception 
+                          of
+                    00069 ;                                       a complete byte (parity bit if enabled & stop bit)
+                    00070 ;       Bit 4   :       _ParityErr      A 1 indicates Parity Error on Reception (for both even & odd parit
+                          y) 
+                    00071 ;       Bit 5   :       _FrameErr       A 1 indicates Framing Error On Reception
+                    00072 ;
+                    00073 ;       Bit 6   :       _unused_        Unimplemented Bit
+                    00074 ;
+                    00075 ;       Bit 7   :       _parityBit      The 9 th bit of transmission or reception (status of PARITY bit
+                    00076 ;                                       if parity is enabled)
+                    00077 ;
+                    00078 ;       To Transmit A Byte Of Data :
+                    00079 ;                       1) Make sure _txmtProgress & _rcvOver bits are cleared
+                    00080 ;                       2) Load TxReg with data to be transmitted
+                    00081 ;                       3) CALL  PutChar function                   
+                    00082 ;
+                    00083 ;       To Receive A Byte Of Data :
+                    00084 ;                       1) Make sure _txmtProgress & _rcvOver bits are cleared
+                    00085 ;                       2) CALL GetChar function
+                    00086 ;                       3) The received Byte is in TxReg after _rcvOver bit is cleared
+                    00087 ;
+                    00088 ;
+                    00089 ;
+                    00090 ;       Program:          RS232.ASM 
+                    00091 ;       Revision Date:   
+                    00092 ;                         May 17,1994 Scott Fink    (Rev 2)
+                    00093 ;                                       Corrected 7 bit and parity operation, corrected stop bit generatio
+                          n, corrected
+                    00094 ;                                       receive prescaler settings.  Protected against inadvertant WDT res
+                          et.
+                    00095 ;                         1-16-97      Compatibility with MPASMWIN 1.40
+                    00096 ;
+MPASM 01.40 Released            RS232.ASM   1-16-1997  16:16:19         PAGE  3
+RS232 Communications : Half Duplex : PIC16C6x/7x/8x
+Software Implementation : Interrupt Driven
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00097 ;*********************************************************************************************************
+                    00098 
+                    00099                 Processor       16C71
+                    00100                 Radix   DEC
+                    00101                 EXPAND
+                    00102 
+                    00103                 include         "p16c71.inc"
+                    00001         LIST
+                    00002 ; P16C71.INC  Standard Header File, Version 1.00    Microchip Technology, Inc.
+                    00142         LIST
+                    00104 
+  00000000          00105 _ResetVector    set     0x00
+  00000004          00106 _IntVector      set     0x04
+                    00107 
+  00000001          00108 TRUE    equ     1
+  00000000          00109 FALSE   equ     0
+                    00110 
+                    00111 ;*********************************************************************************************************
+                    00112 ;                               Setup RS-232 Parameters
+                    00113 ;*********************************************************************************************************
+                    00114 
+  003D0900          00115 _ClkIn          equ     4000000         ; Input Clock Frequency is 4 Mhz
+  000004B0          00116 _BaudRate       set     1200            ; Baud Rate (bits per second) is 1200
+  00000008          00117 _DataBits       set     8               ; 8 bit data, can be 1 to 8
+  00000001          00118 _StopBits       set     1               ; 1 Stop Bit, 2 Stop Bits is not implemented
+                    00119 
+                    00120 #define _PARITY_ENABLE  FALSE           ; NO Parity
+                    00121 #define _ODD_PARITY     FALSE           ; EVEN Parity, if Parity enabled
+                    00122 #define _USE_RTSCTS     FALSE           ; NO Hardware Handshaking is Used
+                    00123 
+                    00124                 include         "rs232.h"
+                    00001 
+                    00213                 LIST
+                    00125 
+                    00126 ;*********************************************************************************************************
+                    00127 ;
+                    00128 
+0000                00129         ORG     _ResetVector
+0000 2811           00130         goto    Start
+                    00131 ;
+                    00132         
+0004                00133         ORG     _IntVector
+0004 2823           00134         goto    Interrupt
+                    00135 ;
+                    00136 ;*********************************************************************************************************
+                    00137 ;                               Table Of ADCON0 Reg
+                    00138 ; Inputs : WREG (valid values are 0 thru 3)
+                    00139 ; Returns In WREG, ADCON0 Value, selecting the desired Channel
+                    00140 ;
+                    00141 ;  Program Memory :     6 locations
+                    00142 ;  Cycles         :     5
+                    00143 ;
+                    00144 ;*********************************************************************************************************
+MPASM 01.40 Released            RS232.ASM   1-16-1997  16:16:19         PAGE  4
+RS232 Communications : Half Duplex : PIC16C6x/7x/8x
+Software Implementation : Interrupt Driven
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00145 
+0005                00146 GetADCon0:
+0005 3903           00147         andlw   0x03                    ; mask off all bits except 2 LSBs (for Channel # 0, 1, 2, 3)
+0006 0782           00148         addwf   PCL, F
+0007 34C1           00149         retlw   (0xC1 | (0 << 3))       ; channel 0
+0008 34C9           00150         retlw   (0xC1 | (1 << 3))       ; channel 1
+0009 34D1           00151         retlw   (0xC1 | (2 << 3))       ; channel 2
+000A                00152 GetADCon0_End:
+000A 34D9           00153         retlw   (0xC1 | (3 << 3))       ; channel 3
+                    00154 
+                    00155    if( (GetADCon0 & 0xff) >= (GetADCon0_End & 0xff))
+                    00156         MESSG   "Warning : Crossing Page Boundary in Computed Jump, Make Sure PCLATH is Loaded Correctly"
+                    00157    endif
+                    00158 ;
+                    00159 ;*********************************************************************************************************
+                    00160 ;                               Initialize A/D Converter
+                    00161 ;  <RA0:RA3>    Configure as Analog Inputs, VDD as Vref
+                    00162 ;   A/D Clock Is Internal RC Clock
+                    00163 ;   Select Channel 0
+                    00164 ;
+                    00165 ;  Program Memory :     6 locations
+                    00166 ;  Cycles         :     7
+                    00167 ;
+                    00168 ;*********************************************************************************************************
+000B                00169 InitAtoD:
+000B 1683           00170         bsf     STATUS,RP0
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+000C 0188           00171         clrf    ADCON1
+000D 1283           00172         bcf     STATUS,RP0
+000E 30C1           00173         movlw   0xC1
+000F 0088           00174         movwf   ADCON0
+0010 0008           00175         return
+                    00176 ;
+                    00177 ;*********************************************************************************************************
+                    00178 ;                                       Main Program Loop
+                    00179 ;
+                    00180 ;  After appropriate initilization, The main program wait for a command from RS-232
+                    00181 ;  The command is 0, 1, 2 or 3. This command/data represents the A/D Channel Number.
+                    00182 ;  After a command is received, the appropriate A/D Channel is seleted and when conversion is
+                    00183 ;  completed the A/D Data is transmitted back to the Host. The controller now waits for a new
+                    00184 ;  command.  
+                    00185 ;*********************************************************************************************************
+                    00186 
+0011                00187 Start:
+0011 2033           00188         call    InitSerialPort
+                    00189 ;
+0012                00190 WaitForNextSel:
+                    00191    if _USE_RTSCTS
+                    00192         bcf     STATUS,RP0
+                    00193         bcf     _RTS                    ; ready to accept data from host
+                    00194    endif
+0012 2074           00195         call    GetChar                 ; wait for a byte reception
+0013 198F           00196         btfsc   _rcvOver                ; _rcvOver Gets Cleared when a Byte Is Received (in RxReg)
+MPASM 01.40 Released            RS232.ASM   1-16-1997  16:16:19         PAGE  5
+RS232 Communications : Half Duplex : PIC16C6x/7x/8x
+Software Implementation : Interrupt Driven
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0014 2813           00197         goto    $-1                     ; USER can perform other jobs here, can poll _rcvOver bit
+                    00198 ;
+                    00199 ; A Byte is received, Select The Desired Channel & TMXT the desired A/D Channel Data
+                    00200 ;
+0015 1283           00201         bcf     STATUS,RP0                    ; make sure to select Page 0
+0016 080D           00202         movf    RxReg,W                 ; WREG = Commanded Channel # (0 thru 3)
+0017 2005           00203         call    GetADCon0               ; Get ADCON0 Reg Constant from Table Lookup
+0018 0088           00204         movwf   ADCON0                 ; Load ADCON0 reg, selecting the desired channel
+0019 0000           00205         nop
+                    00206 ;
+001A 1508           00207         bsf     ADCON0,GO_DONE                     ; start conversion
+001B 1908           00208         btfsc   ADCON0,GO_DONE
+001C 281B           00209         goto    $-1                     ; Loop Until A/D Conversion Done
+                    00210 
+001D 0809           00211         movf    ADRES,W
+001E 008C           00212         movwf   TxReg
+                    00213    if _USE_RTSCTS
+                    00214         bsf     _RTS                    ; Half duplex mode, transmission mode, ask host not to send data
+                    00215         btfsc   _CTS                    ; Check CTS signal if host ready to accept data
+                    00216         goto    $-1
+                    00217    endif
+001F 203A           00218         call    PutChar
+0020 180F           00219         btfsc   _txmtProgress
+0021 2820           00220         goto    $-1                     ; Loop Until Transmission Over, User Can Perform Other Jobs
+                    00221 
+                    00222 
+                    00223 ;
+0022 2812           00224         goto    WaitForNextSel          ; wait for next selection (command from Serial Port)
+                    00225 ;
+                    00226 ;*********************************************************************************************************
+                    00227 ;                               RS-232 Routines
+                    00228 ;;********************************************************************************************************
+                          *
+                    00229 ;                               Interrupt Service Routine
+                    00230 ;
+                    00231 ; Only RTCC Inturrupt Is used. RTCC Inturrupt is used as timing for Serial Port Receive & Transmit
+                    00232 ; Since RS-232 is implemented only as a Half Duplex System, The RTCC is shared by both Receive &
+                    00233 ; Transmit Modules.
+                    00234 ;       Transmission :
+                    00235 ;                       RTCC is setup for Internal Clock increments and interrupt is generated when
+                    00236 ;                       RTCC overflows. Prescaler is assigned, depending on The INPUT CLOCK & the
+                    00237 ;                       desired BAUD RATE.
+                    00238 ;       Reception :
+                    00239 ;                       When put in receive mode, RTCC is setup for external clock mode (FALLING EDGE)
+                    00240 ;                       and preloaded with 0xFF. When a Falling Edge is detected on RTCC Pin, RTCC 
+                    00241 ;                       rolls over and an Interrupt is generated (thus Start Bit Detect). Once the start
+                    00242 ;                       bit is detected, RTCC is changed to INTERNAL CLOCK mode and RTCC is preloaded
+                    00243 ;                       with a certain value for regular timing interrupts to Poll RTCC Pin (i.e RX pin). 
+                    00244 ;
+                    00245 ;*********************************************************************************************************
+                    00246 
+0023                00247 Interrupt:
+0023 1D0B           00248         btfss   INTCON,T0IF
+MPASM 01.40 Released            RS232.ASM   1-16-1997  16:16:19         PAGE  6
+RS232 Communications : Half Duplex : PIC16C6x/7x/8x
+Software Implementation : Interrupt Driven
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0024 0009           00249         retfie                          ; other interrupt, simply return & enable GIE
+                    00250 ;
+                    00251 ; Save Status On INT : WREG & STATUS Regs
+                    00252 ;
+0025 0092           00253         movwf   SaveWReg
+0026 0E03           00254         swapf   STATUS,W               ; affects no STATUS bits : Only way OUT to save STATUS Reg ?????
+0027 0093           00255         movwf   SaveStatus
+                    00256 ;
+0028 180F           00257         btfsc   _txmtProgress
+0029 2844           00258         goto    _TxmtNextBit            ; Txmt Next Bit
+002A 190F           00259         btfsc   _rcvProgress
+002B 28A8           00260         goto    _RcvNextBit             ; Receive Next Bit
+002C 2890           00261         goto    _SBitDetected           ; Must be start Bit     
+                    00262 ;
+002D                00263 RestoreIntStatus:
+002D 0E13           00264         swapf   SaveStatus,W
+002E 0083           00265         movwf   STATUS                 ; restore STATUS Reg
+002F 0E92           00266         swapf   SaveWReg, F             ; save WREG
+0030 0E12           00267         swapf   SaveWReg,W              ; restore WREG
+0031 110B           00268         bcf     INTCON,T0IF
+0032 0009           00269         retfie
+                    00270 ;
+                    00271 ;*********************************************************************************************************
+                    00272 ;  
+                    00273 ;  
+                    00274 ;
+                    00275 ; Configure TX Pin as output, make sure TX Pin Comes up in high state on Reset
+                    00276 ; Configure, RX_Pin (RTCC pin) as Input, which is used to poll data on reception
+                    00277 ;
+                    00278 ;  Program Memory :     9 locations
+                    00279 ;  Cycles         :     10
+                    00280 ;*********************************************************************************************************
+                    00281                                                 
+0033                00282 InitSerialPort:
+0033 018F           00283         clrf    SerialStatus
+                    00284 ;
+0034 1283           00285         bcf     STATUS,RP0                            ; select Page 0 for Port Access
+0035 1786           00286         bsf     TX                              ; make sure TX Pin is high on powerup, use RB Port Pullup 
+                                                
+0036 1683           00287         bsf     STATUS,RP0                            ; Select Page 1 for TrisB access
+0037 1386           00288         bcf     TX                              ; set TX Pin As Output Pin, by modifying TRIS
+                    00289   if _USE_RTSCTS
+                    00290         bcf     _RTS                            ; RTS is output signal, controlled by PIC16Cxx
+                    00291         bsf     _CTS                            ; CTS is Input signal, controlled by the host
+                    00292   endif
+0038 1605           00293         bsf     RX_Pin                          ; set RX Pin As Input for reception
+0039 0008           00294         return
+                    00295 ;
+                    00296 ;*********************************************************************************************************
+                    00297 
+                    00298         include "txmtr.asm"                     ; The Transmit routines are in file "txmtr.asm"
+                    00001 ;*********************************************************************************************************
+                    00002 ;                               PutChar Function
+MPASM 01.40 Released            RS232.ASM   1-16-1997  16:16:19         PAGE  7
+RS232 Communications : Half Duplex : PIC16C6x/7x/8x
+Software Implementation : Interrupt Driven
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00003 ;
+                    00004 ;       Function to transmit A Byte Of Data
+                    00005 ;       Before calling this routine, load the Byte to be transmitted into TxReg
+                    00006 ;       Make sure _txmtProgress & _rcvOver bits (in Status Reg) are cleared before
+                    00007 ;       calling this routine
+                    00008 ;
+                    00009 ;  Program Memory :     6 locations (10 locations if PARITY is Used)
+                    00010 ;  Cycles         :     8 (13 if PARITY is Used)
+                    00011 ;
+                    00012 ;*********************************************************************************************************
+003A                00013 PutChar:
+003A 148F           00014         bsf     _txmtEnable                     ; enable transmission
+003B 140F           00015         bsf     _txmtProgress
+                    00016         LOAD_BITCOUNT                           ; Macro to load bit count
+                        M 
+003C 3009               M         movlw   _DataBits+1
+003D 0090               M         movwf   BitCount
+003E 3001               M         movlw   1
+003F 0091               M         movwf   ExtraBitCount   
+                        M 
+                        M     if  _PARITY_ENABLE
+                        M         movlw   2
+                        M         movwf   ExtraBitCount
+                        M     endif
+                        M 
+0040 0390           00017         decf    BitCount,1
+                    00018   if _DataBits == 7
+                    00019         bsf     TxReg,7
+                    00020   endif
+                    00021 ;
+                    00022    if _PARITY_ENABLE
+                    00023         movf    TxReg,W
+                    00024         call    GenParity                       ; If Parity is used, then Generate Parity Bit
+                    00025    endif  
+                    00026 ;
+0041 2060           00027         call    _TxmtStartBit
+0042 168B           00028         bsf     INTCON,T0IE                             ; Enable RTCC Overflow INT
+0043 0009           00029         retfie                                  ; return with _GIE Bit Set
+                    00030 ;
+                    00031 ;*********************************************************************************************************
+                    00032 ;                       Internal Subroutine
+                    00033 ; entered from Interrupt Service Routine when Start Bit Is detected.
+                    00034 ;
+                    00035 ;  Program Memory :   30 locations  (38 locations if PARITY is used)
+                    00036 ;  Cycles         :   15 Worst Case
+                    00037 ;
+                    00038 ;*********************************************************************************************************
+                    00039 
+0044                00040 _TxmtNextBit:
+0044 1283           00041         bcf     STATUS,RP0
+                    00042         LOAD_RTCC  0,RtccPreLoad, RtccPrescale  ; Macro to reload RTCC
+                        M 
+                        M     if(UsePrescale == 0 && 0    == 0)
+MPASM 01.40 Released            RS232.ASM   1-16-1997  16:16:19         PAGE  8
+RS232 Communications : Half Duplex : PIC16C6x/7x/8x
+Software Implementation : Interrupt Driven
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                        M         movlw   -RtccPreLoad + _Cycle_Offset1
+                        M     else
+0045 3036               M         movlw   -RtccPreLoad + (_Cycle_Offset1 >> (RtccPrescale+1)) ; Re Load RTCC init value + INT Latenc
+                          y Offset
+                        M     endif
+0046 0081               M         movwf   TMR0            ; Note that Prescaler is cleared when RTCC is written
+                        M 
+                    00043 ;
+0047 0890           00044         movf    BitCount, F                     ;done with data xmission?
+0048 1903           00045         btfsc   STATUS,Z
+0049 284C           00046         goto    _ParityOrStop                   ;yes, do parity or stop bit
+                    00047 ;
+004A 0390           00048         decf    BitCount, F
+004B 2853           00049         goto    _NextTxmtBit                    ;no, send another
+                    00050 ;
+004C                00051 _ParityOrStop:
+                    00052     if _PARITY_ENABLE
+                    00053         btfsc   ExtraBitCount,1                 ;ready for parity bit?
+                    00054         goto    _SendParity
+                    00055     endif
+004C 0891           00056         movf    ExtraBitCount,1                 ;check if sending stop bit
+004D 1903           00057         btfsc   STATUS,Z
+004E 285C           00058         goto    DoneTxmt
+004F 0391           00059         decf    ExtraBitCount,1
+                    00060 ;
+0050                00061 _StopBit:
+0050 1786           00062         bsf     TX                              ; STOP Bit is High
+0051 282D           00063         goto    RestoreIntStatus
+0052 285C           00064         goto    DoneTxmt
+                    00065 ;
+0053                00066 _NextTxmtBit:
+0053 1403           00067         bsf     STATUS,C
+0054 0C8C           00068         rrf     TxReg, F
+0055 1C03           00069         btfss   STATUS,C
+0056 1386           00070         bcf     TX
+0057 1803           00071         btfsc   STATUS,C
+0058 1786           00072         bsf     TX
+                    00073 ;
+0059 1C8F           00074         btfss   _txmtEnable
+005A 168B           00075         bsf     INTCON,T0IE                             ; disable further interrupts, Transmission Aborted
+                                
+                    00076 ;
+005B 282D           00077         goto    RestoreIntStatus
+                    00078 ;
+                    00079   if _PARITY_ENABLE
+                    00080 _SendParity:
+                    00081         decf    ExtraBitCount,1                 ;subtract parity from count
+                    00082         btfss   _parityBit
+                    00083         bcf     TX
+                    00084         btfsc   _parityBit
+                    00085         bsf     TX
+                    00086         goto    RestoreIntStatus
+                    00087   endif
+MPASM 01.40 Released            RS232.ASM   1-16-1997  16:16:19         PAGE  9
+RS232 Communications : Half Duplex : PIC16C6x/7x/8x
+Software Implementation : Interrupt Driven
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00088 
+005C                00089 DoneTxmt
+005C 1786           00090         bsf     TX                              ;STOP Bit is High
+005D 128B           00091         bcf     INTCON,T0IE                             ;disable further interrupts
+005E 100F           00092         bcf     _txmtProgress                   ;indicates end of xmission
+005F 282D           00093         goto    RestoreIntStatus
+                    00094 ;
+                    00095 ;*********************************************************************************************************
+                    00096 ;                       Internal Subroutine
+                    00097 ; entered from Interrupt Service Routine when Start Bit Is detected.
+                    00098 ;
+                    00099 ;  Program Memory :     9 locations
+                    00100 ;  Cycles         :     10
+                    00101 ;
+                    00102 ;*********************************************************************************************************
+0060                00103 _TxmtStartBit:
+0060 1283           00104         bcf     STATUS,RP0
+0061 0181           00105         clrf    TMR0
+0062 0064           00106         clrwdt
+0063 1683           00107         bsf     STATUS,RP0
+0064 3007           00108         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0065 0081           00109         movwf   OPTION_REG
+0066 1283           00110         bcf     STATUS,RP0
+0067 0181           00111         clrf    TMR0
+0068 1683           00112         bsf     STATUS,RP0
+0069 300F           00113         movlw   0Fh
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+006A 0081           00114         movwf   OPTION_REG
+006B 0064           00115         clrwdt
+006C 3001           00116         movlw   (_OPTION_INIT | RtccPrescale)
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+006D 0081           00117         movwf   OPTION_REG                              ; Set Option Reg Located In Page 1
+006E 1283           00118         bcf     STATUS,RP0                              ; make sure to select Page 0
+006F 1386           00119         bcf     TX                              ; Send Start Bit
+0070 3030           00120         movlw   -RtccPreLoad                    ; Prepare for Timing Interrupt
+0071 0081           00121         movwf   TMR0
+0072 110B           00122         bcf     INTCON,T0IF
+0073 0008           00123         return
+                    00124 
+                    00125 ;*********************************************************************************************************
+                    00126 ;                               Generate Parity for the Value in WREG
+                    00127 ;
+                    00128 ;  The parity bit is set in _parityBit (SerialStatus,7)
+                    00129 ;  Common Routine For Both Transmission & Reception
+                    00130 ;
+                    00131 ;  Program Memory :     16 locations
+                    00132 ;  Cycles         :     72
+                    00133 ;
+                    00134 ;*********************************************************************************************************
+                    00135   if _PARITY_ENABLE
+                    00136 
+                    00137 GenParity:
+MPASM 01.40 Released            RS232.ASM   1-16-1997  16:16:19         PAGE 10
+RS232 Communications : Half Duplex : PIC16C6x/7x/8x
+Software Implementation : Interrupt Driven
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00138         movwf   temp2                           ;save data
+                    00139         movf    BitCount,W                      ;save bitcount
+                    00140         movwf   temp1  
+                    00141 Parityloop
+                    00142         rrf     temp2
+                    00143         btfss   STATUS,C                                ;put data in carry bit
+                    00144         goto    NotOne  
+                    00145         xorlw   00h                             ;parity calculated by XORing all data bits
+                    00146         goto    OneDone
+                    00147 NotOne
+                    00148         xorlw   01h
+                    00149 OneDone
+                    00150         decfsz  temp1
+                    00151         goto    Parityloop                      ;decrement count
+                    00152         movwf   temp1
+                    00153 ; Parity bit is in Bit 0 of temp1
+                    00154 ;
+                    00155     if _ODD_PARITY
+                    00156         bsf     _parityBit
+                    00157         btfsc   temp1,0
+                    00158         bcf     _parityBit
+                    00159     else
+                    00160         bcf     _parityBit
+                    00161         btfsc   temp1,0
+                    00162         bsf     _parityBit
+                    00163     endif
+                    00164 
+                    00165         return
+                    00166   endif
+                    00167 ;*********************************************************************************************************
+                    00299         include "rcvr.asm"                      ; The Receiver Routines are in File "rcvr.asm"
+                    00001 ;*****************************************************************************************
+                    00002 ;                       GetChar Function
+                    00003 ;  Receives a Byte Of Data
+                    00004 ;               When reception is complete, _rcvOver Bit is cleared
+                    00005 ;               The received data is in RxReg
+                    00006 ;
+                    00007 ;  Program Memory :     15 locations (17 locations if PARITY is used)
+                    00008 ;  Cycles         :     16 (18 if PARITY is USED)
+                    00009 ;
+                    00010 ;*****************************************************************************************
+0074                00011 GetChar:
+0074 1283           00012         bcf     STATUS,RP0
+0075 158F           00013         bsf     _rcvOver                ; Enable Reception, this bit gets reset on Byte Rcv Complete
+                    00014         LOAD_BITCOUNT
+                        M 
+0076 3009               M         movlw   _DataBits+1
+0077 0090               M         movwf   BitCount
+0078 3001               M         movlw   1
+0079 0091               M         movwf   ExtraBitCount   
+                        M 
+                        M     if  _PARITY_ENABLE
+                        M         movlw   2
+MPASM 01.40 Released            RS232.ASM   1-16-1997  16:16:19         PAGE 11
+RS232 Communications : Half Duplex : PIC16C6x/7x/8x
+Software Implementation : Interrupt Driven
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                        M         movwf   ExtraBitCount
+                        M     endif
+                        M 
+007A 018D           00015         clrf    RxReg
+007B 128F           00016         bcf     _FrameErr
+007C 120F           00017         bcf     _ParityErr           ; Init Parity & Framing Errors
+007D 0181           00018         clrf    TMR0
+007E 0064           00019         clrwdt
+007F 1683           00020         bsf     STATUS,RP0
+0080 3007           00021         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0081 0081           00022         movwf   OPTION_REG
+0082 1283           00023         bcf     STATUS,RP0
+0083 0181           00024         clrf    TMR0
+0084 1683           00025         bsf     STATUS,RP0
+0085 300F           00026         movlw   0Fh
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0086 0081           00027         movwf   OPTION_REG
+0087 0064           00028         clrwdt
+0088 3038           00029         movlw   _OPTION_SBIT         ; Inc On Ext Clk Falling Edge
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0089 0081           00030         movwf   OPTION_REG                   ; Set Option Reg Located In Page 1
+008A 1283           00031         bcf     STATUS,RP0                   ; make sure to select Page 0
+008B 30FF           00032         movlw   0xFF
+008C 0081           00033         movwf   TMR0                 ; A Start Bit will roll over RTCC & Gen INT
+008D 110B           00034         bcf     INTCON,T0IF
+008E 168B           00035         bsf     INTCON,T0IE                  ; Enable RTCC Interrupt
+008F 0009           00036         retfie                       ; Enable Global Interrupt
+                    00037 ;
+                    00038 ;*****************************************************************************************
+                    00039 ;                       Internal Subroutine
+                    00040 ; entered from Interrupt Service Routine when Start Bit Is detected.
+                    00041 ;
+                    00042 ;  Program Memory :     14 locations
+                    00043 ;  Cycles         :     12 (worst case)
+                    00044 ;
+                    00045 ;*****************************************************************************************
+0090                00046 _SBitDetected:
+0090 1283           00047         bcf     STATUS,RP0
+0091 1A05           00048         btfsc   RX_Pin                          ; Make sure Start Bit Interrupt is not a Glitch
+0092 28A5           00049         goto    _FalseStartBit                  ; False Start Bit       
+0093 150F           00050         bsf     _rcvProgress
+0094 0181           00051         clrf    TMR0
+0095 0064           00052         clrwdt
+0096 1683           00053         bsf     STATUS,RP0
+0097 3007           00054         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0098 0081           00055         movwf   OPTION_REG
+0099 1283           00056         bcf     STATUS,RP0
+009A 0181           00057         clrf    TMR0
+009B 1683           00058         bsf     STATUS,RP0
+009C 300F           00059         movlw   0Fh
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+MPASM 01.40 Released            RS232.ASM   1-16-1997  16:16:19         PAGE 12
+RS232 Communications : Half Duplex : PIC16C6x/7x/8x
+Software Implementation : Interrupt Driven
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+009D 0081           00060         movwf   OPTION_REG
+009E 0064           00061         clrwdt
+009F 3002           00062         movlw   (_BIT1_INIT | SBitPrescale)     ; Switch Back to INT Clock
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+00A0 0081           00063         movwf   OPTION_REG                              ; Set Option Reg Located In Page 1
+00A1 1283           00064         bcf     STATUS,RP0                              ; make sure to select Page 0
+                    00065         LOAD_RTCC  1,(SBitRtccLoad), SBitPrescale
+                        M 
+                        M     if(UsePrescale == 0 && 1    == 0)
+                        M         movlw   -(SBitRtccLoad) + _Cycle_Offset1
+                        M     else
+00A2 3081               M         movlw   -(SBitRtccLoad) + (_Cycle_Offset1 >> (SBitPrescale+1)) ; Re Load RTCC init value + INT Lat
+                          ency Offset
+                        M     endif
+00A3 0081               M         movwf   TMR0            ; Note that Prescaler is cleared when RTCC is written
+                        M 
+00A4 282D           00066         goto    RestoreIntStatus
+                    00067 ;
+00A5                00068 _FalseStartBit:
+00A5 30FF           00069         movlw   0xFF
+00A6 0081           00070         movwf   TMR0                            ; reload RTCC with 0xFF for start bit detection
+00A7 282D           00071         goto    RestoreIntStatus
+                    00072 ;
+                    00073 ;*****************************************************************************************
+                    00074 ;                       Internal Subroutine
+                    00075 ; entered from Interrupt Service Routine when Start Bit Is detected.
+                    00076 ;
+                    00077 ;  Program Memory :     28 locations ( 43 locations with PARITY enabled)
+                    00078 ;  Cycles         :     24 Worst Case 
+                    00079 ;
+                    00080 ;*****************************************************************************************
+00A8                00081 _RcvNextBit:
+00A8 0064           00082         clrwdt
+00A9 1683           00083         bsf     STATUS,RP0
+00AA 3007           00084         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+00AB 0081           00085         movwf   OPTION_REG
+00AC 1283           00086         bcf     STATUS,RP0
+00AD 0181           00087         clrf    TMR0
+00AE 0064           00088         clrwdt
+00AF 1683           00089         bsf     STATUS,RP0
+00B0 3007           00090         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+00B1 0081           00091         movwf   OPTION_REG
+00B2 1283           00092         bcf     STATUS,RP0
+00B3 0181           00093         clrf    TMR0
+00B4 1683           00094         bsf     STATUS,RP0
+00B5 300F           00095         movlw   0Fh
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+00B6 0081           00096         movwf   OPTION_REG
+00B7 0064           00097         clrwdt
+00B8 3001           00098         movlw   (_OPTION_INIT | RtccPrescale)   ; Switch Back to INT Clock
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+MPASM 01.40 Released            RS232.ASM   1-16-1997  16:16:19         PAGE 13
+RS232 Communications : Half Duplex : PIC16C6x/7x/8x
+Software Implementation : Interrupt Driven
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00B9 0081           00099         movwf   OPTION_REG                              ; Set Option Reg Located In Page 1
+                    00100 ;
+00BA 1283           00101         bcf     STATUS,RP0
+00BB 0805           00102         movf    PORTA,W ; read RX pin immediately into WREG
+00BC 008E           00103         movwf   RxTemp
+                    00104         LOAD_RTCC  0,RtccPreLoad, RtccPrescale  ; Macro to reload RTCC
+                        M 
+                        M     if(UsePrescale == 0 && 0    == 0)
+                        M         movlw   -RtccPreLoad + _Cycle_Offset1
+                        M     else
+00BD 3036               M         movlw   -RtccPreLoad + (_Cycle_Offset1 >> (RtccPrescale+1)) ; Re Load RTCC init value + INT Latenc
+                          y Offset
+                        M     endif
+00BE 0081               M         movwf   TMR0            ; Note that Prescaler is cleared when RTCC is written
+                        M 
+00BF 0805           00105         movf    PORTA,W
+00C0 060E           00106         xorwf   RxTemp,W
+00C1 3910           00107         andlw   RX_MASK         ; mask for only RX PIN (RA4)
+00C2 1903           00108         btfsc   STATUS,Z
+00C3 28C6           00109         goto    _PinSampled     ; both samples are same state
+00C4                00110 _SampleAgain:
+00C4 0805           00111         movf    PORTA,W
+00C5 008E           00112         movwf   RxTemp          ; 2 out of 3 majority sampling done
+00C6                00113 _PinSampled:
+00C6 0890           00114         movf    BitCount,1
+00C7 1903           00115         btfsc   STATUS,Z
+00C8 28CB           00116         goto    _RcvP_Or_S
+                    00117 ;
+00C9 0B90           00118         decfsz  BitCount, F
+00CA 28D1           00119         goto    _NextRcvBit
+                    00120 ;
+00CB                00121 _RcvP_Or_S:
+                    00122    if _PARITY_ENABLE
+                    00123         decfsz  ExtraBitCount
+                    00124         goto    _RcvParity
+                    00125    endif
+                    00126 ;
+00CB                00127 _RcvStopBit:
+00CB 1E0E           00128         btfss   RX
+00CC 168F           00129         bsf     _FrameErr               ; may be framing Error or Glitch        
+00CD 128B           00130         bcf     INTCON,T0IE                     ; disable further interrupts
+00CE 110F           00131         bcf     _rcvProgress
+00CF 118F           00132         bcf     _rcvOver                ; Byte Received, Can RCV/TXMT an other Byte
+                    00133   if _PARITY_ENABLE
+                    00134         movf    RxReg,W
+                    00135         call    GenParity               ; Generate Parity, for Parity check
+                    00136         movlw   0
+                    00137         btfsc   _parityBit
+                    00138         movlw   0x10                    ; to mask off Received Parity Bit in _ParityErr
+                    00139         xorwf   SerialStatus            ; _ParityErr bit is set accordingly
+                    00140   endif
+                    00141   if _DataBits == 7
+                    00142         rrf     RxReg,1
+MPASM 01.40 Released            RS232.ASM   1-16-1997  16:16:19         PAGE 14
+RS232 Communications : Half Duplex : PIC16C6x/7x/8x
+Software Implementation : Interrupt Driven
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00143         bcf     RxReg,7
+                    00144   endif
+00D0 282D           00145         goto    RestoreIntStatus
+                    00146 ;
+00D1                00147 _NextRcvBit:
+00D1 1003           00148         bcf     STATUS,C
+00D2 1A0E           00149         btfsc   RX                      ; prepare bit for shift
+00D3 1403           00150         bsf     STATUS,C        
+00D4 0C8D           00151         rrf     RxReg, F                ; shift in received data        
+00D5 282D           00152         goto    RestoreIntStatus
+                    00153 ;
+                    00154   if _PARITY_ENABLE
+                    00155 _RcvParity:
+                    00156         bcf     _ParityErr              ; Temporarily store PARITY Bit in _ParityErr 
+                    00157         btfsc   RX                      ; Sample again to avoid any glitches
+                    00158         bsf     _ParityErr
+                    00159         goto    RestoreIntStatus
+                    00160   endif
+                    00161 ;
+                    00162 ;*****************************************************************************************
+                    00300 
+                    00301 ;*********************************************************************************************************
+                    00302 
+                    00303         END
+MPASM 01.40 Released            RS232.ASM   1-16-1997  16:16:19         PAGE 15
+RS232 Communications : Half Duplex : PIC16C6x/7x/8x
+Software Implementation : Interrupt Driven
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+ADCON0                            00000008
+ADCON1                            00000088
+ADCS0                             00000006
+ADCS1                             00000007
+ADIE                              00000006
+ADIF                              00000001
+ADON                              00000000
+ADRES                             00000009
+BitCount                          00000010
+C                                 00000000
+CHS0                              00000003
+CHS1                              00000004
+DC                                00000001
+DoneTxmt                          0000005C
+ExtraBitCount                     00000011
+F                                 00000001
+FALSE                             00000000
+FSR                               00000004
+GIE                               00000007
+GO                                00000002
+GO_DONE                           00000002
+GetADCon0                         00000005
+GetADCon0_End                     0000000A
+GetChar                           00000074
+INDF                              00000000
+INTCON                            0000000B
+INTE                              00000004
+INTEDG                            00000006
+INTF                              00000001
+IRP                               00000007
+InitAtoD                          0000000B
+InitSerialPort                    00000033
+Interrupt                         00000023
+LOAD_BITCOUNT                     
+LOAD_RTCC                         
+NOT_DONE                          00000002
+NOT_PD                            00000003
+NOT_RBPU                          00000007
+NOT_TO                            00000004
+OPTION_REG                        00000081
+PCFG0                             00000000
+PCFG1                             00000001
+PCL                               00000002
+PCLATH                            0000000A
+PORTA                             00000005
+PORTB                             00000006
+PS0                               00000000
+PS1                               00000001
+PS2                               00000002
+PSA                               00000003
+PutChar                           0000003A
+RBIE                              00000003
+RBIF                              00000000
+MPASM 01.40 Released            RS232.ASM   1-16-1997  16:16:19         PAGE 16
+RS232 Communications : Half Duplex : PIC16C6x/7x/8x
+Software Implementation : Interrupt Driven
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+RP0                               00000005
+RP1                               00000006
+RX                                RxTemp,4
+RX_MASK                           0x10
+RX_Pin                            PORTA,4
+RestoreIntStatus                  0000002D
+RtccPreLoad                       000000D0
+RtccPrescale                      00000001
+RxReg                             0000000D
+RxTemp                            0000000E
+SBitPrescale                      00000002
+SBitRtccLoad                      00000082
+STATUS                            00000003
+SaveStatus                        00000013
+SaveWReg                          00000012
+SerialStatus                      0000000F
+Start                             00000011
+T0CS                              00000005
+T0IE                              00000005
+T0IF                              00000002
+T0SE                              00000004
+TMR0                              00000001
+TRISA                             00000085
+TRISB                             00000086
+TRUE                              00000001
+TX                                PORTB,7
+TxReg                             0000000C
+UsePrescale                       00000001
+W                                 00000000
+WaitForNextSel                    00000012
+Z                                 00000002
+_BIT1_INIT                        00000000
+_BaudRate                         000004B0
+_CP_OFF                           00003FFF
+_CP_ON                            00003FEF
+_CTS                              PORTB,6
+_ClkIn                            003D0900
+_ClkOut                           000F4240
+_Cycle_Offset1                    24
+_CyclesPerBit                     00000341
+_DataBits                         00000008
+_FalseStartBit                    000000A5
+_FrameErr                         SerialStatus,5
+_HS_OSC                           00003FFE
+_IntVector                        00000004
+_LP_OSC                           00003FFC
+_NextRcvBit                       000000D1
+_NextTxmtBit                      00000053
+_ODD_PARITY                       FALSE
+_OPTION_INIT                      00000000
+_OPTION_SBIT                      00000038
+_PARITY_ENABLE                    FALSE
+_PWRTE_OFF                        00003FF7
+MPASM 01.40 Released            RS232.ASM   1-16-1997  16:16:19         PAGE 17
+RS232 Communications : Half Duplex : PIC16C6x/7x/8x
+Software Implementation : Interrupt Driven
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+_PWRTE_ON                         00003FFF
+_ParityErr                        SerialStatus,4
+_ParityOrStop                     0000004C
+_PinSampled                       000000C6
+_RC_OSC                           00003FFF
+_RTS                              PORTB,5
+_RcvNextBit                       000000A8
+_RcvP_Or_S                        000000CB
+_RcvStopBit                       000000CB
+_ResetVector                      00000000
+_SBitCycles                       00000411
+_SBitDetected                     00000090
+_SampleAgain                      000000C4
+_StopBit                          00000050
+_StopBits                         00000001
+_TxmtNextBit                      00000044
+_TxmtStartBit                     00000060
+_USE_RTSCTS                       FALSE
+_WDT_OFF                          00003FFB
+_WDT_ON                           00003FFF
+_XT_OSC                           00003FFD
+__16C71                           00000001
+_parityBit                        SerialStatus,7
+_rcvOver                          SerialStatus,3
+_rcvProgress                      SerialStatus,2
+_tempCompute                      00000004
+_txmtEnable                       SerialStatus,1
+_txmtProgress                     SerialStatus,0
+temp1                             00000014
+temp2                             00000015
+
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+0000 : X---XXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0040 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0080 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+00C0 : XXXXXXXXXXXXXXXX XXXXXX---------- ---------------- ----------------
+
+All other memory blocks unused.
+
+Program Memory Words Used:   211
+Program Memory Words Free:   813
+
+
+Errors   :     0
+Warnings :     0 reported,     0 suppressed
+Messages :    14 reported,     0 suppressed
+
+

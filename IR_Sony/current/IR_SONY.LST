@@ -1,0 +1,1250 @@
+MPASM 03.20.02 Released       IR_SONY.ASM   5-15-2003  1:45:48         PAGE  1
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00001 ; Date: 
+                      00002 ;------- Project '' -------
+                      00003 ; Status: 
+                      00004 
+                      00005 #define CLOCK   D'4000000'
+                      00006 #define PIC12F629       1
+                      00007 #define DEBUG   0
+                      00008 
+                      00009 #define LED_DEBUG       1
+                      00010 
+                      00011                         TITLE   "PROJECT"
+                      00012                         LIST P=12F629
+                      00013 #include <p12f629.inc>        ; processor specific variable definitions
+                      00001         LIST
+                      00002 ; P12F629.INC  Standard Header File, Version 1.04    Microchip Technology, Inc.
+                      00222         LIST
+2007   3F89           00014         __CONFIG  _CP_OFF & _WDT_ON & _BODEN_OFF & _PWRTE_ON & _XT_OSC & _MCLRE_OFF
+                      00015 
+                      00016 #include                "ram.asm"
+                      00001 #if PIC12F629
+                      00002 ; PIC 12F629
+                      00003 ; 20..5F - register file
+  00000020            00004 BASERAM                 EQU     0x20
+                      00005 
+  00000020            00006 RAM_GPIO                EQU     BASERAM+0x00
+  00000021            00007 TempChar                EQU     BASERAM+0x01
+  00000022            00008 RX_TempChar             EQU     BASERAM+0x02
+  00000023            00009 temp                    EQU     BASERAM+0x03
+  00000024            00010 TimeoutG                EQU     BASERAM+0x04
+  00000025            00011 TimeoutH                EQU     BASERAM+0x05
+  00000026            00012 TimeoutL                EQU     BASERAM+0x06
+                      00013 
+  00000027            00014 Flag                    EQU     BASERAM+0x07
+  00000000            00015 _LowLevel               EQU     0x0
+  00000028            00016 IR_LengthCounterH       EQU     BASERAM+0x08
+  00000029            00017 IR_LengthCounterL       EQU     BASERAM+0x09
+                      00018 
+  0000002A            00019 ElapsedTimeG            EQU     BASERAM+0x0A
+  0000002B            00020 ElapsedTimeH            EQU     BASERAM+0x0B
+  0000002C            00021 ElapsedTimeL            EQU     BASERAM+0x0C
+                      00022 
+  0000002D            00023 IR_KeyCode              EQU     BASERAM+0x0D
+  0000002E            00024 RX_CharsCount           EQU     BASERAM+0x0E
+                      00025 
+  00000030            00026 IR_DataBuffer           EQU     BASERAM+0x10
+  00000030            00027 _IR_DataBufferLength    EQU     0x30
+                      00028 #endif
+                      00029 
+                      00017 #include                "pins.asm"
+                      00001 ;----------------- Pins descriptions -----------------
+                      00002 
+                      00003 ; GPIO
+  00000000            00004 _TTX            EQU     0x0     ; _GP0
+MPASM 03.20.02 Released       IR_SONY.ASM   5-15-2003  1:45:48         PAGE  2
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+  00000001            00005 _AmberLED       EQU     0x1
+  00000002            00006 _TRX            EQU     0x2     ; _GP2
+  00000003            00007 _IR_Data        EQU     0x3     ; input only /NotMCLR
+  00000004            00008 _GP4            EQU     0x4     ; OSC2/CLKOUT
+  00000005            00009 _GP5            EQU     0x5     ; OSC1/CLKIN
+                      00010 
+  0000000C            00011 _Init_GPIO      EQU     (1<<_IR_Data)|(1<<_TRX) ; for input
+                      00018 #include                 "const.asm"
+                      00001 ;--------------------------------------------------------------------
+                      00002 ; For IR recognition
+  00005000            00003 _HighCountValue EQU     0x5000 ;2800h   ; 7FFEh
+                      00004 
+                      00005 
+                      00019 
+0000                  00020                         ORG     0000h
+                      00021 
+0000   2805           00022                         GOTO    Start           ; 0000
+0001   0000           00023                         NOP                     ; 0001
+0002   0000           00024                         NOP                     ; 0002
+0003   0000           00025                         NOP                     ; 0003
+0004   28C1           00026                         GOTO    IntHandle       ; 0004
+                      00027 
+                      00028 ;--------------------------------------------------------------------
+0005                  00029 Start:
+0005   2152           00030                         CALL    PowerOnInit
+0006   214E           00031                         CALL    InitSerial
+                      00032 ;--------------------------------------------------------------------
+0007                  00033 MainCycle:
+0007   0064           00034                         CLRWDT
+0008   204D           00035                         CALL    SaveIR_DataToBufferInit
+0009   200B           00036                         CALL    GetRawIR_Data
+000A   2807           00037                         GOTO    MainCycle
+                      00038 
+                      00039 ;--------------------------------------------------------------------
+                      00040 ; out: z=1 if no data (timeout)
+000B                  00041 GetRawIR_Data:
+                      00042 ;                       CALL    VarInit
+000B   2073           00043                         CALL    SetWaitIR_Timeout
+000C   2081           00044                         CALL    ClearElapsedTime
+                      00045 #if LED_DEBUG
+                      00046 ; LED initially off
+000D   10A0           00047                 BCF     RAM_GPIO,_AmberLED
+000E   0820           00048                 MOVF    RAM_GPIO,w
+000F   0085           00049                 MOVWF   GPIO
+                      00050 #endif
+                      00051 
+                      00052 ; waiting for the first IR pulse
+0010                  00053 WaitFirstPulse:
+0010   0064           00054                         CLRWDT
+                      00055 
+0011   2085           00056                         CALL    IncElapsedTime
+0012   208D           00057                         CALL    TimeoutCheck
+0013   1903           00058                         BTFSC   STATUS,Z
+MPASM 03.20.02 Released       IR_SONY.ASM   5-15-2003  1:45:48         PAGE  3
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0014   2845           00059                         GOTO    GetIR_DataRet   ; if timeout
+                      00060 
+0015   1985           00061                         BTFSC   GPIO,_IR_Data
+0016   2810           00062                         GOTO    WaitFirstPulse
+                      00063 
+0017   1427           00064                         BSF     Flag,_LowLevel
+0018   2833           00065                         GOTO    CountLowLevel
+                      00066 
+                      00067 ; This is level 1
+                      00068 ;----------------- HIGH LEVEL ---------------
+0019                  00069 CountHighLevel0a:
+0019   0064           00070                         CLRWDT
+                      00071 #if LED_DEBUG
+001A   14A0           00072                         BSF     RAM_GPIO,_AmberLED
+001B   0820           00073                         MOVF    RAM_GPIO,w
+001C   0085           00074                         MOVWF   GPIO
+                      00075 #else
+                      00076                         NOP
+                      00077                         GOTO    $+1
+                      00078 #endif
+001D   2821           00079                         GOTO    CountHighLevel0
+001E                  00080 CountHighLevel:
+                      00081 ; $$$
+                      00082 ; initialize counter
+001E   3001           00083                         MOVLW   .1      ; initial value
+001F   00A9           00084                         MOVWF   IR_LengthCounterL
+0020   01A8           00085                         CLRF    IR_LengthCounterH
+0021                  00086 CountHighLevel0:
+                      00087 ; one internal cycle is 30
+                      00088 ; increment counter
+0021   0FA9           00089                         INCFSZ  IR_LengthCounterL,f
+0022   2824           00090                         GOTO    CountHighLevel1
+0023   0AA8           00091                         INCF    IR_LengthCounterH,f
+0024                  00092 CountHighLevel1:
+                      00093 ; check data for maximum allowable value
+0024   20B2           00094                         CALL    CounterCheck    ; 14 CLK
+0025   3800           00095                         IORLW   0
+0026   1D03           00096                         BTFSS   STATUS,Z        ; overflow if Z
+0027   2829           00097                         GOTO    CountHighLevel2
+                      00098 ; Too long high-level pulse, it means the end of IR packet
+0028   280B           00099                         GOTO    GetRawIR_Data
+                      00100 
+0029                  00101 CountHighLevel2:
+                      00102 ; check if pulse is finished
+0029   1985           00103                         BTFSC   GPIO,_IR_Data
+002A   2819           00104                         GOTO    CountHighLevel0a
+                      00105 ; got low level - high-level pulse is finished
+002B   2058           00106         CALL    SaveIR_DataToBuffer
+                      00107 ; insert data process routine here
+                      00108 ;                       CALL    ProcessIR_Data
+                      00109 ;#if IR_SINGLE
+                      00110 ;       BTFSS   Flag,_ValidIR_Code
+                      00111 ;       GOTO    CountLowLevel0s
+MPASM 03.20.02 Released       IR_SONY.ASM   5-15-2003  1:45:48         PAGE  4
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00112 ; return code immediately
+                      00113 ;       MOVF    IR_KeyCode,w
+                      00114 ;       GOTO    GetIR_DataRetFin
+                      00115 ;CountLowLevel0s:
+                      00116 ;#endif
+002C   1427           00117                         BSF     Flag,_LowLevel
+002D   2833           00118                         GOTO    CountLowLevel
+                      00119 
+002E                  00120 CountLowLevel0a:
+002E   0064           00121                         CLRWDT
+                      00122 #if LED_DEBUG
+002F   10A0           00123                         BCF     RAM_GPIO,_AmberLED
+0030   0820           00124                         MOVF    RAM_GPIO,w
+0031   0085           00125                         MOVWF   GPIO
+                      00126 #else
+                      00127                         NOP
+                      00128                         GOTO    $+1
+                      00129 #endif
+0032   2836           00130                         GOTO    CountLowLevel0
+                      00131 
+                      00132 ;----------------- LOWER LEVEL ---------------
+0033                  00133 CountLowLevel:
+                      00134 ; $$$
+                      00135 ; initialize counter
+0033   3001           00136                         MOVLW   .1      ; initial value
+0034   00A9           00137                         MOVWF   IR_LengthCounterL
+0035   01A8           00138                         CLRF    IR_LengthCounterH
+0036                  00139 CountLowLevel0:
+0036   0FA9           00140                         INCFSZ  IR_LengthCounterL,f
+0037   2839           00141                         GOTO    CountLowLevel1
+0038   0AA8           00142                         INCF    IR_LengthCounterH,f
+0039                  00143 CountLowLevel1:
+                      00144 ; check for maximum allowable value
+0039   20B2           00145                         CALL    CounterCheck    ; 14 CLK
+                      00146 ;                       IORLW   0
+003A   1D03           00147                         BTFSS   STATUS,Z        ; overflow if Z
+003B   2840           00148                         GOTO    CountLowLevel2
+                      00149 ; Too long low-level pulse, wait until it ends
+003C                  00150 WaitEndOfLowPulse:
+003C   0064           00151                         CLRWDT
+003D   1D85           00152                         BTFSS   GPIO,_IR_Data
+003E   283C           00153                         GOTO    WaitEndOfLowPulse
+                      00154 
+                      00155 ; overflow condition
+                      00156 ; try from the beginning
+003F   280B           00157                         GOTO    GetRawIR_Data
+0040                  00158 CountLowLevel2:
+                      00159 ; check if low level is finished
+0040   1D85           00160                         BTFSS   GPIO,_IR_Data
+0041   282E           00161                         GOTO    CountLowLevel0a
+                      00162 ; got high level - low-level pulse is finished
+0042   2058           00163         CALL    SaveIR_DataToBuffer
+                      00164 ; install process of data here
+MPASM 03.20.02 Released       IR_SONY.ASM   5-15-2003  1:45:48         PAGE  5
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00165 ;                       CALL    ProcessIR_Data
+                      00166 ;#if IR_SINGLE
+                      00167 ;       BTFSS   Flag,_ValidIR_Code
+                      00168 ;       GOTO    CountHighLevel0s
+                      00169 ; return code immediately
+                      00170 ;       MOVF    IR_KeyCode,w
+                      00171 ;       GOTO    GetIR_DataRetFin
+                      00172 ;CountHighLevel0s:
+                      00173 ;#endif
+                      00174 
+0043   1027           00175                         BCF     Flag,_LowLevel
+0044   281E           00176                         GOTO    CountHighLevel
+                      00177 
+                      00178 ;--------------------------------------------------------------------
+0045                  00179 GetIR_DataRet:
+                      00180 ; process final data
+0045   3001           00181                         MOVLW   0x1                     ; expected characters in RX buffer
+0046   022E           00182                         SUBWF   RX_CharsCount,w
+0047   1D03           00183                         BTFSS   STATUS,Z
+0048   284B           00184                         GOTO    GetIR_DataRet01
+0049   082D           00185                         MOVF    IR_KeyCode,w
+004A   284C           00186                         GOTO    GetIR_DataRetFin
+004B                  00187 GetIR_DataRet01:
+004B   3900           00188                         ANDLW   0x00    ; no data detected
+004C                  00189 GetIR_DataRetFin:
+004C   0008           00190                         RETURN
+                      00191 
+                      00192 ;--------------------------------------------------------------------
+                      00193 ; initialize IR_DataBuffer
+004D                  00194 SaveIR_DataToBufferInit:
+004D   3030           00195                         MOVLW   IR_DataBuffer
+004E   0084           00196                         MOVWF   FSR
+004F                  00197 SaveIR_DataToBufferInit01:
+004F   0180           00198                         CLRF    INDF
+0050   0A84           00199                         INCF    FSR,f
+0051   3060           00200                         MOVLW   IR_DataBuffer+_IR_DataBufferLength
+0052   0204           00201                         SUBWF   FSR,w
+0053   1D03           00202                         BTFSS   STATUS,Z
+0054   284F           00203                         GOTO    SaveIR_DataToBufferInit01
+                      00204 
+0055   3030           00205                         MOVLW   IR_DataBuffer
+0056   0084           00206                         MOVWF   FSR
+0057   0008           00207                         RETURN
+                      00208 
+                      00209 ;--------------------------------------------------------------------
+                      00210 ; in: IR_LengthCounterH, IR_LengthCounterL
+                      00211 ; in: Flag,_LowLevel
+                      00212 ; out: Z=1 if buffer overflow
+0058                  00213 SaveIR_DataToBuffer:
+0058   3060           00214                         MOVLW   IR_DataBuffer+_IR_DataBufferLength
+0059   0204           00215                         SUBWF   FSR,w
+005A   1903           00216                         BTFSC   STATUS,Z
+005B   2867           00217                         GOTO    SaveIR_DataToBufferFin
+MPASM 03.20.02 Released       IR_SONY.ASM   5-15-2003  1:45:48         PAGE  6
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+005C   0828           00218                         MOVF    IR_LengthCounterH,w
+005D   0080           00219                         MOVWF   INDF
+005E   0A84           00220                         INCF    FSR,f
+005F   3060           00221                         MOVLW   IR_DataBuffer+_IR_DataBufferLength
+0060   0204           00222                         SUBWF   FSR,w
+0061   1903           00223                         BTFSC   STATUS,Z
+0062   2867           00224                         GOTO    SaveIR_DataToBufferFin
+0063   0828           00225                         MOVF    IR_LengthCounterH,w
+0064   0080           00226                         MOVWF   INDF
+0065   0A84           00227                         INCF    FSR,f
+0066   2872           00228                         GOTO    SaveIR_DataToBufferRet
+0067                  00229 SaveIR_DataToBufferFin:
+                      00230 ; send data 
+0067   30FF           00231                         MOVLW   0xFF
+0068   2124           00232                         CALL    T_SendChar
+0069   3030           00233                         MOVLW   IR_DataBuffer
+006A   0084           00234                         MOVWF   FSR
+006B                  00235 SendIR_Data01:
+006B   0800           00236                         MOVF    INDF,w
+006C   2124           00237                         CALL    T_SendChar
+006D   0A84           00238                         INCF    FSR,f
+006E   3060           00239                         MOVLW   IR_DataBuffer+_IR_DataBufferLength
+006F   0204           00240                         SUBWF   FSR,w
+0070   1D03           00241                         BTFSS   STATUS,Z
+0071   286B           00242                         GOTO    SendIR_Data01
+                      00243 ; $$$
+0072                  00244 SaveIR_DataToBufferRet:
+0072   0008           00245                         RETURN
+                      00246 ;--------------------------------------------------------------------
+  000003E8            00247 _WaitIR_Timeout         EQU     D'1000'         ;
+  00000000            00248 _WaitIR_TimeoutG        EQU     D'0'            ; about 3 seconds
+0073                  00249 SetWaitIR_Timeout:
+0073   3000           00250                         MOVLW   _WaitIR_TimeoutG
+0074   00A4           00251                         MOVWF   TimeoutG
+0075   3003           00252                         MOVLW   HIGH    _WaitIR_Timeout
+0076   00A5           00253                         MOVWF   TimeoutH
+0077   30E8           00254                         MOVLW   LOW     _WaitIR_Timeout
+0078   00A6           00255                         MOVWF   TimeoutL
+0079   0008           00256                         RETURN
+                      00257 ;--------------------------------------------------------------------
+  00001388            00258 _ClearIR_Timeout        EQU     D'5000'         ;
+  00000000            00259 _ClearIR_TimeoutG       EQU     D'0'            ;
+007A                  00260 SetClearIR_Timeout:
+007A   3000           00261                         MOVLW   _ClearIR_TimeoutG
+007B   00A4           00262                         MOVWF   TimeoutG
+007C   3013           00263                         MOVLW   HIGH    _ClearIR_Timeout
+007D   00A5           00264                         MOVWF   TimeoutH
+007E   3088           00265                         MOVLW   LOW     _ClearIR_Timeout
+007F   00A6           00266                         MOVWF   TimeoutL
+0080   0008           00267                         RETURN
+                      00268 ;--------------------------------------------------------------------
+                      00269 ; Timing: 7 (including CALL)
+0081                  00270 ClearElapsedTime:
+MPASM 03.20.02 Released       IR_SONY.ASM   5-15-2003  1:45:48         PAGE  7
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0081   01AA           00271                         CLRF    ElapsedTimeG
+0082   01AB           00272                         CLRF    ElapsedTimeH
+0083   01AC           00273                         CLRF    ElapsedTimeL
+0084   0008           00274                         RETURN
+                      00275 
+                      00276 ;--------------------------------------------------------------------
+                      00277 ; Timing: 9 commands (incl. CALL)
+0085                  00278 IncElapsedTime:
+0085   0FAC           00279                         INCFSZ  ElapsedTimeL,f
+0086   288B           00280                         GOTO    IE0
+0087   0FAB           00281                         INCFSZ  ElapsedTimeH,f
+0088   288C           00282                         GOTO    IncElapsedTimeRet
+0089   0AAA           00283                         INCF    ElapsedTimeG,f
+008A   0008           00284                         RETURN
+008B                  00285 IE0:
+008B   288C           00286                         GOTO    IncElapsedTimeRet
+008C                  00287 IncElapsedTimeRet:
+008C   0008           00288                         RETURN
+                      00289 
+                      00290 ;--------------------------------------------------------------------
+                      00291 ; Fixed timing: 25 cycles (incl. CALL)
+008D                  00292 TimeoutCheck:
+                      00293 ; Compare ElapsedTime And specified Time
+                      00294 ; Compare highest bytes
+008D   0824           00295                         MOVF    TimeoutG,w              ;
+008E   022A           00296                         SUBWF   ElapsedTimeG,w          ; W:=ElapsedTimeG-nn
+008F   1C03           00297                         BTFSS   STATUS,C
+0090   289E           00298                         GOTO    TE_ExitG                ; C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+0091   1D03           00299                         BTFSS   STATUS,Z
+0092   289D           00300                         GOTO    TE_TimeoutG             ; ElapsedTimeH>SpecifiedTimeH
+0093   0000           00301                         NOP
+                      00302 ; Compare higher bytes
+                      00303 ; 18 cycles (incl. CALL)
+                      00304 ;TimeoutCheck:
+0094   0825           00305                         MOVF    TimeoutH,w              ;
+0095   022B           00306                         SUBWF   ElapsedTimeH,w          ; W:=ElapsedTimeH-nn
+0096   1C03           00307                         BTFSS   STATUS,C
+0097   28A3           00308                         GOTO    TE_Exit01               ; C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+0098   1903           00309                         BTFSC   STATUS,Z
+0099   28A7           00310                         GOTO    CompareL
+009A   289B           00311                         GOTO    Timeout01               ; ElapsedTimeH>SpecifiedTimeH
+009B                  00312 Timeout01:
+009B   289C           00313                         GOTO    $+1
+009C   28AC           00314                         GOTO    Timeout
+009D                  00315 TE_TimeoutG:
+009D   289E           00316                         GOTO    $+1
+009E                  00317 TE_ExitG:
+009E   289F           00318                         GOTO    $+1
+009F   28A0           00319                         GOTO    $+1
+00A0   28A1           00320                         GOTO    $+1
+00A1   28A2           00321                         GOTO    $+1
+00A2   0000           00322                         NOP
+00A3                  00323 TE_Exit01:
+MPASM 03.20.02 Released       IR_SONY.ASM   5-15-2003  1:45:48         PAGE  8
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00A3   28A4           00324                         GOTO    $+1
+00A4   28A5           00325                         GOTO    $+1
+00A5   0000           00326                         NOP
+00A6   28AF           00327                         GOTO    TE_Exit
+00A7                  00328 CompareL:
+                      00329 ; Compare lower bytes
+00A7   0826           00330                         MOVF    TimeoutL,W              ;
+00A8   022C           00331                         SUBWF   ElapsedTimeL,w          ;W:=ElapsedTimeL-nn
+00A9   1C03           00332                         BTFSS   STATUS,C                ;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+00AA   28AF           00333                         GOTO    TE_Exit
+00AB   0000           00334                         NOP
+                      00335 ; If ElapsedTime>Timeout Value then we're here
+00AC                  00336 Timeout:
+00AC   0000           00337                         NOP
+00AD   3900           00338                         ANDLW   0x00
+00AE   0008           00339                         RETURN                  ; Timeout has been reached
+00AF                  00340 TE_Exit:
+00AF   3001           00341                         MOVLW   0x01
+00B0   3800           00342                         IORLW   0x00            ; Timeout hasn't been reached
+00B1   0008           00343                         RETURN
+                      00344 
+                      00345 ;--------------------------------------------------------------------
+                      00346 ; 14 clocks (including call)
+00B2                  00347 CounterCheck:
+                      00348 ; Compare higher bytes
+00B2   3050           00349                         MOVLW   HIGH _HighCountValue
+00B3   0228           00350                         SUBWF   IR_LengthCounterH,w             ;
+00B4   1D03           00351                         BTFSS   STATUS,Z
+00B5   28C0           00352                         GOTO    Cmpr_notz1
+                      00353 ; Compare lower bytes
+00B6   0000           00354                         NOP
+00B7   3000           00355                         MOVLW   LOW _HighCountValue
+00B8   0229           00356                         SUBWF   IR_LengthCounterL,w             ;
+00B9                  00357 Cmpr_notz:
+00B9   1C03           00358                         BTFSS   STATUS,C                ;
+00BA   28BE           00359                         GOTO    CC_Exit
+00BB   0000           00360                         NOP
+                      00361 ; Counter is more or equal than max. value
+00BC   1503           00362                         BSF     STATUS,Z
+00BD   3400           00363                         RETLW   0                       ;
+00BE                  00364 CC_Exit:
+00BE   1103           00365                         BCF     STATUS,Z
+00BF   3401           00366                         RETLW   1                       ;
+00C0                  00367 Cmpr_notz1:
+00C0   28B9           00368                         GOTO    Cmpr_notz
+                      00369 
+                      00370 ;--------------------------------------------------------------------
+00C1                  00371 IntHandle:
+00C1   018B           00372                         CLRF    INTCON
+00C2   0009           00373                         RETFIE
+                      00374 
+                      00375 ;--------------------------------------------------------------------
+                      00376 #include                "rs232sw.asm"
+MPASM 03.20.02 Released       IR_SONY.ASM   5-15-2003  1:45:48         PAGE  9
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00001 ; SAMPLE
+                      00002 ; Software communication Routines:
+                      00003 ; 2003-0513
+                      00004 
+                      00005 ; InitSerial
+                      00006 ; T_GetByteFromTerm
+                      00007 ; T_GetChar
+                      00008 ; T_SendChar
+                      00009 
+                      00010 ; used RAM locations
+                      00011 #if 0
+                      00012 TempChar                EQU     BASERAM+0x01
+                      00013 RX_TempChar             EQU     BASERAM+0x02
+                      00014 temp                    EQU     BASERAM+0x03
+                      00015 TimeoutG                EQU     BASERAM+0x04
+                      00016 TimeoutH                EQU     BASERAM+0x05
+                      00017 TimeoutL                EQU     BASERAM+0x06
+                      00018 #endif
+                      00019 ;--------------------------------------------------------------------
+                      00020 ; For communication routines
+                      00021 
+                      00022 #define                 PARITY  0
+                      00023 
+                      00024 #define                 RX_PORT         GPIO
+                      00025 #define                 _RX_BIT         _TRX
+                      00026 #define                 TX_PORT         GPIO
+                      00027 #define                 TX_PORT_MEM     RAM_GPIO
+                      00028 #define                 _TX_BIT         _TTX
+                      00029 
+                      00030 ; 0 is for MAX232
+                      00031 #define                 T_TX_INVERTED   0
+                      00032 #define                 T_RX_INVERTED   0
+                      00033 
+                      00034 ;--------------------------------------------------------------------
+                      00035 ; Get current byte from terminal
+                      00036 ; Z=1 if timeout
+  0000CC80            00037 _Timeout                EQU     0xCC80  ; about 20sec @ 4MHz resonator
+  00000012            00038 _TimeoutG               EQU     0x12    ;
+00C3                  00039 GetByteFromTerm:
+                      00040 ; Set timeout value
+00C3   3012           00041                         MOVLW   _TimeoutG
+00C4   00A4           00042                         MOVWF   TimeoutG
+00C5   30CC           00043                         MOVLW   HIGH    _Timeout
+00C6   00A5           00044                         MOVWF   TimeoutH
+00C7   3080           00045                         MOVLW   LOW     _Timeout
+00C8   00A6           00046                         MOVWF   TimeoutL
+00C9                  00047 GetByteFromME01:
+00C9   20E2           00048                         CALL    CheckRX_Status
+00CA   1903           00049                         BTFSC   STATUS,Z
+00CB   28CD           00050                         GOTO    GetByteFromME02 ; still no data from the phone
+00CC   28DF           00051                         GOTO    GetByteFromME03
+00CD                  00052 GetByteFromME02:
+                      00053 ; Check timeout
+MPASM 03.20.02 Released       IR_SONY.ASM   5-15-2003  1:45:48         PAGE 10
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00CD   03A6           00054                         DECF    TimeoutL,f
+00CE   30FF           00055                         MOVLW   0xFF
+00CF   0226           00056                         SUBWF   TimeoutL,w
+00D0   1D03           00057                         BTFSS   STATUS,Z
+00D1   28C9           00058                         GOTO    GetByteFromME01 ; continue waiting
+00D2   03A5           00059                         DECF    TimeoutH,f
+00D3   30FF           00060                         MOVLW   0xFF
+00D4   0225           00061                         SUBWF   TimeoutH,w
+00D5   1D03           00062                         BTFSS   STATUS,Z
+00D6   28C9           00063                         GOTO    GetByteFromME01 ; continue waiting
+00D7   03A4           00064                         DECF    TimeoutG,f
+00D8   30FF           00065                         MOVLW   0xFF
+00D9   0224           00066                         SUBWF   TimeoutG,w
+00DA   1D03           00067                         BTFSS   STATUS,Z
+00DB   28C9           00068                         GOTO    GetByteFromME01 ; continue waiting
+                      00069 ; timeout expired
+00DC   3000           00070                         MOVLW   0x00
+00DD   1503           00071                         BSF     STATUS,Z
+00DE   28E1           00072                         GOTO    GetByteFromMEFin
+00DF                  00073 GetByteFromME03:
+                      00074 ; get phone data
+00DF   28E8           00075                         GOTO    T_GetChar_
+00E0                  00076 GetChar_Ret:
+00E0   1103           00077                         BCF     STATUS,Z
+                      00078 ;                       GOTO    GetByteFromMEFin
+00E1                  00079 GetByteFromMEFin:
+00E1   0008           00080                         RETURN
+                      00081 
+                      00082 ;--------------------------------------------------------------------
+00E2                  00083 CheckRX_Status:
+                      00084 ; Zero flag is SET when data is NOT ready
+                      00085 ; software implementation
+                      00086 ; checks presense of START pulse in this case
+00E2   1503           00087                         BSF     STATUS,Z
+00E3   1D05           00088                         BTFSS   RX_PORT,_RX_BIT
+00E4   1103           00089                         BCF     STATUS,Z
+00E5   0008           00090                         RETURN
+                      00091 
+                      00092 ;--------------------------------------------------------------------
+                      00093 ; Controller to PC terminal communications
+                      00094 ; get character from serial port
+                      00095 ; 
+00E6                  00096 T_GetChar:
+                      00097 ; software implemented communication routines
+                      00098 ; Wait for start pulse
+                      00099 ; check RX line
+00E6                  00100 T_SW_GetCharW_:
+                      00101 #if T_RX_INVERTED
+                      00102                         BTFSS   RX_PORT,_RX_BIT
+                      00103 #else
+00E6   1905           00104                         BTFSC   RX_PORT,_RX_BIT
+                      00105 #endif
+00E7   28E6           00106                         GOTO    T_SW_GetCharW_
+MPASM 03.20.02 Released       IR_SONY.ASM   5-15-2003  1:45:48         PAGE 11
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00E8                  00107 T_GetChar_:
+                      00108 #if PARITY
+                      00109                         BSF     Flag,_Parity
+                      00110 #endif
+00E8   01A2           00111                         CLRF    RX_TempChar
+00E9   2109           00112                         CALL    RS232_Delay
+                      00113 ; check RX line
+                      00114 #if T_RX_INVERTED
+                      00115                         BTFSS   RX_PORT,_RX_BIT
+                      00116 #else
+00EA   1905           00117                         BTFSC   RX_PORT,_RX_BIT
+                      00118 #endif
+00EB   2907           00119                         GOTO    T_RX_Error_
+00EC   2113           00120                         CALL    RS232_Delay2R
+                      00121 ; Get 8 bits
+                      00122 ; 0
+                      00123 #if T_RX_INVERTED
+                      00124                         BTFSS   RX_PORT,_RX_BIT
+                      00125 #else
+00ED   1905           00126                         BTFSC   RX_PORT,_RX_BIT
+                      00127 #endif
+00EE   1422           00128                         BSF     RX_TempChar,0
+00EF   2113           00129                         CALL    RS232_Delay2R
+                      00130 ; 1
+                      00131 #if T_RX_INVERTED
+                      00132                         BTFSS   RX_PORT,_RX_BIT
+                      00133 #else
+00F0   1905           00134                         BTFSC   RX_PORT,_RX_BIT
+                      00135 #endif
+00F1   14A2           00136                         BSF     RX_TempChar,1
+00F2   2113           00137                         CALL    RS232_Delay2R
+                      00138 ; 2
+                      00139 #if T_RX_INVERTED
+                      00140                         BTFSS   RX_PORT,_RX_BIT
+                      00141 #else
+00F3   1905           00142                         BTFSC   RX_PORT,_RX_BIT
+                      00143 #endif
+00F4   1522           00144                         BSF     RX_TempChar,2
+00F5   2113           00145                         CALL    RS232_Delay2R
+                      00146 ; 3
+                      00147 #if T_RX_INVERTED
+                      00148                         BTFSS   RX_PORT,_RX_BIT
+                      00149 #else
+00F6   1905           00150                         BTFSC   RX_PORT,_RX_BIT
+                      00151 #endif
+00F7   15A2           00152                         BSF     RX_TempChar,3
+00F8   2113           00153                         CALL    RS232_Delay2R
+                      00154 ; 4
+                      00155 #if T_RX_INVERTED
+                      00156                         BTFSS   RX_PORT,_RX_BIT
+                      00157 #else
+00F9   1905           00158                         BTFSC   RX_PORT,_RX_BIT
+                      00159 #endif
+MPASM 03.20.02 Released       IR_SONY.ASM   5-15-2003  1:45:48         PAGE 12
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00FA   1622           00160                         BSF     RX_TempChar,4
+00FB   2113           00161                         CALL    RS232_Delay2R
+                      00162 ; 5
+                      00163 #if T_RX_INVERTED
+                      00164                         BTFSS   RX_PORT,_RX_BIT
+                      00165 #else
+00FC   1905           00166                         BTFSC   RX_PORT,_RX_BIT
+                      00167 #endif
+00FD   16A2           00168                         BSF     RX_TempChar,5
+00FE   2113           00169                         CALL    RS232_Delay2R
+                      00170 ; 6
+                      00171 #if T_RX_INVERTED
+                      00172                         BTFSS   RX_PORT,_RX_BIT
+                      00173 #else
+00FF   1905           00174                         BTFSC   RX_PORT,_RX_BIT
+                      00175 #endif
+0100   1722           00176                         BSF     RX_TempChar,6
+0101   2113           00177                         CALL    RS232_Delay2R
+                      00178 ; 7
+                      00179 #if T_RX_INVERTED
+                      00180                         BTFSS   RX_PORT,_RX_BIT
+                      00181 #else
+0102   1905           00182                         BTFSC   RX_PORT,_RX_BIT
+                      00183 #endif
+0103   17A2           00184                         BSF     RX_TempChar,7
+0104   2113           00185                         CALL    RS232_Delay2R
+                      00186 
+                      00187 #if PARITY
+                      00188 #if T_RX_INVERTED
+                      00189                         BTFSS   RX_PORT,_RX_BIT
+                      00190 #else
+                      00191                         BTFSC   RX_PORT,_RX_BIT
+                      00192 #endif
+                      00193                         BCF     Flag,_Parity
+                      00194                         CALL    RS232_Delay2R
+                      00195 #endif
+                      00196 ; Check Stop bit - should be always 1
+                      00197 #if T_RX_INVERTED
+                      00198                         BTFSC   RX_PORT,_RX_BIT
+                      00199 #else
+0105   1D05           00200                         BTFSS   RX_PORT,_RX_BIT
+                      00201 #endif
+0106   2907           00202                         GOTO    T_RX_Error_
+                      00203 
+                      00204 #if PARITY
+                      00205 ; calculate parity bit
+                      00206                         MOVF    RX_TempChar,w
+                      00207                         MOVWF   temp
+                      00208                         SWAPF   temp,w
+                      00209                         XORWF   temp,f
+                      00210 
+                      00211                         MOVF    temp,w
+                      00212                         RRF     temp,f
+MPASM 03.20.02 Released       IR_SONY.ASM   5-15-2003  1:45:48         PAGE 13
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00213                         RRF     temp,f
+                      00214                         XORWF   temp,f
+                      00215 
+                      00216                         MOVF    temp,w
+                      00217                         RRF     temp,f
+                      00218                         XORWF   temp,f
+                      00219 
+                      00220 ; check parity validity
+                      00221                         MOVF    temp,w
+                      00222                         XORWF   Flag,w
+                      00223                         ANDLW   0x01
+                      00224                         BTFSS   STATUS,Z
+                      00225                         GOTO    T_RX_Error_
+                      00226 ; do nothing
+                      00227 #endif
+0107                  00228 T_RX_Error_:
+0107   0822           00229                         MOVF    RX_TempChar,w
+0108   0008           00230                         RETURN
+                      00231 
+                      00232 ;--------------------------------------------------------------------
+0109                  00233 RS232_Delay:    ; h-6 commands here (incl. CALL)
+                      00234 #if CLOCK==D'9216000'
+                      00235 ; half period == 120 commands
+                      00236                         MOVLW   .10
+                      00237                         MOVWF   temp
+                      00238 RS232_Delay01:
+                      00239                         GOTO    $+1     ; 2
+                      00240                         GOTO    $+1     ; 2
+                      00241                         GOTO    $+1     ; 2
+                      00242                         NOP             ; 1
+                      00243                         DECFSZ  temp,f  ; 3
+                      00244                         GOTO    RS232_Delay01   ;
+                      00245                         NOP             ;
+                      00246 
+                      00247                         GOTO    $+1
+                      00248                         GOTO    $+1
+                      00249 
+                      00250                         GOTO    $+1
+                      00251                         GOTO    $+1
+                      00252 #else
+                      00253 #if CLOCK==D'4000000'
+                      00254 ; half period ~= 52 commands
+0109   3004           00255                         MOVLW   .4
+010A   00A3           00256                         MOVWF   temp
+010B                  00257 RS232_Delay01:
+010B   290C           00258                         GOTO    $+1     ; 2
+010C   290D           00259                         GOTO    $+1     ; 2
+010D   290E           00260                         GOTO    $+1     ; 2
+010E   0000           00261                         NOP             ; 1
+010F   0BA3           00262                         DECFSZ  temp,f  ; 3
+0110   290B           00263                         GOTO    RS232_Delay01   ;
+0111   0000           00264                         NOP             ;
+                      00265 #else
+MPASM 03.20.02 Released       IR_SONY.ASM   5-15-2003  1:45:48         PAGE 14
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00266         Error "Different Clock Speed"
+                      00267 #endif
+                      00268 #endif
+0112   0008           00269                         RETURN
+                      00270 
+                      00271 ;--------------------------------------------------------------------
+0113                  00272 RS232_Delay2R:
+0113   2914           00273                         GOTO    $+1
+0114   2915           00274                         GOTO    $+1
+0115   2916           00275                         GOTO    $+1
+0116   2917           00276                         GOTO    RS232_Delay2
+                      00277 ;--------------------------------------------------------------------
+0117                  00278 RS232_Delay2T:
+0117                  00279 RS232_Delay2:           ; p-10 commands here
+                      00280 ; delay full period of required frequency
+                      00281 ; for 9.216MHz resonator and 9600 bits/sec
+                      00282 ; 1 command=.434027778 mks
+                      00283 ; Period T=1000000/9600=104.166mks or 240 commands
+                      00284 #if CLOCK==D'9216000'
+                      00285 ; period == 240 commands
+                      00286                         MOVLW   .22
+                      00287                         MOVWF   temp
+                      00288 RS232_Delay2_01:
+                      00289                         GOTO    $+1     ; 2
+                      00290                         GOTO    $+1     ; 2
+                      00291                         GOTO    $+1     ; 2
+                      00292                         NOP             ; 1
+                      00293                         DECFSZ  temp,f  ; 3
+                      00294                         GOTO    RS232_Delay2_01 ;
+                      00295                         NOP             ;
+                      00296 
+                      00297                         GOTO    $+1
+                      00298                         GOTO    $+1
+                      00299 #else
+                      00300 #if CLOCK==D'4000000'
+                      00301 ; period == 102 commands
+0117   3008           00302                         MOVLW   .8
+0118   00A3           00303                         MOVWF   temp
+0119                  00304 RS232_Delay2_01:
+0119   291A           00305                         GOTO    $+1     ; 2
+011A   291B           00306                         GOTO    $+1     ; 2
+011B   291C           00307                         GOTO    $+1     ; 2
+011C   0000           00308                         NOP             ; 1
+011D   0BA3           00309                         DECFSZ  temp,f  ; 3
+011E   2919           00310                         GOTO    RS232_Delay2_01 ;
+011F   0000           00311                         NOP             ;
+                      00312 
+0120   2921           00313                         GOTO    $+1
+0121   2922           00314                         GOTO    $+1
+0122   2923           00315                         GOTO    $+1
+                      00316 #else
+                      00317         Error "Different Clock Speed"
+                      00318 #endif
+MPASM 03.20.02 Released       IR_SONY.ASM   5-15-2003  1:45:48         PAGE 15
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00319 #endif
+0123   0008           00320                         RETURN
+                      00321 
+                      00322 
+                      00323 ; Controller to PC terminal communications
+                      00324 ; _TTX pin on PORTB
+                      00325 ;--------------------------------------------------------------------
+                      00326 ; send char to serial port
+0124                  00327 T_SendChar:
+                      00328 ; software implemented serial communications
+                      00329 
+0124   00A1           00330                         MOVWF   TempChar        ; remember value
+                      00331 ; assume that TX is 1 initially
+                      00332 
+                      00333 #if PARITY
+                      00334 ; Calculate parity bit (if needed)
+                      00335                         BCF     Flag,_Parity
+                      00336                         MOVWF   temp
+                      00337                         SWAPF   temp,w
+                      00338                         XORWF   temp,f
+                      00339 
+                      00340                         MOVF    temp,w
+                      00341                         RRF     temp,f
+                      00342                         RRF     temp,f
+                      00343                         XORWF   temp,f
+                      00344 
+                      00345                         MOVF    temp,w
+                      00346                         RRF     temp,f
+                      00347                         XORWF   temp,f
+                      00348                         BTFSS   temp,0
+                      00349                         BSF     Flag,_Parity    ; set parity bit
+                      00350 #endif
+                      00351 ; Send 'Start' bit
+0125   3900           00352                         ANDLW   0x00
+0126   2147           00353                         CALL    T_TX_Out_
+                      00354 
+0127   3001           00355                         MOVLW   0x01
+0128   0521           00356                         ANDWF   TempChar,w
+0129   2147           00357                         CALL    T_TX_Out_
+012A   3002           00358                         MOVLW   0x02
+012B   0521           00359                         ANDWF   TempChar,w
+012C   2147           00360                         CALL    T_TX_Out_
+012D   3004           00361                         MOVLW   0x04
+012E   0521           00362                         ANDWF   TempChar,w
+012F   2147           00363                         CALL    T_TX_Out_
+0130   3008           00364                         MOVLW   0x08
+0131   0521           00365                         ANDWF   TempChar,w
+0132   2147           00366                         CALL    T_TX_Out_
+0133   3010           00367                         MOVLW   0x10
+0134   0521           00368                         ANDWF   TempChar,w
+0135   2147           00369                         CALL    T_TX_Out_
+0136   3020           00370                         MOVLW   0x20
+0137   0521           00371                         ANDWF   TempChar,w
+MPASM 03.20.02 Released       IR_SONY.ASM   5-15-2003  1:45:48         PAGE 16
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0138   2147           00372                         CALL    T_TX_Out_
+0139   3040           00373                         MOVLW   0x40
+013A   0521           00374                         ANDWF   TempChar,w
+013B   2147           00375                         CALL    T_TX_Out_
+013C   3080           00376                         MOVLW   0x80
+013D   0521           00377                         ANDWF   TempChar,w
+013E   2147           00378                         CALL    T_TX_Out_
+                      00379 #if PARITY
+                      00380 ; send PARITY bit
+                      00381                         MOVLW   (1<<_Parity)    ; just test bit
+                      00382                         ANDWF   Flag,w
+                      00383                         CALL    T_TX_Out_
+                      00384 #endif
+                      00385 ; Send 'Stop' bit
+013F   3001           00386                         MOVLW   0x01
+0140   1103           00387                         BCF     STATUS,Z
+0141   2147           00388                         CALL    T_TX_Out_
+                      00389 ; to avoid false alarms when send several chars in sequence
+0142   3001           00390                         MOVLW   0x01
+0143   1103           00391                         BCF     STATUS,Z
+0144   2147           00392                         CALL    T_TX_Out_
+                      00393 ; set TX back to 1
+0145   0821           00394                         MOVF    TempChar,w
+0146   0008           00395                         RETURN
+                      00396 
+                      00397 ;--------------------------------------------------------------------
+0147                  00398 T_TX_Out_:
+0147   1020           00399                         BCF     TX_PORT_MEM,_TX_BIT
+                      00400 #if T_TX_INVERTED
+                      00401                         BTFSC   STATUS,Z                ; *
+                      00402 #else
+0148   1D03           00403                         BTFSS   STATUS,Z                ; *
+                      00404 #endif
+0149   1420           00405                         BSF     TX_PORT_MEM,_TX_BIT
+014A   0820           00406                         MOVF    TX_PORT_MEM,w
+014B   0085           00407                         MOVWF   TX_PORT
+014C   0000           00408                         NOP
+014D   2917           00409                         GOTO    RS232_Delay2T
+                      00410 
+                      00411 ;--------------------------------------------------------------------
+014E                  00412 InitSerial:
+                      00413 #if T_TX_INVERTED
+                      00414                         MOVLW   (1<<_TX1)^0xFF
+                      00415                         ANDWF   TX_PORT_MEM,f
+                      00416 #else
+014E   3001           00417                         MOVLW   1<<_TTX
+014F   04A0           00418                         IORWF   TX_PORT_MEM,f
+                      00419 #endif
+0150   0085           00420                         MOVWF   TX_PORT
+0151   0008           00421                         RETURN
+                      00422 
+                      00377 
+                      00378 ;--------------------------------------------------------------------
+MPASM 03.20.02 Released       IR_SONY.ASM   5-15-2003  1:45:48         PAGE 17
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0152                  00379 PowerOnInit:
+                      00380 #if PIC12F629
+0152   3000           00381                         MOVLW   0x00
+0153   00A0           00382                         MOVWF   RAM_GPIO
+0154   0085           00383                         MOVWF   GPIO
+                      00384 
+                      00385 ; Set Bank 1 (80h -ffh)
+0155   1683           00386                         BSF     STATUS,RP0
+                      00387 
+0156   300C           00388                         MOVLW   _Init_GPIO
+0157   0085           00389                         MOVWF   GPIO    ;TRISIO         ; Set data direction for GPIO
+0158   1283           00390                         BCF     STATUS,RP0
+                      00391 ; set interrupt values
+0159   138B           00392                         BCF     INTCON,GIE
+015A   0064           00393                         CLRWDT
+015B   1683           00394                         BSF     STATUS,RP0
+015C   309F           00395                         MOVLW   (1<<NOT_GPPU)|(1<<PSA)|(1<<PS2)|(1<<PS1)|(1<<PS0)|(1<<T0SE)
+015D   0081           00396                         MOVWF   OPTION_REG & 0x7F       ; OPTION_REG
+015E   1283           00397                         BCF     STATUS,RP0
+015F   0008           00398                         RETURN
+                      00399 #endif
+                      00400 
+                      00401 ;--------------------------------------------------------------------
+                      00402                         END
+MPASM 03.20.02 Released       IR_SONY.ASM   5-15-2003  1:45:48         PAGE 18
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+ADIE                              00000006
+ADIF                              00000006
+BASERAM                           00000020
+C                                 00000000
+CAL0                              00000002
+CAL1                              00000003
+CAL2                              00000004
+CAL3                              00000005
+CAL4                              00000006
+CAL5                              00000007
+CC_Exit                           000000BE
+CINV                              00000004
+CIS                               00000003
+CLOCK                             D'4000000'
+CM0                               00000000
+CM1                               00000001
+CM2                               00000002
+CMCON                             00000019
+CMIE                              00000003
+CMIF                              00000003
+COUT                              00000006
+CheckRX_Status                    000000E2
+ClearElapsedTime                  00000081
+Cmpr_notz                         000000B9
+Cmpr_notz1                        000000C0
+CompareL                          000000A7
+CountHighLevel                    0000001E
+CountHighLevel0                   00000021
+CountHighLevel0a                  00000019
+CountHighLevel1                   00000024
+CountHighLevel2                   00000029
+CountLowLevel                     00000033
+CountLowLevel0                    00000036
+CountLowLevel0a                   0000002E
+CountLowLevel1                    00000039
+CountLowLevel2                    00000040
+CounterCheck                      000000B2
+DC                                00000001
+DEBUG                             0
+EEADR                             0000009B
+EECON1                            0000009C
+EECON2                            0000009D
+EEDATA                            0000009A
+EEIE                              00000007
+EEIF                              00000007
+ElapsedTimeG                      0000002A
+ElapsedTimeH                      0000002B
+ElapsedTimeL                      0000002C
+F                                 00000001
+FSR                               00000004
+Flag                              00000027
+GIE                               00000007
+GPIE                              00000003
+MPASM 03.20.02 Released       IR_SONY.ASM   5-15-2003  1:45:48         PAGE 19
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+GPIF                              00000000
+GPIO                              00000005
+GetByteFromME01                   000000C9
+GetByteFromME02                   000000CD
+GetByteFromME03                   000000DF
+GetByteFromMEFin                  000000E1
+GetByteFromTerm                   000000C3
+GetChar_Ret                       000000E0
+GetIR_DataRet                     00000045
+GetIR_DataRet01                   0000004B
+GetIR_DataRetFin                  0000004C
+GetRawIR_Data                     0000000B
+IE0                               0000008B
+INDF                              00000000
+INTCON                            0000000B
+INTE                              00000004
+INTEDG                            00000006
+INTF                              00000001
+IOC                               00000096
+IOCB                              00000096
+IRP                               00000007
+IR_DataBuffer                     00000030
+IR_KeyCode                        0000002D
+IR_LengthCounterH                 00000028
+IR_LengthCounterL                 00000029
+IncElapsedTime                    00000085
+IncElapsedTimeRet                 0000008C
+InitSerial                        0000014E
+IntHandle                         000000C1
+LED_DEBUG                         1
+MainCycle                         00000007
+NOT_BOD                           00000000
+NOT_GPPU                          00000007
+NOT_PD                            00000003
+NOT_POR                           00000001
+NOT_T1SYNC                        00000002
+NOT_TO                            00000004
+OPTION_REG                        00000081
+OSCCAL                            00000090
+PARITY                            0
+PCL                               00000002
+PCLATH                            0000000A
+PCON                              0000008E
+PEIE                              00000006
+PIC12F629                         1
+PIE1                              0000008C
+PIR1                              0000000C
+PS0                               00000000
+PS1                               00000001
+PS2                               00000002
+PSA                               00000003
+PowerOnInit                       00000152
+RAM_GPIO                          00000020
+MPASM 03.20.02 Released       IR_SONY.ASM   5-15-2003  1:45:48         PAGE 20
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+RD                                00000000
+RP0                               00000005
+RP1                               00000006
+RS232_Delay                       00000109
+RS232_Delay01                     0000010B
+RS232_Delay2                      00000117
+RS232_Delay2R                     00000113
+RS232_Delay2T                     00000117
+RS232_Delay2_01                   00000119
+RX_CharsCount                     0000002E
+RX_PORT                           GPIO
+RX_TempChar                       00000022
+STATUS                            00000003
+SaveIR_DataToBuffer               00000058
+SaveIR_DataToBufferFin            00000067
+SaveIR_DataToBufferInit           0000004D
+SaveIR_DataToBufferInit01         0000004F
+SaveIR_DataToBufferRet            00000072
+SendIR_Data01                     0000006B
+SetClearIR_Timeout                0000007A
+SetWaitIR_Timeout                 00000073
+Start                             00000005
+T0CS                              00000005
+T0IE                              00000005
+T0IF                              00000002
+T0SE                              00000004
+T1CKPS0                           00000004
+T1CKPS1                           00000005
+T1CON                             00000010
+T1IE                              00000000
+T1IF                              00000000
+T1OSCEN                           00000003
+TE_Exit                           000000AF
+TE_Exit01                         000000A3
+TE_ExitG                          0000009E
+TE_TimeoutG                       0000009D
+TMR0                              00000001
+TMR1CS                            00000001
+TMR1GE                            00000006
+TMR1H                             0000000F
+TMR1IE                            00000000
+TMR1IF                            00000000
+TMR1L                             0000000E
+TMR1ON                            00000000
+TRISIO                            00000085
+TX_PORT                           GPIO
+TX_PORT_MEM                       RAM_GPIO
+T_GetChar                         000000E6
+T_GetChar_                        000000E8
+T_RX_Error_                       00000107
+T_RX_INVERTED                     0
+T_SW_GetCharW_                    000000E6
+T_SendChar                        00000124
+MPASM 03.20.02 Released       IR_SONY.ASM   5-15-2003  1:45:48         PAGE 21
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+T_TX_INVERTED                     0
+T_TX_Out_                         00000147
+TempChar                          00000021
+Timeout                           000000AC
+Timeout01                         0000009B
+TimeoutCheck                      0000008D
+TimeoutG                          00000024
+TimeoutH                          00000025
+TimeoutL                          00000026
+VR0                               00000000
+VR1                               00000001
+VR2                               00000002
+VR3                               00000003
+VRCON                             00000099
+VREN                              00000007
+VRR                               00000005
+W                                 00000000
+WPU                               00000095
+WR                                00000001
+WREN                              00000002
+WRERR                             00000003
+WaitEndOfLowPulse                 0000003C
+WaitFirstPulse                    00000010
+Z                                 00000002
+_AmberLED                         00000001
+_BODEN_OFF                        00003FBF
+_BODEN_ON                         00003FFF
+_CPD_OFF                          00003FFF
+_CPD_ON                           00003EFF
+_CP_OFF                           00003FFF
+_CP_ON                            00003F7F
+_ClearIR_Timeout                  00001388
+_ClearIR_TimeoutG                 00000000
+_EC_OSC                           00003FFB
+_EXTRC_OSC_CLKOUT                 00003FFF
+_EXTRC_OSC_NOCLKOUT               00003FFE
+_GP4                              00000004
+_GP5                              00000005
+_HS_OSC                           00003FFA
+_HighCountValue                   00005000
+_INTRC_OSC_CLKOUT                 00003FFD
+_INTRC_OSC_NOCLKOUT               00003FFC
+_IR_Data                          00000003
+_IR_DataBufferLength              00000030
+_Init_GPIO                        0000000C
+_LP_OSC                           00003FF8
+_LowLevel                         00000000
+_MCLRE_OFF                        00003FDF
+_MCLRE_ON                         00003FFF
+_PWRTE_OFF                        00003FFF
+_PWRTE_ON                         00003FEF
+_RX_BIT                           _TRX
+_TRX                              00000002
+MPASM 03.20.02 Released       IR_SONY.ASM   5-15-2003  1:45:48         PAGE 22
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+_TTX                              00000000
+_TX_BIT                           _TTX
+_Timeout                          0000CC80
+_TimeoutG                         00000012
+_WDT_OFF                          00003FF7
+_WDT_ON                           00003FFF
+_WaitIR_Timeout                   000003E8
+_WaitIR_TimeoutG                  00000000
+_XT_OSC                           00003FF9
+__12F629                          00000001
+temp                              00000023
+
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+0000 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0040 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0080 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+00C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0100 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0140 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX ---------------- ----------------
+2000 : -------X-------- ---------------- ---------------- ----------------
+
+All other memory blocks unused.
+
+Program Memory Words Used:   352
+Program Memory Words Free:   672
+
+
+Errors   :     0
+Warnings :     0 reported,     0 suppressed
+Messages :     0 reported,     0 suppressed
+
+

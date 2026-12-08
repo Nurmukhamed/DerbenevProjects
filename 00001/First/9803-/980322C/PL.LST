@@ -1,0 +1,604 @@
+MPASM 01.50 Released               PL.ASM   3-22-1998  22:04:35         PAGE  1
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00001         TITLE   "Phone pulses number analyzer   20-Mar-1998 by Evgeny Derbenyov"
+                    00002         LIST    P=16F84
+                    00003 ;
+  00000003          00004 STATUS                  EQU     03h
+                    00005 ;Definitions of STATUS flags
+  00000000          00006 C                       EQU     00h     ;carry bit
+  00000002          00007 Z                       EQU     02h     ;zero bit
+                    00008 
+  00000005          00009 Port_A                  EQU     05h
+  00000006          00010 Port_B                  EQU     06h
+  00000085          00011 TRISA                   EQU     85h
+  00000086          00012 TRISB                   EQU     86h
+                    00013 
+                    00014 ;Indirect data memory address pointer 0
+  00000004          00015 FSR                     EQU     04h
+  00000000          00016 INDF                    EQU     00h     ; Indirect memory access register (not a physical register)
+                    00017 
+                    00018 ;Definitions Of Constants
+  00000001          00019 _WaitingForReceiverUp   EQU     01h
+  00000002          00020 _WaitingForPulse        EQU     02h
+  00000003          00021 _GotUpperLevel          EQU     03h
+  00000004          00022 _GotLowerLevel          EQU     04h
+  00000005          00023 _DigitError             EQU     05h
+  00000006          00024 _DialCancelled          EQU     06h
+  00000007          00025 _TooManyDigitsError     EQU     07h
+  00000008          00026 _NumberIsDialed         EQU     08h
+                    00027 
+  00000040          00028 _DialToneCountCN        EQU     40h     ; Number of program cycles for dialtone generating
+  00000002          00029 _T                      EQU     02h     ; Pulse period time (in number of cycles)
+  00000020          00030 _TT                     EQU     20h     ; Finish dialing timeout
+  00000002          00031 _MaxNumberOfDigits      EQU     02h     ; Maximum number of digits allowed in number
+                    00032 
+                    00033 ;Definitions of variables
+  0000000C          00034 State                   EQU     0Ch
+  00000010          00035 Number                  EQU     10h     ;buffer 10h..1fh for 16 digits of number
+  00000020          00036 NumberOfDigitsEntered   EQU     20h
+  00000021          00037 Digit                   EQU     21h
+                    00038 
+  00000022          00039 ElapsedTimeL            EQU     22h     ; Low byte of ElapsedTime Count
+  00000023          00040 ElapsedTimeH            EQU     23h     ; High byte of ElapsedTime Count
+  00000024          00041 ElapsedTimeG            EQU     24h     ; Third byte of ElapsedTime Count
+  00000025          00042 TimeoutL                EQU     25h     ; Low byte of Timeout value
+  00000026          00043 TimeoutH                EQU     26h     ; High byte of timeout value
+  00000027          00044 TimeoutG                EQU     27h     ; Third byte of timeout value
+                    00045 
+  00000028          00046 ResultCode              EQU     28h     
+  00000029          00047 DialToneCount           EQU     29h     ; Number of program cycles for dialtone generating 
+  0000002A          00048 DialTonePresentFlag     EQU     2Ah
+  0000002B          00049 Temp                    EQU     2Bh
+                    00050 
+                    00051 ;Definitions of port B bits
+  00000000          00052 RA0             EQU     0
+  00000001          00053 RA1             EQU     1
+MPASM 01.50 Released               PL.ASM   3-22-1998  22:04:35         PAGE  2
+Phone pulses number analyzer   20-Mar-1998 by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+  00000002          00054 RA2             EQU     2
+  00000003          00055 RA3             EQU     3
+                    00056 
+  00000000          00057 RB0             EQU     0
+  00000001          00058 RB1             EQU     1
+                    00059 
+                    00060 ;Bank select bits of STATUS register
+  00000005          00061 PR0             EQU     5h
+  00000006          00062 PR1             EQU     6h
+                    00063 
+0000                00064                 ORG     0000h
+0000                00065 START:
+                    00066 ;Set Bank 0 (00h-7fh)
+0000 1303           00067                 BCF     STATUS,PR1              ;Clear bit 6 of STATUS Register
+0001 1283           00068                 BCF     STATUS,PR0              ;Clear bit 5 of STATUS Register
+                    00069 
+                    00070 
+                    00071 ;Set Bank 1 (80h -ffh)
+0002 1683           00072                 BSF     STATUS,PR0              ;Set bit 5 of STATUS Register
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0003 0185           00073                 CLRF    TRISA           ;Program all bits of Port_A to output   
+                    00074 
+0004 3001           00075                 MOVLW   01h             ;Program RB0 to input, RB1..RB7 to output
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0005 0086           00076                 MOVWF   TRISB           ;
+                    00077 ;Go back to Bank 0
+0006 1283           00078                 BCF     STATUS,PR0              ;Clear bit 5 of STATUS Register
+                    00079 
+0007 0185           00080                 CLRF    Port_A
+                    00081 
+                    00082 ;Initialization
+                    00083 
+0008 01A0           00084                 CLRF    NumberOfDigitsEntered
+0009 3001           00085                 MOVLW   _WaitingForReceiverUp
+000A 008C           00086                 MOVWF   State
+000B 3001           00087                 MOVLW   01h
+000C 00AA           00088                 MOVWF   DialTonePresentFlag
+                    00089 
+000D 20B6           00090                 CALL    ClearElapsedTime
+                    00091 ;Set Timeout value
+000E 3000           00092         MOVLW   0h
+000F 00A7           00093         MOVWF   TimeoutG
+0010 3030           00094         MOVLW   30h
+0011 00A6           00095         MOVWF   TimeoutH
+0012 3000           00096         MOVLW   00h
+0013 00A5           00097         MOVWF   TimeoutL
+0014                00098 Begin:  
+                    00099 ;       CALL    IncElapsedTime
+                    00100 ;       CALL    TimeoutCheck
+                    00101 ;       IORLW   0
+                    00102 ;       BTFSS   STATUS,Z
+                    00103 ;       GOTO    B1
+                    00104 ;       CALL    ClearElapsedTime
+MPASM 01.50 Released               PL.ASM   3-22-1998  22:04:35         PAGE  3
+Phone pulses number analyzer   20-Mar-1998 by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00105 ;       MOVLW B'00001000'
+                    00106 ;       XORWF Port_A,1                  
+                    00107 ;B1:
+                    00108 ;       GOTO    Begin
+                    00109                         
+                    00110 ;               CALL    GetLineStatus   ; if W=0 then Receiver is UP, W=1 - Down
+                    00111 ;               BTFSS   STATUS,Z
+                    00112 ;               CALL    Reset_UpLED
+                    00113                 
+                    00114 ;               CALL    GetLineStatus   ; if W=0 then Receiver is UP, W=1 - Down
+                    00115 ;               BTFSC   STATUS,Z
+                    00116 ;               CALL    Set_UpLED
+                    00117 ;               GOTO    Begin
+                    00118 
+                    00119 ;Main routine
+0014 080C           00120                 MOVF    State,0         ;W:=State
+0015 3A01           00121                 XORLW   _WaitingForReceiverUp
+0016 1903           00122                 BTFSC   STATUS,Z
+0017 2039           00123                 CALL    WaitingForReceiverUp
+                    00124 
+0018 080C           00125                 MOVF    State,0         ;W:=State
+0019 3A02           00126                 XORLW   _WaitingForPulse
+001A 1903           00127                 BTFSC   STATUS,Z
+001B 2043           00128                 CALL    WaitingForPulse
+                    00129 
+001C 080C           00130                 MOVF    State,0         ;W:=State
+001D 3A03           00131                 XORLW   _GotUpperLevel
+001E 1903           00132                 BTFSC   STATUS,Z
+001F 205C           00133                 CALL    GotUpperLevel
+                    00134 
+0020 080C           00135                 MOVF    State,0         ;W:=State
+0021 3A04           00136                 XORLW   _GotLowerLevel
+0022 1903           00137                 BTFSC   STATUS,Z
+0023 2079           00138                 CALL    GotLowerLevel
+                    00139 
+0024 080C           00140                 MOVF    State,0         ;W:=State
+0025 3A08           00141                 XORLW   _NumberIsDialed
+0026 1903           00142                 BTFSC   STATUS,Z
+0027 20AA           00143                 CALL    NumberIsDialed
+                    00144 
+0028 0828           00145                 MOVF    ResultCode,0            ;W:=State
+0029 3A06           00146                 XORLW   _DialCancelled
+002A 1D03           00147                 BTFSS   STATUS,Z
+002B 2831           00148                 GOTO    Main5
+                    00149 
+002C 1405           00150  BSF Port_A,0
+002D 1485           00151  BSF Port_A,1
+002E 1505           00152  BSF Port_A,2
+002F                00153 MM5:            
+002F 0000           00154  NOP
+0030 282F           00155  GOTO   MM5             
+                    00156                 
+0031                00157 Main5:          
+MPASM 01.50 Released               PL.ASM   3-22-1998  22:04:35         PAGE  4
+Phone pulses number analyzer   20-Mar-1998 by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00158                 
+0031 2814           00159                 GOTO    Begin
+                    00160 
+0032                00161 Set_UpLED:
+                    00162 ;Set the receiver LED
+0032 1405           00163                 BSF     Port_A,RA0
+0033 0008           00164                 RETURN
+                    00165 
+0034                00166 Reset_UpLED:
+                    00167 ;Reset the receiver LED
+0034 1005           00168                 BCF     Port_A,RA0
+0035 0008           00169                 RETURN
+                    00170 
+                    00171 ;################# Get Line Status ##########################
+                    00172 ;# On exit :    W=0 - Receiver Is Up (Low voltage)
+                    00173 ;#              W=1 - Receiver Is Down (High voltage
+                    00174 ;# Also Z flag is set/reset correspondingly
+0036                00175 GetLineStatus:
+0036 3001           00176                 MOVLW   B'0000001'      ;
+0037 0506           00177                 ANDWF   Port_B,0        ;W:=W and Port_B
+0038 0008           00178                 RETURN
+                    00179 ;############################################################
+                    00180 
+0039                00181 WaitingForReceiverUp:
+0039 3001           00182  MOVLW B'00000001'
+003A 0685           00183  XORWF Port_A,1                 
+003B 1085           00184  BCF Port_A,1
+003C 2036           00185                 CALL    GetLineStatus
+003D 1D03           00186                 BTFSS   STATUS,Z
+003E 2842           00187                 GOTO    WaitingForReceiverUp1
+                    00188 ;Receiver is Up if CPU goes here
+                    00189 
+003F 3002           00190                 MOVLW   _WaitingForPulse
+0040 008C           00191                 MOVWF   State
+0041 01A9           00192                 CLRF    DialToneCount           
+                    00193 
+0042                00194 WaitingForReceiverUp1:
+                    00195 
+0042 0008           00196                 RETURN
+                    00197 
+0043                00198 WaitingForPulse:
+0043 082A           00199                  MOVF   DialTonePresentFlag,0
+0044 1903           00200                  BTFSC  STATUS,Z
+0045 2851           00201                  GOTO   SkipDialTone
+                    00202 ;Generating DialTone 
+0046 0AA9           00203                  INCF   DialToneCount,1         ;Increment
+0047 0829           00204                  MOVF   DialToneCount,0         ;W:=
+0048 3C40           00205                  SUBLW  _DialToneCountCN        ;CN-W=>W
+0049 1803           00206                  BTFSC  STATUS,C
+004A 2851           00207                  GOTO   WP1
+                    00208 ;In DialToneCount>_DialTOneCountCN then we're here
+004B 01A9           00209                  CLRF   DialToneCount
+                    00210  
+MPASM 01.50 Released               PL.ASM   3-22-1998  22:04:35         PAGE  5
+Phone pulses number analyzer   20-Mar-1998 by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+004C 3002           00211  MOVLW B'00000010'
+004D 0685           00212  XORWF Port_A,1                 
+004E 1005           00213  BCF Port_A,0
+                    00214 ;generate dialtone
+004F 3002           00215                  MOVLW B'00000010'
+0050 0686           00216                  XORWF Port_B,1                 
+0051                00217 WP1:
+0051                00218 SkipDialTone:
+0051 2036           00219                 CALL GetLineStatus
+0052 1903           00220                 BTFSC   STATUS,Z
+0053 285B           00221                 GOTO    WaitingForPulse1
+                    00222 ;if high voltage (got a pulse)
+                    00223 ; clear dialtone low output level
+0054 30FD           00224                 MOVLW   B'11111101'
+0055 0586           00225                 ANDWF   Port_B,1
+                    00226 
+0056 3003           00227                 MOVLW   _GotUpperLevel
+0057 008C           00228                 MOVWF   State
+0058 01AA           00229                 CLRF    DialTonePresentFlag
+0059 01A1           00230                 CLRF    Digit
+005A 20B6           00231                 CALL    ClearElapsedTime
+                    00232                 
+005B                00233 WaitingForPulse1:
+                    00234 
+005B 0008           00235                 RETURN
+                    00236 
+005C                00237 GotUpperLevel:
+                    00238 ; MOVLW B'00000100'
+                    00239 ; XORWF Port_A,1                        
+005C 1005           00240  BCF Port_A,0
+005D 1085           00241  BCF Port_A,1
+                    00242 ; RETURN
+005E 1505           00243  BSF Port_A,2
+005F 2036           00244                 CALL GetLineStatus
+0060 1D03           00245                 BTFSS   STATUS,Z
+0061 286B           00246                 GOTO    GotUpperLevel1
+                    00247 ;if low voltage
+0062 3004           00248                 MOVLW   _GotLowerLevel
+0063 008C           00249                 MOVWF   State
+                    00250 
+0064 0AA1           00251                 INCF    Digit,1         ;Increment Digit
+0065 0821           00252                 MOVF    Digit,0         ;W:=Digit
+0066 3C10           00253                 SUBLW   10              ;W:=10-W
+                    00254 
+0067 1803           00255                 BTFSC   STATUS,C
+0068 286B           00256                 GOTO    GotUpperLevel2
+                    00257 ;If > 10 pulses then error (too many pulses counted)
+0069 3005           00258                 MOVLW   _DigitError
+006A 00A8           00259                 MOVWF   ResultCode
+                    00260 
+006B                00261 GotUpperLevel1:
+006B                00262 GotUpperLevel2:
+                    00263 ;Increment ElapsedTime
+MPASM 01.50 Released               PL.ASM   3-22-1998  22:04:35         PAGE  6
+Phone pulses number analyzer   20-Mar-1998 by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+006B 20BA           00264                 CALL    IncElapsedTime
+006C 20C0           00265         CALL    TimeoutCheck
+006D 3800           00266         IORLW   0
+006E 1D03           00267         BTFSS   STATUS,Z
+006F 2878           00268         GOTO    GU1
+                    00269 ;In ElapsedTime>Timeout then we're here
+                    00270 ;       CALL    ClearElapsedTime
+0070 08A1           00271                 MOVF    Digit,1         ;Test for zero
+0071 1903           00272                 BTFSC   STATUS,Z
+0072 2876           00273                 GOTO    GU2
+                    00274 ;In Digit=0 then we're here
+0073 3001           00275                 MOVLW   _WaitingForReceiverUp
+0074 008C           00276                 MOVWF   State
+0075 2878           00277                 GOTO    GU3
+                    00278 
+0076                00279 GU2:
+0076 3006           00280                 MOVLW   _DialCancelled  ;Hang up while dialing
+0077 00A8           00281                 MOVWF   ResultCode
+                    00282 
+0078                00283 GU3:
+0078                00284 GU1:            
+0078 0008           00285                 RETURN
+                    00286 
+0079                00287 GotLowerLevel:
+                    00288 ; MOVLW B'00000100'
+                    00289 ; XORWF Port_A,1                        
+0079 1005           00290  BCF Port_A,0
+007A 1085           00291  BCF Port_A,1
+007B 1105           00292  BCF Port_A,2
+                    00293 ; RETURN
+                    00294 ;Increment ElapsedTime
+007C 20BA           00295                 CALL    IncElapsedTime
+                    00296 
+007D 3010           00297         MOVLW   10              ;Set timeout for about 10 sec.
+007E 00A7           00298         MOVWF   TimeoutG
+007F 20C0           00299         CALL    TimeoutCheck
+0080 3800           00300         IORLW   0
+0081 1D03           00301         BTFSS   STATUS,Z
+0082 2886           00302         GOTO    GL1
+                    00303 
+                    00304 ;In ElapsedTime>Number Timeout then we're here
+0083 3008           00305                 MOVLW   _NumberIsDialed
+0084 008C           00306                 MOVWF   State
+0085 28A9           00307                 GOTO    GLR             
+                    00308 
+0086                00309 GL1:
+0086 3000           00310         MOVLW   0
+0087 00A7           00311         MOVWF   TimeoutG
+0088 20C0           00312         CALL    TimeoutCheck
+0089 3800           00313         IORLW   0
+008A 1D03           00314         BTFSS   STATUS,Z
+008B 28A4           00315         GOTO    GL2
+                    00316 
+MPASM 01.50 Released               PL.ASM   3-22-1998  22:04:35         PAGE  7
+Phone pulses number analyzer   20-Mar-1998 by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00317 ;In ElapsedTime>_T then we're here (Current digit is dialed)
+008C 3010           00318                 MOVLW   Number
+008D 0084           00319                 MOVWF   FSR
+008E 0820           00320                 MOVF    NumberOfDigitsEntered,0
+008F 0784           00321                 ADDWF   FSR,1           ;FSR:=FSR+NumberOfDigitsEntered
+0090 0821           00322                 MOVF    Digit,0         ;W:=Digit
+0091 0080           00323                 MOVWF   INDF            ;(FSR):=Digit
+                    00324 ;for debugging
+0092                00325 AA:
+0092 20AB           00326         CALL    ShowDigit
+0093 0000           00327         NOP
+0094 0000           00328         NOP
+0095 0000           00329         NOP
+0096 0000           00330         NOP
+0097 0000           00331         NOP
+0098 0000           00332         NOP
+0099 0000           00333         NOP
+009A 0000           00334         NOP
+009B 2892           00335         Goto    AA
+                    00336 ;Increment NumberOfDigitsEntered
+009C 0820           00337                 MOVF    NumberOfDigitsEntered,0 ;W:=NumberOfDigitsEntered
+009D 3E01           00338                 ADDLW   1
+009E 00A0           00339                 MOVWF   NumberOfDigitsEntered
+009F 3C02           00340                 SUBLW   _MaxNumberOfDigits      ;MaxNumberOfDigits-W=>W
+00A0 1803           00341                 BTFSC   STATUS,C
+00A1 28A4           00342                 GOTO    GL2
+                    00343 ;In NumberOfDigitsEntered>_MaxNumberOfDigits then we're here
+00A2 3007           00344                 MOVLW   _TooManyDigitsError
+00A3 00A8           00345                 MOVWF   ResultCode
+                    00346 
+00A4                00347 GL2:
+00A4 2036           00348                 CALL    GetLineStatus
+00A5 1903           00349                 BTFSC   STATUS,Z
+00A6 28A9           00350                 GOTO    GL3
+                    00351 ;if high voltage
+                    00352 
+00A7 3003           00353                 MOVLW   _GotUpperLevel
+00A8 008C           00354                 MOVWF   State
+                    00355 
+00A9                00356 GL3:
+                    00357 
+00A9                00358 GLR:
+00A9 0008           00359                 RETURN
+                    00360 
+                    00361 ;################# NumberIsDialed ##########################
+00AA                00362 NumberIsDialed:
+                    00363 ; MOVLW B'00000111'
+                    00364 ; XORWF Port_A,1                        
+00AA 0008           00365                 RETURN
+                    00366 
+                    00367 ;################# ShowDigit [begin] ##########################
+00AB                00368 ShowDigit:
+                    00369 ;# For debugging purposes
+MPASM 01.50 Released               PL.ASM   3-22-1998  22:04:35         PAGE  8
+Phone pulses number analyzer   20-Mar-1998 by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00AB 0821           00370                 MOVF    Digit,0 ;W:=Digit
+00AC 00AB           00371                 MOVWF   Temp
+                    00372 ;Digit is definite number of pulses on port RA3
+00AD 1185           00373                 BCF     Port_A,RA3
+00AE                00374 SD0:
+00AE 082B           00375                 MOVF    Temp,0  ;W:=Temp
+00AF 1903           00376                 BTFSC   STATUS,Z
+00B0 28B5           00377                 GOTO    SD1
+00B1 1585           00378                 BSF     Port_A,RA3
+00B2 1185           00379                 BCF     Port_A,RA3
+00B3 0BAB           00380                 DECFSZ  Temp,1  ;Decrement Temp
+00B4 28AE           00381                 GOTO    SD0  
+00B5                00382 SD1:
+00B5 0008           00383                 RETURN
+                    00384 ;################# ShowDigit [end] ##########################
+                    00385 
+                    00386 ;############## Clear Elapsed Time ###########################
+00B6                00387 ClearElapsedTime:
+00B6 01A2           00388                 CLRF    ElapsedTimeL
+00B7 01A3           00389                 CLRF    ElapsedTimeH
+00B8 01A4           00390                 CLRF    ElapsedTimeG
+00B9 0008           00391                 RETURN
+                    00392 
+                    00393 ;############## Increment Elapsed Time ###########################
+00BA                00394 IncElapsedTime:
+00BA 0FA2           00395                 INCFSZ  ElapsedTimeL,1
+00BB 28BF           00396                 GOTO    IE0
+00BC 0FA3           00397                 INCFSZ  ElapsedTimeH,1
+00BD 28BF           00398                 GOTO    IE0
+00BE 0AA4           00399                 INCF    ElapsedTimeG,1
+00BF                00400 IE0:
+00BF 0008           00401                 RETURN
+                    00402 
+                    00403 ;############## Timeout Check ###########################
+00C0                00404 TimeoutCheck:
+                    00405 ;Compare ElapsedTime And specified Time
+                    00406 ;Compare highest bytes
+00C0 0827           00407                 MOVF    TimeoutG,0              ;
+00C1 0224           00408                 SUBWF   ElapsedTimeG,0          ;W:=ElapsedTimeG-nn
+00C2 1C03           00409                 BTFSS   STATUS,C
+00C3 28D1           00410                 GOTO    TE_Exit                 ;C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+00C4 1D03           00411                 BTFSS   STATUS,Z
+00C5 28D0           00412                 GOTO    Timeout                 ;ElapsedTimeH>SpecifiedTimeH
+                    00413 ;Compare higher bytes
+00C6 0826           00414                 MOVF    TimeoutH,0              ;
+00C7 0223           00415                 SUBWF   ElapsedTimeH,0          ;W:=ElapsedTimeH-nn
+00C8 1C03           00416                 BTFSS   STATUS,C
+00C9 28D1           00417                 GOTO    TE_Exit                 ;C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+00CA 1D03           00418                 BTFSS   STATUS,Z
+00CB 28D0           00419                 GOTO    Timeout                 ;ElapsedTimeH>SpecifiedTimeH
+00CC                00420 CompareL:
+                    00421 ;Compare lower bytes
+00CC 0825           00422                 MOVF    TimeoutL,0              ;
+MPASM 01.50 Released               PL.ASM   3-22-1998  22:04:35         PAGE  9
+Phone pulses number analyzer   20-Mar-1998 by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00CD 0222           00423                 SUBWF   ElapsedTimeL,0          ;W:=ElapsedTimeL-nn
+00CE 1C03           00424                 BTFSS   STATUS,C                ;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+00CF 28D1           00425                 GOTO    TE_Exit
+                    00426 ;If ElapsedTime>Timeout Value then we're here
+00D0                00427 Timeout:
+                    00428 ;               CALL    ClearElapsedTime
+00D0 3400           00429                 RETLW   0                       ; Timeout has been reached
+                    00430 ; MOVLW B'00001000'
+                    00431 ; XORWF Port_A,1                        
+00D1                00432 TE_Exit:
+00D1 3401           00433                 RETLW   1                       ; Timeout hasn't been reached
+00D2 0008           00434                 RETURN
+                    00435 
+                    00436                 END
+MPASM 01.50 Released               PL.ASM   3-22-1998  22:04:35         PAGE 10
+Phone pulses number analyzer   20-Mar-1998 by Evgeny Derbenyov
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+AA                                00000092
+Begin                             00000014
+C                                 00000000
+ClearElapsedTime                  000000B6
+CompareL                          000000CC
+DialToneCount                     00000029
+DialTonePresentFlag               0000002A
+Digit                             00000021
+ElapsedTimeG                      00000024
+ElapsedTimeH                      00000023
+ElapsedTimeL                      00000022
+FSR                               00000004
+GL1                               00000086
+GL2                               000000A4
+GL3                               000000A9
+GLR                               000000A9
+GU1                               00000078
+GU2                               00000076
+GU3                               00000078
+GetLineStatus                     00000036
+GotLowerLevel                     00000079
+GotUpperLevel                     0000005C
+GotUpperLevel1                    0000006B
+GotUpperLevel2                    0000006B
+IE0                               000000BF
+INDF                              00000000
+IncElapsedTime                    000000BA
+MM5                               0000002F
+Main5                             00000031
+Number                            00000010
+NumberIsDialed                    000000AA
+NumberOfDigitsEntered             00000020
+PR0                               00000005
+PR1                               00000006
+Port_A                            00000005
+Port_B                            00000006
+RA0                               00000000
+RA1                               00000001
+RA2                               00000002
+RA3                               00000003
+RB0                               00000000
+RB1                               00000001
+Reset_UpLED                       00000034
+ResultCode                        00000028
+SD0                               000000AE
+SD1                               000000B5
+START                             00000000
+STATUS                            00000003
+Set_UpLED                         00000032
+ShowDigit                         000000AB
+SkipDialTone                      00000051
+State                             0000000C
+TE_Exit                           000000D1
+MPASM 01.50 Released               PL.ASM   3-22-1998  22:04:35         PAGE 11
+Phone pulses number analyzer   20-Mar-1998 by Evgeny Derbenyov
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+TRISA                             00000085
+TRISB                             00000086
+Temp                              0000002B
+Timeout                           000000D0
+TimeoutCheck                      000000C0
+TimeoutG                          00000027
+TimeoutH                          00000026
+TimeoutL                          00000025
+WP1                               00000051
+WaitingForPulse                   00000043
+WaitingForPulse1                  0000005B
+WaitingForReceiverUp              00000039
+WaitingForReceiverUp1             00000042
+Z                                 00000002
+_DialCancelled                    00000006
+_DialToneCountCN                  00000040
+_DigitError                       00000005
+_GotLowerLevel                    00000004
+_GotUpperLevel                    00000003
+_MaxNumberOfDigits                00000002
+_NumberIsDialed                   00000008
+_T                                00000002
+_TT                               00000020
+_TooManyDigitsError               00000007
+_WaitingForPulse                  00000002
+_WaitingForReceiverUp             00000001
+__16F84                           00000001
+
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+0000 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0040 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0080 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+00C0 : XXXXXXXXXXXXXXXX XXX------------- ---------------- ----------------
+
+All other memory blocks unused.
+
+Program Memory Words Used:   211
+Program Memory Words Free:   813
+
+
+Errors   :     0
+Warnings :     0 reported,     0 suppressed
+Messages :     2 reported,     0 suppressed
+
+

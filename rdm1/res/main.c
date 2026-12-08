@@ -1,0 +1,596 @@
+#include <stdio.h>
+#define On 0
+#define Off -1
+
+void Subr001(char Val00,char *Result);
+void DecCommand(char Code00, char Code01, char *Result);
+char BitMask(int BitNumber);
+void ByteToHex(char Byte, char *Result);
+void WhatIsIt(char Code00,char Code01,char Code02,char Code03,char *Result);
+
+main(argc,argv)
+int argc;
+char **argv;
+{
+FILE *FpR00,*FpR01,*FpR02,*FpR03,*FpRes;
+const FileNameLength=40;
+const NumberOfFiles=5;
+
+/* minimum file size from source files - 
+normally they should have the same size */
+int ValidAreaSize;
+
+int ExitFlag;
+char FileNameR00[FileNameLength];
+char FileNameR01[FileNameLength];
+char FileNameR02[FileNameLength];
+char FileNameR03[FileNameLength];
+char FileNameRes[FileNameLength];
+char Code00,Code01,Code02,Code03;
+char BinStr8[9];
+char ByteStr2[3];
+char DescriptionString[256];
+
+    if (argc !=(1+NumberOfFiles)){
+     fprintf(stdout,"\nusage: %s <file1> <file2> <file3> <file4> <output_file>\n",argv[0]);
+     goto Exit;
+    }
+    strcpy(FileNameR00,argv[1]);
+    strcpy(FileNameR01,argv[2]);
+    strcpy(FileNameR02,argv[3]);
+    strcpy(FileNameR03,argv[4]);
+    strcpy(FileNameRes,argv[5]);
+
+    fprintf(stdout,"\r\nSource file #1: %s",FileNameR00);
+    if ((FpR00=fopen(FileNameR00,"rb"))==NULL)
+    {
+    fprintf(stdout,"\r\nCan't open source file %s",FileNameR00);
+    goto Exit;
+    }
+
+    fprintf(stdout,"\r\nSource file #2: %s",FileNameR01);
+    if ((FpR01=fopen(FileNameR01,"rb"))==NULL)
+    {
+    fprintf(stdout,"\r\nCan't open source file %s",FileNameR01);
+    goto Exit;
+    }
+
+    fprintf(stdout,"\r\nSource file #3: %s",FileNameR02);
+    if ((FpR02=fopen(FileNameR02,"rb"))==NULL)
+    {
+    fprintf(stdout,"\r\nCan't open source file %s",FileNameR02);
+    goto Exit;
+    }
+
+    fprintf(stdout,"\r\nSource file #4: %s",FileNameR03);
+    if ((FpR03=fopen(FileNameR03,"rb"))==NULL)
+    {
+    fprintf(stdout,"\r\nCan't open source file %s",FileNameR03);
+    goto Exit;
+    }
+
+    fprintf(stdout,"\r\nResult file:    %s\r\n",FileNameRes);
+    if ((FpRes=fopen(FileNameRes,"wb"))==NULL)
+    {
+    fprintf(stdout,"\r\nCan't open result file %s",FileNameRes);
+    goto Exit;
+    }
+
+/* Main Cycle */
+    ValidAreaSize=32768;
+    ExitFlag=Off;
+    do
+    {
+     Code00=fgetc(FpR00); 
+     Code01=fgetc(FpR01); 
+     Code02=fgetc(FpR02); 
+     Code03=fgetc(FpR03); 
+
+/* Print leading original four bytes in HEX */
+    ByteToHex(Code00,ByteStr2);
+    fprintf(FpRes,"%s ",ByteStr2);
+    ByteToHex(Code01,ByteStr2);
+    fprintf(FpRes,"%s ",ByteStr2);
+    ByteToHex(Code02,ByteStr2);
+    fprintf(FpRes,"%s ",ByteStr2);
+    ByteToHex(Code03,ByteStr2);
+    fprintf(FpRes,"%s ",ByteStr2);
+
+/* Print data in binary format */
+/*
+    Subr001(Code00,BinStr8);
+    fprintf(FpRes," %s",BinStr8);
+    Subr001(Code01,BinStr8);
+    fprintf(FpRes," %s",BinStr8);
+    Subr001(Code02,BinStr8);
+    fprintf(FpRes," %s",BinStr8);
+    Subr001(Code03,BinStr8);
+    fprintf(FpRes," %s",BinStr8);
+*/
+
+/* Display command information */
+    DecCommand(Code00,Code01,DescriptionString);
+    fprintf(FpRes," %s ",DescriptionString);
+
+/* Display comment information */
+    WhatIsIt(Code00,Code01,Code02,Code03,DescriptionString);
+    fprintf(FpRes," %s",DescriptionString);
+    fprintf(FpRes,"\r\n");
+    
+/* Display current data processed */
+    fprintf(stdout,"\r        ");
+    fprintf(stdout,"\r%d",ValidAreaSize);
+
+    ValidAreaSize--;
+    }
+    while(ValidAreaSize);
+    
+    fprintf(stdout,"\r\nFinished OK\r\n");
+Exit:
+
+    if (fclose(FpR00)!=0) fprintf(stdout,"Error closing file %s",FileNameR00);
+    if (fclose(FpR01)!=0) fprintf(stdout,"Error closing file %s",FileNameR01);
+    if (fclose(FpR02)!=0) fprintf(stdout,"Error closing file %s",FileNameR02);
+    if (fclose(FpR03)!=0) fprintf(stdout,"Error closing file %s",FileNameR03);
+
+    if (fclose(FpRes)!=0) fprintf(stdout,"Error closing file %s",FileNameRes);
+}
+
+/* Procedures */
+/*------------------------------------------------------------------*/
+void Subr001(Val00,Result)
+char Val00;
+char *Result;
+{
+int BitCounter,BitValue;
+int Ptr;
+    for(Ptr=0,BitCounter=7;BitCounter>=0;BitCounter--)
+    {
+     if((Val00 & BitMask(BitCounter)&0xFF)==0)
+     {
+      BitValue='0';
+     }
+     else
+      BitValue='1';
+    Result[Ptr++]=BitValue;
+    }
+    Result[Ptr]=0x00;
+/*
+Result[0]='0';
+Result[1]=0x00;
+*/
+}
+
+/*------------------------------------------------------------------*/
+char BitMask(BitNumber)
+int BitNumber;
+{
+char Result;
+    switch(BitNumber & 0x07)
+    {
+     case 0x07:
+     {
+      Result=0x7F; break;
+     }
+     case 0x06:
+     {
+      Result=0xBF; break;
+     }
+     case 0x05:
+     {
+      Result=0xDF; break;
+     }
+     case 0x04:
+     {
+     Result=0xEF; break;
+     }
+     case 0x03:
+     {
+      Result=0xF7; break;
+     }
+     case 0x02:
+     {
+      Result=0xFB; break;
+     }
+     case 0x01:
+     {
+      Result=0xFD; break;
+     }
+     case 0x00:
+     {
+      Result=0xFE; break;
+     }
+    }
+return(Result ^ 0xFF);
+}
+
+/*------------------------------------------------------------------*/
+void ByteToHex(Byte,Result)
+char Byte;
+char *Result;
+{
+int temp;
+
+  temp=(Byte>>4)&0x0F;
+  if (temp<10) Result[0]=('0'+temp);
+    else Result[0]='A'-10+temp;
+  temp=(int)Byte& 0x0F;
+  if (temp<10) Result[1]='0'+temp;
+    else Result[1]='A'-10+temp;
+  Result[2]=0x00;
+}
+
+/*------------------------------------------------------------------*/
+void WhatIsIt(Code00,Code01,Code02,Code03,Result)
+char Code00,Code01,Code02,Code03;
+char *Result;
+{
+char Buffer[256];
+const char _RESET=0x40;
+const char _AddrStb=0x01;
+const char _DataStb=0x04;
+const char _Write=0x02;
+
+    strcpy(Result,"* ");
+    if ((Code01 & _RESET)==0) strcat(Result,"RES ");
+    else
+    {
+     if ((Code01 & _AddrStb)==0) 
+     {
+      strcat(Result,"AddrStb:");
+      ByteToHex(Code02,Buffer); strcat(Result,Buffer);
+      ByteToHex(Code00,Buffer); strcat(Result,Buffer);
+      strcat(Result," ");
+     }
+     if ((Code01 & _DataStb)==0)
+     {
+      strcat(Result,"DataStb:");
+      ByteToHex(Code00,Buffer); strcat(Result,Buffer);
+      strcat(Result," ");
+     }
+     if ((Code01 & _Write)==0)
+     {
+      strcat(Result,"WR:");
+      ByteToHex(Code00,Buffer); strcat(Result,Buffer);
+      strcat(Result," ");
+     }
+    }
+}
+
+/*------------------------------------------------------------------*/
+void DecCommand(Code00,Code01,ExtResult)
+char Code00,Code01;
+char *ExtResult;
+{
+const Alignment=12;
+int i,j,Code;
+char Buffer[256];
+char Result[256];
+    strcpy(ExtResult," ");
+    strcpy(Result," ");
+
+    Code=(int)Code00 & 0xFF;
+/* Calculate command length in bytes */
+    switch(Code & 0x0F)
+    {
+     case 0x00:
+     case 0x01:
+     case 0x02:
+     case 0x03:
+     case 0x08:
+     case 0x09:
+     case 0x0A:
+     case 0x0B:
+     case 0x0C:
+     {
+       strcpy(ExtResult,"2 ");
+       break;
+     }
+     case 0x04:
+     case 0x05:
+     case 0x06:
+     case 0x07:
+     case 0x0D:
+     {
+       strcpy(ExtResult,"3 ");
+       break;
+     }
+     case 0x0E:
+     case 0x0F:
+     {
+       strcpy(ExtResult,"1 ");
+       break; 
+     }
+    }
+    switch (Code)
+    {
+     case 0x00:{ strcat(Result,"DEC R1"); break;}
+     case 0x01:{ strcat(Result,"DEC IR1"); break;}
+     case 0x02:{ strcat(Result,"ADD r1,r2"); break;}
+     case 0x03:{ strcat(Result,"ADD r1,Ir2"); break;}
+     case 0x04:{ strcat(Result,"ADD R2,R1"); break;}
+     case 0x05:{ strcat(Result,"ADD IR2,R1"); break;}
+     case 0x06:{ strcat(Result,"ADD R1,IM"); break;}
+     case 0x07:{ strcat(Result,"ADD IR1,IM"); break;}
+
+     case 0x08:
+     case 0x18:
+     case 0x28:
+     case 0x38:
+     case 0x48:
+     case 0x58:
+     case 0x68:
+     case 0x78:
+     case 0x88:
+     case 0x98:
+     case 0xA8:
+     case 0xB8:
+     case 0xC8:
+     case 0xD8:
+     case 0xE8:
+     case 0xF8:{ strcat(Result,"LD  r1,R2"); break;}
+
+     case 0x09:
+     case 0x19:
+     case 0x29:
+     case 0x39:
+     case 0x49:
+     case 0x59:
+     case 0x69:
+     case 0x79:
+     case 0x89:
+     case 0x99:
+     case 0xA9:
+     case 0xB9:
+     case 0xC9:
+     case 0xD9:
+     case 0xE9:
+     case 0xF9:{ strcat(Result,"LD  r2,R1"); break;}
+
+     case 0x0A:
+     case 0x1A:
+     case 0x2A:
+     case 0x3A:
+     case 0x4A:
+     case 0x5A:
+     case 0x6A:
+     case 0x7A:
+     case 0x8A:
+     case 0x9A:
+     case 0xAA:
+     case 0xBA:
+     case 0xCA:
+     case 0xDA:
+     case 0xEA:
+     case 0xFA:{ strcat(Result,"DJNZ r1,RA"); break;}
+
+     case 0x0B:
+     case 0x1B:
+     case 0x2B:
+     case 0x3B:
+     case 0x4B:
+     case 0x5B:
+     case 0x6B:
+     case 0x7B:
+     case 0x8B:
+     case 0x9B:
+     case 0xAB:
+     case 0xBB:
+     case 0xCB:
+     case 0xDB:
+     case 0xEB:
+     case 0xFB:{ strcat(Result,"JR  cc,RA"); break;}
+     
+     case 0x0C:
+     case 0x1C:
+     case 0x2C:
+     case 0x3C:
+     case 0x4C:
+     case 0x5C:
+     case 0x6C:
+     case 0x7C:
+     case 0x8C:
+     case 0x9C:
+     case 0xAC:
+     case 0xBC:
+     case 0xCC:
+     case 0xDC:
+     case 0xEC:
+     case 0xFC:{ strcat(Result,"LD  r1,IM"); break;}
+     
+     case 0x0D:
+     case 0x1D:
+     case 0x2D:
+     case 0x3D:
+     case 0x4D:
+     case 0x5D:
+     case 0x6D:
+     case 0x7D:
+     case 0x8D:
+     case 0x9D:
+     case 0xAD:
+     case 0xBD:
+     case 0xCD:
+     case 0xDD:
+     case 0xED:
+     case 0xFD:{ strcat(Result,"JP  cc,DA"); break;}
+     
+     case 0x0E:
+     case 0x1E:
+     case 0x2E:
+     case 0x3E:
+     case 0x4E:
+     case 0x5E:
+     case 0x6E:
+     case 0x7E:
+     case 0x8E:
+     case 0x9E:
+     case 0xAE:
+     case 0xBE:
+     case 0xCE:
+     case 0xDE:
+     case 0xEE:
+     case 0xFE:{ strcat(Result,"INC  R1"); break;}
+
+     case 0x0F:{ strcat(Result,"-------"); break;}
+     
+     case 0x10:{ strcat(Result,"RLC  R1"); break;}
+     case 0x11:{ strcat(Result,"RLC IR1"); break;}
+     case 0x12:{ strcat(Result,"ADC r1,r2"); break;}
+     case 0x13:{ strcat(Result,"ADC r1,Ir2"); break;}
+     case 0x14:{ strcat(Result,"ADC R2,R1"); break;}
+     case 0x15:{ strcat(Result,"ADC IR2,R1"); break;}
+     case 0x16:{ strcat(Result,"ADC R1,IM"); break;}
+     case 0x17:{ strcat(Result,"ADC IR1,IM"); break;}
+     case 0x1F:{ strcat(Result,"-------"); break;}
+
+     case 0x20:{ strcat(Result,"INC  R1"); break;}
+     case 0x21:{ strcat(Result,"INC IR1"); break;}
+     case 0x22:{ strcat(Result,"SUB r1,r2"); break;}
+     case 0x23:{ strcat(Result,"SUB r1,Ir2"); break;}
+     case 0x24:{ strcat(Result,"SUB R2,R1"); break;}
+     case 0x25:{ strcat(Result,"SUB IR2,R1"); break;}
+     case 0x26:{ strcat(Result,"SUB R1,IM"); break;}
+     case 0x27:{ strcat(Result,"SUB IR1,IM"); break;}
+     case 0x2F:{ strcat(Result,"-------"); break;}
+
+     case 0x30:{ strcat(Result,"JP IRR1"); break;}
+     case 0x31:{ strcat(Result,"SRP  IM"); break;}
+     case 0x32:{ strcat(Result,"SBC r1,r2"); break;}
+     case 0x33:{ strcat(Result,"SBC r1,Ir2"); break;}
+     case 0x34:{ strcat(Result,"SBC R2,R1"); break;}
+     case 0x35:{ strcat(Result,"SBC IR2,R1"); break;}
+     case 0x36:{ strcat(Result,"SBC R1,IM"); break;}
+     case 0x37:{ strcat(Result,"SBC IR1,IM"); break;}
+     case 0x3F:{ strcat(Result,"-------"); break;}
+
+     case 0x40:{ strcat(Result,"DA  R1"); break;}
+     case 0x41:{ strcat(Result,"DA  IR1c"); break;}
+     case 0x42:{ strcat(Result,"OR  r1,r2"); break;}
+     case 0x43:{ strcat(Result,"OR  r1,Ir2"); break;}
+     case 0x44:{ strcat(Result,"OR  R2,R1"); break;}
+     case 0x45:{ strcat(Result,"OR  IR2,R1"); break;}
+     case 0x46:{ strcat(Result,"OR  R1,IM"); break;}
+     case 0x47:{ strcat(Result,"OR  IR1,IM"); break;}
+     case 0x4F:{ strcat(Result,"WDH"); break;}
+
+     case 0x50:{ strcat(Result,"POP  R1"); break;}
+     case 0x51:{ strcat(Result,"POP  IR1"); break;}
+     case 0x52:{ strcat(Result,"AND  r1,r2"); break;}
+     case 0x53:{ strcat(Result,"AND r1,Ir2"); break;}
+     case 0x54:{ strcat(Result,"AND  R2,R1"); break;}
+     case 0x55:{ strcat(Result,"AND IR2,R1"); break;}
+     case 0x56:{ strcat(Result,"AND  R1,IM"); break;}
+     case 0x57:{ strcat(Result,"AND IR1,IM"); break;}
+     case 0x5f:{ strcat(Result,"WDH"); break;}
+
+     case 0x60:{ strcat(Result,"COM  R1"); break;}
+     case 0x61:{ strcat(Result,"COM  IR1"); break;}
+     case 0x62:{ strcat(Result,"TCM R1,R2"); break;}
+     case 0x63:{ strcat(Result,"TCM r1,Ir2"); break;}
+     case 0x64:{ strcat(Result,"TCM R2,R1"); break;}
+     case 0x65:{ strcat(Result,"TCM IR2,R1"); break;}
+     case 0x66:{ strcat(Result,"TCM R1,IM"); break;}
+     case 0x67:{ strcat(Result,"TCM IR1,IM"); break;}
+     case 0x6F:{ strcat(Result,"STOP"); break;}
+
+     case 0x70:{ strcat(Result,"PUSH R2"); break;}
+     case 0x71:{ strcat(Result,"PUSH IR2"); break;}
+     case 0x72:{ strcat(Result,"TM  r1,r2"); break;}
+     case 0x73:{ strcat(Result,"TM  r1,Ir2"); break;}
+     case 0x74:{ strcat(Result,"TM  R2,R1"); break;}
+     case 0x75:{ strcat(Result,"TM IR2,R1"); break;}
+     case 0x76:{ strcat(Result,"TM R1,IM"); break;}
+     case 0x77:{ strcat(Result,"TM IR1,IM"); break;}
+     case 0x7F:{ strcat(Result,"HALT"); break;}
+
+     case 0x80:{ strcat(Result,"DECW RR1"); break;}
+     case 0x81:{ strcat(Result,"DECW IR1"); break;}
+     case 0x82:{ strcat(Result,"LDE r1,Irr2"); break;}
+     case 0x83:{ strcat(Result,"LDEI rr1,Irr2"); break;}
+     case 0x84:
+     case 0x85:
+     case 0x86:
+     case 0x87:{ strcat(Result,"-------"); break;}
+     case 0x8F:{ strcat(Result,"DI"); break;}
+
+     case 0x90:{ strcat(Result,"RL  R1"); break;}
+     case 0x91:{ strcat(Result,"RL  IR1"); break;}
+     case 0x92:{ strcat(Result,"LDE R2,Irr1"); break;}
+     case 0x93:{ strcat(Result,"LDEI Ir2,Irr1"); break;}
+     case 0x94:
+     case 0x95:
+     case 0x96:
+     case 0x97:{ strcat(Result,"-------"); break;}
+     case 0x9F:{ strcat(Result,"EI"); break;}
+
+     case 0xA0:{ strcat(Result,"INCW RR1"); break;}
+     case 0xA1:{ strcat(Result,"INCW IR1"); break;}
+     case 0xA2:{ strcat(Result,"CP  r1,r2"); break;}
+     case 0xA3:{ strcat(Result,"CP  r1,Ir2"); break;}
+     case 0xA4:{ strcat(Result,"CP  R2,R1"); break;}
+     case 0xA5:{ strcat(Result,"CP  IR2,R1"); break;}
+     case 0xA6:{ strcat(Result,"CP  R1,IM"); break;}
+     case 0xA7:{ strcat(Result,"CP  IR1,IM"); break;}
+     case 0xAF:{ strcat(Result,"RET"); break;}
+
+     case 0xB0:{ strcat(Result,"CLR  R1"); break;}
+     case 0xB1:{ strcat(Result,"CLR  IR1"); break;}
+     case 0xB2:{ strcat(Result,"XOR  r1,r2"); break;}
+     case 0xB3:{ strcat(Result,"XOR r1,Ir2"); break;}
+     case 0xB4:{ strcat(Result,"XOR R2,R1"); break;}
+     case 0xB5:{ strcat(Result,"XOR IR2,R1"); break;}
+     case 0xB6:{ strcat(Result,"XOR R1,IM"); break;}
+     case 0xB7:{ strcat(Result,"XOR IR1,IM"); break;}
+     case 0xBF:{ strcat(Result,"IRET"); break;}
+
+     case 0xC0:{ strcat(Result,"RRC  R1"); break;}
+     case 0xC1:{ strcat(Result,"RRC  IR1"); break;}
+     case 0xC2:{ strcat(Result,"LDC r1,Irr2"); break;}
+     case 0xC3:{ strcat(Result,"LDCI Ir1,Irr2"); break;}
+     case 0xC4:
+     case 0xC5:
+     case 0xC6:{ strcat(Result,"-------"); break;}
+     case 0xC7:{ strcat(Result,"LD r1,x,R2"); break;}
+     case 0xCF:{ strcat(Result,"RCF"); break;}
+
+     case 0xD0:{ strcat(Result,"SRA  R1"); break;}
+     case 0xD1:{ strcat(Result,"SRA  IR1"); break;}
+     case 0xD2:{ strcat(Result,"LDC Irr1,r2"); break;}
+     case 0xD3:{ strcat(Result,"LDCI Irr1,Ir2"); break;}
+     case 0xD4:{ strcat(Result,"CALL Irr1"); break;}
+     case 0xD5:{ strcat(Result,"-------"); break;}
+     case 0xD6:{ strcat(Result,"CALL DA"); break;}
+     case 0xD7:{ strcat(Result,"LD r2,x,R1"); break;}
+     case 0xDF:{ strcat(Result,"SCF"); break;}
+
+     case 0xE0:{ strcat(Result,"RR R1"); break;}
+     case 0xE1:{ strcat(Result,"RR IR1"); break;}
+     case 0xE2:{ strcat(Result,"-------"); break;}
+     case 0xE3:{ strcat(Result,"LD r1,IR2"); break;}
+     case 0xE4:{ strcat(Result,"LD R2,R1"); break;}
+     case 0xE5:{ strcat(Result,"LD IR2,R1"); break;}
+     case 0xE6:{ strcat(Result,"LD R1,IM"); break;}
+     case 0xE7:{ strcat(Result,"LD IR1,IM"); break;}
+     case 0xEF:{ strcat(Result,"CCF"); break;}
+
+     case 0xF0:{ strcat(Result,"SWAP R1"); break;}
+     case 0xF1:{ strcat(Result,"SWAP IR1"); break;}
+     case 0xF2:{ strcat(Result,"-------"); break;}
+     case 0xF3:{ strcat(Result,"LD Ir1,r2"); break;}
+     case 0xF4:{ strcat(Result,"-------"); break;}
+     case 0xF5:{ strcat(Result,"LD R2,IR1"); break;}
+     case 0xF6:
+     case 0xF7:{ strcat(Result,"-------"); break;}
+     case 0xFF:{ strcat(Result,"NOP"); break;}
+
+/*
+     case 0x00:{ strcat(Result,""); break;}
+*/
+    }
+
+    /* Align the commands to equal length for good-looking */
+    for (i=0,j=Alignment-strlen(Result);i<j;i++)
+     strcat(Result," ");
+    strcat(ExtResult,Result);
+}

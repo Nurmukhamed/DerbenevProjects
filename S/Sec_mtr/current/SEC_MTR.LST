@@ -1,0 +1,1580 @@
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE  1
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00001 ; Date: 03-Aug-2003
+                      00002 ;------- Project 'SEC_MTR' -------
+                      00003 ; Status: somewhat functional
+                      00004 
+                      00005 #define CLOCK   D'4000000'
+                      00006 #define PIC16F628       1
+                      00007 #define DEBUG   0
+                      00008 
+                      00009 
+                      00010                 TITLE   "PROJECT"
+                      00011                 LIST P=16F628A
+                      00012 #include <p16f628A.inc>        ; processor specific variable definitions
+                      00001         LIST
+                      00002 ; P16F628A.INC  Standard Header File, Version 1.00    Microchip Technology, Inc.
+                      00258         LIST
+2007   1F05           00013         __CONFIG _CP_ON & _WDT_ON & _BODEN_OFF & _PWRTE_ON & _XT_OSC & _MCLRE_OFF & _LVP_OFF
+                      00014 
+                      00015                 INCLUDE "ram.asm"
+                      00001 #if PIC16F628
+                      00002 ; PIC 16F628
+                      00003 ; 20..7F - register file
+  00000020            00004 BASERAM         EQU     0x20
+                      00005 #endif
+                      00006 
+  00000020            00007 RAMportA                EQU     BASERAM+0x00
+  00000021            00008 RAMportB                EQU     BASERAM+0x01
+  00000022            00009 RAMportAtemp            EQU     BASERAM+0x02
+  00000023            00010 RAMportBtemp            EQU     BASERAM+0x03
+  00000024            00011 temp                    EQU     BASERAM+0x04
+  00000025            00012 Offset                  EQU     BASERAM+0x05
+  00000026            00013 LED_Digit               EQU     BASERAM+0x06
+  00000027            00014 RefreshCounter          EQU     BASERAM+0x07
+                      00015 
+  00000028            00016 Digit0                  EQU     BASERAM+0x08
+  00000029            00017 Digit1                  EQU     BASERAM+0x09
+  0000002A            00018 Digit2                  EQU     BASERAM+0x0A
+  0000002B            00019 Digit3                  EQU     BASERAM+0x0B
+                      00020 
+  0000002C            00021 ErrorCode               EQU     BASERAM+0x0C
+  0000002D            00022 State                   EQU     BASERAM+0x0D
+                      00023 
+  0000002E            00024 ButtonFlags             EQU     BASERAM+0x0E
+  00000000            00025 _ModeButtonPressed      EQU     0x0
+  00000001            00026 _StartButtonPressed     EQU     0x1
+                      00027 ;_ModeButtonPressed     EQU     0x0
+                      00028 ;_StartButtonPressed    EQU     0x1
+                      00029 
+  0000002F            00030 BCD_SecondsH            EQU     BASERAM+0x0F
+  00000030            00031 BCD_Seconds             EQU     BASERAM+0x10
+  00000031            00032 BCD_Minutes             EQU     BASERAM+0x11
+  00000032            00033 BCD_Hours               EQU     BASERAM+0x12
+                      00034 
+  00000033            00035 Mode                    EQU     BASERAM+0x13
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE  2
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+  00000000            00036 _ShowSecondsH           EQU     0x00    ; should be zero
+  00000001            00037 _ShowSeconds            EQU     0x01
+  00000002            00038 _ShowMinutes            EQU     0x02
+  00000002            00039 _MaxModes               EQU     0x02 ; 0x03     ; maximum value
+                      00040 
+  00000034            00041 DelayVal01              EQU     BASERAM+0x14
+  00000035            00042 DelayVal02              EQU     BASERAM+0x15
+  00000036            00043 CycleCounter            EQU     BASERAM+0x16
+                      00044 
+  00000037            00045 Flag                    EQU     BASERAM+0x17
+  00000000            00046 _FuncResult             EQU     0x0
+                      00047 
+  00000038            00048 FuncValueH              EQU     BASERAM+0x18
+  00000039            00049 FuncValueL              EQU     BASERAM+0x19
+                      00050 
+                      00051 ;BCD                    EQU     BASERAM+0x20
+                      00052 
+                      00016                 INCLUDE "pins.asm"
+                      00001 ;----------------- Pins descriptions -----------------
+                      00002 
+                      00003 ; PORTA
+  00000000            00004 _Select3                EQU     0x0     ; out
+  00000001            00005 _Select2                EQU     0x1     ; out
+  00000002            00006 _Select1                EQU     0x2     ; out
+  00000003            00007 _Select0                EQU     0x3     ; out
+  00000004            00008 _ModeButton             EQU     0x4     ; in
+  00000005            00009 _StartButton            EQU     0x5     ; always in (MCLR pin)
+  00000030            00010 _Init_A         EQU     (1<<_ModeButton)|(1<<_StartButton)      ; for input
+                      00011 
+                      00012 ; PORTB
+                      00013 ; LED (HGFEDCBA)
+  00000000            00014 _Init_B         EQU     0x00            ; out
+                      00015 
+                      00017                 INCLUDE "const.asm"
+                      00001 ;--------------------------------------------------------------------
+  00000001            00002 _BranchError                    EQU     0x01
+  00000002            00003 _BCD_RangeError                 EQU     0x02
+  00000003            00004 _StateRangeError                EQU     0x03
+                      00005 
+                      00006 ;--------------------------------------------------------------------
+  00000BB8            00007 _MaxFuncValue                   EQU     D'3000' ; in 0.001sec
+                      00008 
+                      00018 
+0000                  00019                 ORG     0000h
+                      00020 
+0000   2805           00021                 GOTO    Start           ; 0000
+0001   0000           00022                 NOP                     ; 0001
+0002   0000           00023                 NOP                     ; 0002
+0003   0000           00024                 NOP                     ; 0003
+0004   29D8           00025                 GOTO    IntHandle       ; 0004
+                      00026 
+                      00027 ;--------------------------------------------------------------------
+0005                  00028 Start:
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE  3
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0005   2250           00029                 CALL    PowerOnInit
+0006   3000           00030                 MOVLW   _InitState
+0007   2045           00031                 CALL    SetState
+                      00032 #if 0
+                      00033 aa0:
+                      00034         CLRWDT
+                      00035         CALL    Branch
+                      00036         GOTO    aa0
+                      00037 
+                      00038         MOVLW   _ShowSecondsH
+                      00039         MOVWF   Mode
+                      00040         CALL    ResetTime
+                      00041 aaa:
+                      00042         CLRWDT
+                      00043         CALL    SetScreenM
+                      00044         goto    aaa
+                      00045 
+                      00046         CALL    IncTime
+                      00047 
+                      00048         MOVF    BCD_Seconds,w
+                      00049         ANDLW   0x0F
+                      00050         CALL    LED_DisplayDigit
+                      00051         MOVWF   Digit0
+                      00052 
+                      00053         SWAPF   BCD_Seconds,w
+                      00054         ANDLW   0x0F
+                      00055         CALL    LED_DisplayDigit
+                      00056         MOVWF   Digit1
+                      00057 
+                      00058         MOVF    BCD_Minutes,w
+                      00059         ANDLW   0x0F
+                      00060         CALL    LED_DisplayDigit
+                      00061         MOVWF   Digit2
+                      00062 
+                      00063         SWAPF   BCD_Minutes,w
+                      00064         ANDLW   0x0F
+                      00065         CALL    LED_DisplayDigit
+                      00066         MOVWF   Digit3
+                      00067 
+                      00068                 CALL    HW_ButtonCheck
+                      00069                 MOVWF   temp
+                      00070                 BTFSS   temp,_ModeButton
+                      00071                 BSF     Digit0,7
+                      00072                 BTFSC   temp,_ModeButton
+                      00073                 BCF     Digit0,7
+                      00074 
+                      00075                 BTFSS   temp,_StartButton
+                      00076                 BSF     Digit2,7
+                      00077                 BTFSC   temp,_StartButton
+                      00078                 BCF     Digit2,7
+                      00079                         CALL    RefreshScreen
+                      00080         goto    aaa
+                      00081 #endif
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE  4
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0008   01B6           00082                                 CLRF    CycleCounter
+                      00083 #if CLOCK!=D'4000000'
+                      00084         ERROR   "Different clock speed"
+                      00085 #endif
+                      00086 #if 1
+0009   3002           00087                 MOVLW   _RunningState
+000A   00AD           00088                 MOVWF   State
+                      00089 ;       MOVLW   0x00
+                      00090 ;aa0:
+                      00091 ;       CLRWDT
+                      00092 ;       CALL    IncBCD
+                      00093 ;       goto    aa0
+                      00094 #endif
+                      00095 ;--------------------------------------------------------------------
+                      00096 ; this cycle should be 1000mks=0.001sec in RunningState
+000B                  00097 MainCycle:
+000B   0064           00098                                 CLRWDT
+000C   2030           00099                                 CALL    Branch          ; 217 in RunningState
+000D   21DA           00100                                 CALL    RefreshScreen   ; 56
+                      00101 
+                      00102 ;<< Timing: 191
+000E   0AB6           00103                                 INCF    CycleCounter,f
+000F   300A           00104                                 MOVLW   D'10'           ; resolution is 0.01sec =0.001*1-
+0010   0236           00105                                 SUBWF   CycleCounter,w
+0011   1D03           00106                                 BTFSS   STATUS,Z
+0012   281B           00107                                 GOTO    MainCycle00
+0013   01B6           00108                                 CLRF    CycleCounter
+                      00109 ; Check if Running
+0014   3002           00110                                 MOVLW   _RunningState
+0015   022D           00111                                 SUBWF   State,w
+0016   1D03           00112                                 BTFSS   STATUS,Z
+0017   281E           00113                                 GOTO    MainCycle01
+0018   0000           00114                                 NOP
+0019   2169           00115                                 CALL    IncTime                 ; 178
+001A   2820           00116                                 GOTO    MainCycle02
+001B                  00117 MainCycle00:
+001B   0000           00118                                 NOP
+001C   281D           00119                                 GOTO    $+1
+001D   281E           00120                                 GOTO    $+1
+001E                  00121 MainCycle01:
+001E   215E           00122                                 CALL    NoIncTime               ; 178
+001F   2820           00123                                 GOTO    MainCycle02
+0020                  00124 MainCycle02:
+                      00125 ;>>
+                      00126 
+0020   2022           00127                         CALL    Delay533
+0021   280B           00128                                 GOTO    MainCycle
+                      00129 
+                      00130 ;--------------------------------------------------------------------
+                      00131 ; 533
+0022                  00132 Delay533:
+0022   3034           00133                                 MOVLW   D'52'
+0023   00B4           00134                                 MOVWF   DelayVal01
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE  5
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0024                  00135 DelayNN_01:
+0024   2825           00136                                 GOTO    $+1
+0025   2826           00137                                 GOTO    $+1
+0026   2827           00138                                 GOTO    $+1
+0027   0000           00139                                 NOP
+0028   0BB4           00140                                 DECFSZ  DelayVal01,f
+0029   2824           00141                                 GOTO    DelayNN_01
+002A   0000           00142                                 NOP
+                      00143 
+002B   282C           00144                                 GOTO    $+1
+002C   282D           00145                                 GOTO    $+1
+002D   282E           00146                                 GOTO    $+1
+002E   0000           00147                                 NOP
+                      00148 
+002F   0008           00149                                 RETURN
+                      00150 
+                      00151 ;--------------------------------------------------------------------
+                      00152 ; Fixed Timing: 17 cycles (including CALL)
+0030                  00153 Branch:
+0030   3005           00154                                 MOVLW   _NumberOfStates
+0031   022D           00155                                 SUBWF   State,w                 ; W:=State-nn
+0032   1803           00156                                 BTFSC   STATUS,C
+0033   2843           00157                                 GOTO    BranchError             ; C=0 if (-)
+0034   082D           00158                                 MOVF    State,w
+0035   00A5           00159                                 MOVWF   Offset
+                      00160 
+0036   303E           00161                                 MOVLW   LOW Branch_Table1               ;
+0037   07A5           00162                                 ADDWF   Offset,f                ; Offset is [00..10h]
+0038   3000           00163                                 MOVLW   HIGH Branch_Table1
+0039   1803           00164                                 BTFSC   STATUS,C
+003A   3E01           00165                                 ADDLW   1
+003B   008A           00166                                 MOVWF   PCLATH
+003C   0825           00167                                 MOVF    Offset,w                
+003D   0082           00168                                 MOVWF   PCL                     ; load computed offset in PCL
+003E                  00169 Branch_Table1:
+  00000000            00170 _InitState                      EQU     0x00
+003E   2847           00171                                 GOTO    InitState               ; 0
+  00000001            00172 _WaitStartState                 EQU     0x01
+003F   2852           00173                                 GOTO    WaitStartState          ; 1
+  00000002            00174 _RunningState                   EQU     0x02
+0040   285D           00175                                 GOTO    RunningState            ; 2
+  00000003            00176 _StoppedState                   EQU     0x03
+0041   28C4           00177                                 GOTO    StoppedState            ; 3
+  00000004            00178 _ResetState                     EQU     0x04
+0042   28E1           00179                                 GOTO    ResetState              ; 4
+  00000043            00180 BranchTable1_End                EQU     $
+  00000005            00181 _NumberOfStates                 EQU     BranchTable1_End-Branch_Table1
+0043                  00182 BranchError:            
+                      00183 ; System error
+0043   3001           00184                                 MOVLW   _BranchError    ; error code
+0044   29C6           00185                                 GOTO    CriticalError
+                      00186 ;--------------------------------------------------------------------
+0045                  00187 SetState:
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE  6
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0045   00AD           00188                                 MOVWF   State
+0046   0008           00189                                 RETURN
+                      00190 
+                      00191 ;--------------------------------------------------------------------
+0047                  00192 InitState:
+                      00193 ; reset time
+0047   2158           00194                                 CALL    ResetTime
+0048   3000           00195                                 MOVLW   _ShowSecondsH
+0049   00B3           00196                                 MOVWF   Mode
+                      00197 ; reset button flags
+004A   10AE           00198                                 BCF     ButtonFlags,_StartButtonPressed
+004B   102E           00199                                 BCF     ButtonFlags,_ModeButtonPressed
+                      00200 
+004C   01B8           00201                                 CLRF    FuncValueH
+004D   01B9           00202                                 CLRF    FuncValueL
+004E   1037           00203                                 BCF     Flag,_FuncResult
+                      00204 
+                      00205 ; change state
+004F   3001           00206                                 MOVLW   _WaitStartState
+0050   2045           00207                                 CALL    SetState
+0051   0008           00208                                 RETURN
+                      00209 
+                      00210 ;--------------------------------------------------------------------
+0052                  00211 WaitStartState:
+0052   20A5           00212                                 CALL    SetScreenM              ; 127
+                      00213 
+0053   2242           00214                                 CALL    HW_ButtonCheck
+0054   00A4           00215                                 MOVWF   temp
+0055   1EA4           00216                                 BTFSS   temp,_StartButton
+0056   285B           00217                                 GOTO    WaitStartState01
+                      00218 ;
+0057   14AE           00219                                 BSF     ButtonFlags,_StartButtonPressed
+0058   3002           00220                                 MOVLW   _RunningState
+0059   2045           00221                                 CALL    SetState
+005A   285C           00222                                 GOTO    WaitStartStateRet
+005B                  00223 WaitStartState01:
+005B   285C           00224                                 GOTO    WaitStartStateRet
+005C                  00225 WaitStartStateRet:
+005C   0008           00226                                 RETURN
+                      00227 
+                      00228 ;--------------------------------------------------------------------
+005D                  00229 RunningState:
+005D   20A5           00230                                 CALL    SetScreenM              ; 127
+                      00231 
+005E   2242           00232                                 CALL    HW_ButtonCheck          ; 7
+005F   00A4           00233                                 MOVWF   temp
+                      00234 #if 1
+                      00235 ; Timing: 34 (Running state)
+                      00236 ; check for long press (Reset condition)
+0060   1EA4           00237                                 BTFSS   temp,_StartButton
+0061   2864           00238                                 GOTO    RS_01
+0062   2120           00239                                 CALL    IncFuncValue            ; 27
+0063   2874           00240                                 GOTO    RS_02
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE  7
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0064                  00241 RS_01:
+                      00242 ; reset func value
+0064   01B8           00243                                 CLRF    FuncValueH
+0065   01B9           00244                                 CLRF    FuncValueL
+0066   1037           00245                                 BCF     Flag,_FuncResult
+0067   2868           00246                                 GOTO    $+1
+0068   2869           00247                                 GOTO    $+1
+0069   286A           00248                                 GOTO    $+1
+006A   286B           00249                                 GOTO    $+1
+006B   286C           00250                                 GOTO    $+1
+006C   286D           00251                                 GOTO    $+1
+006D   286E           00252                                 GOTO    $+1
+006E   286F           00253                                 GOTO    $+1
+006F   2870           00254                                 GOTO    $+1
+0070   2871           00255                                 GOTO    $+1
+0071   2872           00256                                 GOTO    $+1
+0072   0000           00257                                 NOP
+0073   2874           00258                                 GOTO    RS_02
+0074                  00259 RS_02:
+                      00260 ; check result flag
+0074   1C37           00261                                 BTFSS   Flag,_FuncResult
+0075   287F           00262                                 GOTO    RS_Exit
+                      00263 ; long press detected
+                      00264 ; change state
+0076   2158           00265                                 CALL    ResetTime
+0077   3004           00266                                 MOVLW   _ResetState
+0078   2045           00267                                 CALL    SetState
+                      00268 
+0079   01B8           00269                                 CLRF    FuncValueH
+007A   01B9           00270                                 CLRF    FuncValueL
+007B   1037           00271                                 BCF     Flag,_FuncResult
+                      00272 
+007C   10AE           00273                                 BCF     ButtonFlags,_StartButtonPressed
+007D   102E           00274                                 BCF     ButtonFlags,_ModeButtonPressed
+007E   2899           00275                                 GOTO    RunningStateRet
+007F                  00276 RS_Exit:
+                      00277 #endif
+                      00278 ;< 11
+007F   1EA4           00279                                 BTFSS   temp,_StartButton
+0080   10AE           00280                                 BCF     ButtonFlags,_StartButtonPressed
+0081   1E24           00281                                 BTFSS   temp,_ModeButton
+0082   102E           00282                                 BCF     ButtonFlags,_ModeButtonPressed
+                      00283 ; check if StartButton was released and then pressed again
+0083   18AE           00284                                 BTFSC   ButtonFlags,_StartButtonPressed
+0084   288B           00285                                 GOTO    RunningState_01
+0085   1EA4           00286                                 BTFSS   temp,_StartButton
+0086   288D           00287                                 GOTO    RunningState_01a
+                      00288 ; change state
+0087   3003           00289                                 MOVLW   _StoppedState
+0088   2045           00290                                 CALL    SetState
+0089   14AE           00291                                 BSF     ButtonFlags,_StartButtonPressed
+008A   288E           00292                                 GOTO    RunningState_02
+008B                  00293 RunningState_01:
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE  8
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+008B   288C           00294                                 GOTO    $+1
+008C   288E           00295                                 GOTO    RunningState_02
+008D                  00296 RunningState_01a:
+008D   288E           00297                                 GOTO    RunningState_02
+008E                  00298 RunningState_02:
+                      00299 ;>
+                      00300 
+                      00301 ;< 16
+                      00302 ; check if ModeButton was released and then pressed again
+008E   182E           00303                                 BTFSC   ButtonFlags,_ModeButtonPressed
+008F   2895           00304                                 GOTO    RunningState_03
+0090   1E24           00305                                 BTFSS   temp,_ModeButton
+0091   2897           00306                                 GOTO    RunningState_03a
+                      00307 ; change display mode state
+0092   209F           00308                                 CALL    SetNextMode     ; 9
+0093   142E           00309                                 BSF     ButtonFlags,_ModeButtonPressed
+0094   2899           00310                                 GOTO    RunningState_04
+0095                  00311 RunningState_03:
+0095   209A           00312                                 CALL    Delay11
+0096   2899           00313                                 GOTO    RunningState_04
+0097                  00314 RunningState_03a:
+0097   209B           00315                                 CALL    Delay09
+0098   2899           00316                                 GOTO    RunningState_04
+0099                  00317 RunningState_04:
+                      00318 ;>
+0099                  00319 RunningStateRet:
+0099   0008           00320                                 RETURN
+                      00321 
+                      00322 ;--------------------------------------------------------------------
+009A   289B           00323 Delay11:                        GOTO    $+1
+009B   0000           00324 Delay09:                        NOP
+009C   289D           00325                                 GOTO    $+1
+009D   289E           00326 Delay06:                        GOTO    $+1
+009E   0008           00327 Delay04:                        RETURN
+                      00328 
+                      00329 ;--------------------------------------------------------------------
+                      00330 ; Timing: 9 (including CALL)
+009F                  00331 SetNextMode:
+009F   0AB3           00332                                 INCF    Mode,f
+00A0   3002           00333                                 MOVLW   _MaxModes
+00A1   0233           00334                                 SUBWF   Mode,w
+00A2   1803           00335                                 BTFSC   STATUS,C
+00A3   01B3           00336                                 CLRF    Mode
+00A4   0008           00337                                 RETURN
+                      00338 
+                      00339 ;--------------------------------------------------------------------
+                      00340 ; Timing: 127 (incl.CALL)
+00A5                  00341 SetScreenM:
+00A5   3000           00342                                 MOVLW   _ShowSecondsH
+00A6   0233           00343                                 SUBWF   Mode,w
+00A7   1903           00344                                 BTFSC   STATUS,Z
+00A8   28BB           00345                                 GOTO    SetScreenM_S3
+00A9   3001           00346                                 MOVLW   _ShowSeconds
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE  9
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00AA   0233           00347                                 SUBWF   Mode,w
+00AB   1903           00348                                 BTFSC   STATUS,Z
+00AC   28B7           00349                                 GOTO    SetScreenM_S2
+00AD   3002           00350                                 MOVLW   _ShowMinutes
+00AE   0233           00351                                 SUBWF   Mode,w
+00AF   1903           00352                                 BTFSC   STATUS,Z
+00B0   28B5           00353                                 GOTO    SetScreenM_S1
+00B1   28C2           00354                                 GOTO    StateRangeError
+                      00355 
+00B2   18AE           00356                                 BTFSC   ButtonFlags,_StartButtonPressed
+00B3   28B4           00357                                 GOTO    SetScreenM_01
+00B4                  00358 SetScreenM_01:
+00B4   28C1           00359                                 GOTO    SetScreenM_Ret
+00B5                  00360 SetScreenM_S1:
+00B5   210F           00361                                 CALL    SetScreenMinutes        ; 108
+00B6   28C1           00362                                 GOTO    SetScreenM_Ret
+00B7                  00363 SetScreenM_S2:
+00B7   28B8           00364                                 GOTO    $+1
+00B8   28B9           00365                                 GOTO    $+1
+00B9   20FE           00366                                 CALL    SetScreenSeconds        ; 108
+00BA   28C1           00367                                 GOTO    SetScreenM_Ret
+00BB                  00368 SetScreenM_S3:
+00BB   28BC           00369                                 GOTO    $+1
+00BC   28BD           00370                                 GOTO    $+1
+00BD   28BE           00371                                 GOTO    $+1
+00BE   28BF           00372                                 GOTO    $+1
+00BF   20ED           00373                                 CALL    SetScreenSecondsH       ; 108
+00C0   28C1           00374                                 GOTO    SetScreenM_Ret
+00C1                  00375 SetScreenM_Ret:
+00C1   0008           00376                                 RETURN
+                      00377 
+                      00378 ;--------------------------------------------------------------------
+00C2                  00379 StateRangeError:
+00C2   3003           00380                                 MOVLW   _StateRangeError
+00C3   29C6           00381                                 GOTO    CriticalError
+                      00382 ;--------------------------------------------------------------------
+00C4                  00383 StoppedState:
+                      00384 ;                               CALL    IncTime                 ; 178
+00C4   20A5           00385                                 CALL    SetScreenM              ; 127
+                      00386 
+00C5   2242           00387                                 CALL    HW_ButtonCheck
+00C6   00A4           00388                                 MOVWF   temp
+00C7   1EA4           00389                                 BTFSS   temp,_StartButton
+00C8   10AE           00390                                 BCF     ButtonFlags,_StartButtonPressed
+00C9   1E24           00391                                 BTFSS   temp,_ModeButton
+00CA   102E           00392                                 BCF     ButtonFlags,_ModeButtonPressed
+                      00393 ; check if button was released and then pressed again
+00CB   18AE           00394                                 BTFSC   ButtonFlags,_StartButtonPressed
+00CC   28D3           00395                                 GOTO    StoppedState_01
+00CD   1EA4           00396                                 BTFSS   temp,_StartButton
+00CE   28D5           00397                                 GOTO    StoppedState_01a
+                      00398 ; change state
+00CF   3002           00399                                 MOVLW   _RunningState
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE 10
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00D0   2045           00400                                 CALL    SetState
+00D1   14AE           00401                                 BSF     ButtonFlags,_StartButtonPressed
+00D2   28E0           00402                                 GOTO    StoppedStateRet
+00D3                  00403 StoppedState_01:
+00D3   28D4           00404                                 GOTO    $+1
+00D4   28D6           00405                                 GOTO    StoppedState02
+00D5                  00406 StoppedState_01a:
+00D5   28D6           00407                                 GOTO    StoppedState02
+00D6                  00408 StoppedState02:
+                      00409 ; check if ModeButton was released and then pressed again
+00D6   182E           00410                                 BTFSC   ButtonFlags,_ModeButtonPressed
+00D7   28DD           00411                                 GOTO    StoppedState_03
+00D8   1E24           00412                                 BTFSS   temp,_ModeButton
+00D9   28DF           00413                                 GOTO    StoppedState_03a
+                      00414 ; change display mode state
+00DA   209F           00415                                 CALL    SetNextMode
+00DB   142E           00416                                 BSF     ButtonFlags,_ModeButtonPressed
+00DC   28E0           00417                                 GOTO    StoppedState_04
+00DD                  00418 StoppedState_03:
+00DD   28DE           00419                                 GOTO    $+1
+00DE   28E0           00420                                 GOTO    StoppedState_04
+00DF                  00421 StoppedState_03a:
+00DF   28E0           00422                                 GOTO    StoppedState_04
+00E0                  00423 StoppedState_04:
+                      00424 
+00E0                  00425 StoppedStateRet:
+00E0   0008           00426                                 RETURN
+                      00427 
+                      00428 ;--------------------------------------------------------------------
+00E1                  00429 ResetState:
+00E1   20A5           00430                                 CALL    SetScreenM              ; 127
+                      00431 
+00E2   2242           00432                                 CALL    HW_ButtonCheck
+00E3   00A4           00433                                 MOVWF   temp
+                      00434 ; check if both buttons released
+00E4   08A4           00435                                 MOVF    temp,f
+00E5   1D03           00436                                 BTFSS   STATUS,Z
+00E6   28EC           00437                                 GOTO    ResetState01
+                      00438 ; change state
+00E7   3001           00439                                 MOVLW   _WaitStartState
+00E8   2045           00440                                 CALL    SetState
+00E9   10AE           00441                                 BCF     ButtonFlags,_StartButtonPressed
+00EA   102E           00442                                 BCF     ButtonFlags,_ModeButtonPressed
+00EB   28EC           00443                                 GOTO    ResetStateRet
+00EC                  00444 ResetState01:
+00EC                  00445 ResetStateRet:
+00EC   0008           00446                                 RETURN
+                      00447 
+                      00448 ;--------------------------------------------------------------------
+                      00449 ; Timing: 108 (incl. CALL)
+00ED                  00450 SetScreenSecondsH:
+00ED   082F           00451                                 MOVF    BCD_SecondsH,w
+00EE   390F           00452                                 ANDLW   0x0F
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE 11
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00EF   221C           00453                                 CALL    LED_DisplayDigit
+00F0   00A8           00454                                 MOVWF   Digit0
+                      00455 
+00F1   0E2F           00456                                 SWAPF   BCD_SecondsH,w
+00F2   390F           00457                                 ANDLW   0x0F
+00F3   221C           00458                                 CALL    LED_DisplayDigit
+00F4   00A9           00459                                 MOVWF   Digit1
+                      00460 
+00F5   0830           00461                                 MOVF    BCD_Seconds,w
+00F6   390F           00462                                 ANDLW   0x0F
+00F7   221C           00463                                 CALL    LED_DisplayDigit
+00F8   00AA           00464                                 MOVWF   Digit2
+                      00465 
+00F9   0E30           00466                                 SWAPF   BCD_Seconds,w
+00FA   390F           00467                                 ANDLW   0x0F
+00FB   221C           00468                                 CALL    LED_DisplayDigit
+00FC   00AB           00469                                 MOVWF   Digit3
+00FD   0008           00470                                 RETURN
+                      00471 
+                      00472 ;--------------------------------------------------------------------
+                      00473 ; Timing: 108 (incl. CALL)
+00FE                  00474 SetScreenSeconds:
+00FE   0830           00475                                 MOVF    BCD_Seconds,w
+00FF   390F           00476                                 ANDLW   0x0F
+0100   221C           00477                                 CALL    LED_DisplayDigit
+0101   00A8           00478                                 MOVWF   Digit0
+                      00479 
+0102   0E30           00480                                 SWAPF   BCD_Seconds,w
+0103   390F           00481                                 ANDLW   0x0F
+0104   221C           00482                                 CALL    LED_DisplayDigit
+0105   00A9           00483                                 MOVWF   Digit1
+                      00484 
+0106   0831           00485                                 MOVF    BCD_Minutes,w
+0107   390F           00486                                 ANDLW   0x0F
+0108   221C           00487                                 CALL    LED_DisplayDigit
+0109   00AA           00488                                 MOVWF   Digit2
+                      00489 
+010A   0E31           00490                                 SWAPF   BCD_Minutes,w
+010B   390F           00491                                 ANDLW   0x0F
+010C   221C           00492                                 CALL    LED_DisplayDigit
+010D   00AB           00493                                 MOVWF   Digit3
+010E   0008           00494                                 RETURN
+                      00495 
+                      00496 ;--------------------------------------------------------------------
+                      00497 ; Timing: 108 (incl. CALL)
+010F                  00498 SetScreenMinutes:
+010F   0831           00499                                 MOVF    BCD_Minutes,w
+0110   390F           00500                                 ANDLW   0x0F
+0111   221C           00501                                 CALL    LED_DisplayDigit
+0112   00A8           00502                                 MOVWF   Digit0
+                      00503 
+0113   0E31           00504                                 SWAPF   BCD_Minutes,w
+0114   390F           00505                                 ANDLW   0x0F
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE 12
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0115   221C           00506                                 CALL    LED_DisplayDigit
+0116   00A9           00507                                 MOVWF   Digit1
+                      00508 
+0117   0832           00509                                 MOVF    BCD_Hours,w
+0118   390F           00510                                 ANDLW   0x0F
+0119   221C           00511                                 CALL    LED_DisplayDigit
+011A   00AA           00512                                 MOVWF   Digit2
+                      00513 
+011B   0E32           00514                                 SWAPF   BCD_Hours,w
+011C   390F           00515                                 ANDLW   0x0F
+011D   221C           00516                                 CALL    LED_DisplayDigit
+011E   00AB           00517                                 MOVWF   Digit3
+011F   0008           00518                                 RETURN
+                      00519 
+                      00520 ;--------------------------------------------------------------------
+                      00521 ; integrate sensor result
+                      00522 ; timing: 30 (incl. CALL)
+                      00523 ;FuncCheck:
+                      00524 ;                       BTFSC   Flag,_SensorStatus
+                      00525 ;                       GOTO    IncFuncValue
+                      00526 ;                       GOTO    DecFuncValue
+                      00527 ;FuncCheck01:
+                      00528 ;
+                      00529 ;                       RETLW   0x00
+                      00530 ;--------------------------------------------------------------------
+0120                  00531 IncFuncValue:
+0120   0000           00532                         NOP
+0121   0AB9           00533                         INCF    FuncValueL,f
+0122   1903           00534                         BTFSC   STATUS,Z
+0123   0AB8           00535                         INCF    FuncValueH,f
+                      00536 ; compare with maximum value
+0124   300B           00537                         MOVLW   HIGH _MaxFuncValue
+0125   0238           00538                         SUBWF   FuncValueH,w            ;
+0126   1C03           00539                         BTFSS   STATUS,C
+0127   292D           00540                         GOTO    IncTE_Exit01            ; C=0 if (-)
+0128   1903           00541                         BTFSC   STATUS,Z
+0129   2931           00542                         GOTO    IncCompareL
+012A   292B           00543                         GOTO    IncTimeout01            ;
+012B                  00544 IncTimeout01:
+012B   292C           00545                         GOTO    $+1
+012C   2936           00546                         GOTO    IncTimeout
+012D                  00547 IncTE_Exit01:
+012D   292E           00548                         GOTO    $+1
+012E   292F           00549                         GOTO    $+1
+012F   0000           00550                         NOP
+0130   293C           00551                         GOTO    IncTE_Exit
+0131                  00552 IncCompareL:
+                      00553 ; Compare lower bytes
+0131   30B8           00554                         MOVLW   LOW _MaxFuncValue
+0132   0239           00555                         SUBWF   FuncValueL,w            ;
+0133   1C03           00556                         BTFSS   STATUS,C                ; C=0 of (-)
+0134   293C           00557                         GOTO    IncTE_Exit
+0135   0000           00558                         NOP
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE 13
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0136                  00559 IncTimeout:
+                      00560 ; set function to maximum value
+0136   300B           00561                         MOVLW   HIGH _MaxFuncValue
+0137   00B8           00562                         MOVWF   FuncValueH
+0138   30B8           00563                         MOVLW   LOW _MaxFuncValue
+0139   00B9           00564                         MOVWF   FuncValueL
+                      00565 
+013A   1437           00566                         BSF     Flag,_FuncResult
+013B   2957           00567                         GOTO    FuncCheck01
+013C                  00568 IncTE_Exit:
+013C   293D           00569                         GOTO    $+1
+013D   293E           00570                         GOTO    $+1
+013E   0000           00571                         NOP     ;                       BCF     Flag,_FuncResult
+013F   2957           00572                         GOTO    FuncCheck01
+                      00573 ;--------------------------------------------------------------------
+0140                  00574 DecFuncValue:
+0140   03B9           00575                         DECF    FuncValueL,f
+0141   30FF           00576                         MOVLW   0xFF
+0142   0239           00577                         SUBWF   FuncValueL,w
+0143   1D03           00578                         BTFSS   STATUS,Z
+0144   294E           00579                         GOTO    DecFuncValue01
+0145   03B8           00580                         DECF    FuncValueH,f
+0146   30FF           00581                         MOVLW   0xFF
+0147   0238           00582                         SUBWF   FuncValueH,w
+0148   1D03           00583                         BTFSS   STATUS,Z
+0149   2951           00584                         GOTO    DecFuncValue02
+                      00585 ; underflow - set function to zero
+014A   01B8           00586                         CLRF    FuncValueH
+014B   01B9           00587                         CLRF    FuncValueL
+                      00588 ; reset result code
+014C   1037           00589                         BCF     Flag,_FuncResult
+014D   2952           00590                         GOTO    FuncCheck03
+014E                  00591 DecFuncValue01:
+014E   0000           00592                         NOP
+014F   2950           00593                         GOTO    $+1
+0150   2951           00594                         GOTO    $+1
+0151                  00595 DecFuncValue02:
+0151   2952           00596                         GOTO    FuncCheck03
+0152                  00597 FuncCheck03:
+0152   0000           00598                         NOP
+0153   2954           00599                         GOTO    $+1
+0154   2955           00600                         GOTO    $+1
+0155   2956           00601                         GOTO    $+1
+0156   2957           00602                         GOTO    FuncCheck01
+0157                  00603 FuncCheck01:
+                      00604 
+0157   3400           00605                         RETLW   0x00
+                      00606 
+                      00607 ;--------------------------------------------------------------------
+0158                  00608 ResetTime:
+0158   3000           00609                                 MOVLW   0x00
+0159   00AF           00610                                 MOVWF   BCD_SecondsH
+015A   00B0           00611                                 MOVWF   BCD_Seconds
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE 14
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+015B   00B1           00612                                 MOVWF   BCD_Minutes
+015C   00B2           00613                                 MOVWF   BCD_Hours
+015D   0008           00614                                 RETURN
+                      00615 ;--------------------------------------------------------------------
+                      00616 ; Timing: 178 (Including CALL)
+015E                  00617 NoIncTime:
+015E   3011           00618                                 MOVLW   D'17'
+015F   00B5           00619                                 MOVWF   DelayVal02
+0160                  00620 NoIncTime01:
+0160   2961           00621                                 GOTO    $+1
+0161   2962           00622                                 GOTO    $+1
+0162   2963           00623                                 GOTO    $+1
+0163   0000           00624                                 NOP
+0164   0BB5           00625                                 DECFSZ  DelayVal02,f
+0165   2960           00626                                 GOTO    NoIncTime01
+0166   0000           00627                                 NOP
+0167   2968           00628                                 GOTO    $+1
+0168   0008           00629                                 RETURN
+                      00630 
+                      00631 ;--------------------------------------------------------------------
+                      00632 ; Timing: 178 (Including CALL)
+0169                  00633 IncTime:
+                      00634 ; increment SecondsH
+0169   082F           00635                                 MOVF    BCD_SecondsH,w
+016A   219B           00636                                 CALL    IncBCD                  ; 36
+016B   00AF           00637                                 MOVWF   BCD_SecondsH
+016C   3000           00638                                 MOVLW   0x00    ; 
+016D   022F           00639                                 SUBWF   BCD_SecondsH,w
+016E   1D03           00640                                 BTFSS   STATUS,Z
+016F   298A           00641                                 GOTO    IncTime_01
+                      00642 ; increment Seconds
+0170   01AF           00643                                 CLRF    BCD_SecondsH            ;
+                      00644 
+0171   0830           00645                                 MOVF    BCD_Seconds,w
+0172   219B           00646                                 CALL    IncBCD                  ; 36
+0173   00B0           00647                                 MOVWF   BCD_Seconds
+0174   3060           00648                                 MOVLW   0x60    ; 
+0175   0230           00649                                 SUBWF   BCD_Seconds,w
+0176   1D03           00650                                 BTFSS   STATUS,Z
+0177   298F           00651                                 GOTO    IncTime_02
+                      00652 ; increment Minutes
+0178   01B0           00653                                 CLRF    BCD_Seconds
+                      00654 
+0179   0831           00655                                 MOVF    BCD_Minutes,w
+017A   219B           00656                                 CALL    IncBCD                  ; 36
+017B   00B1           00657                                 MOVWF   BCD_Minutes
+017C   3060           00658                                 MOVLW   0x60    ; 
+017D   0231           00659                                 SUBWF   BCD_Minutes,w
+017E   1D03           00660                                 BTFSS   STATUS,Z
+017F   2994           00661                                 GOTO    IncTime_03
+                      00662 ; increment Hours
+0180   01B1           00663                                 CLRF    BCD_Minutes
+                      00664 
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE 15
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0181   0832           00665                                 MOVF    BCD_Hours,w
+0182   219B           00666                                 CALL    IncBCD                  ; 36
+0183   00B2           00667                                 MOVWF   BCD_Hours
+0184   3025           00668                                 MOVLW   0x25    ; 
+0185   0232           00669                                 SUBWF   BCD_Hours,w
+0186   1D03           00670                                 BTFSS   STATUS,Z
+0187   2999           00671                                 GOTO    IncTime_04
+                      00672 
+0188   01B2           00673                                 CLRF    BCD_Hours
+0189   299A           00674                                 GOTO    IncTime_Ret
+018A                  00675 IncTime_01:
+018A   3000           00676                                 MOVLW   0x00
+018B   219B           00677                                 CALL    IncBCD                  ; 36
+018C   298D           00678                                 GOTO    $+1
+018D   298E           00679                                 GOTO    $+1
+018E   298F           00680                                 GOTO    $+1
+018F                  00681 IncTime_02:
+018F   3000           00682                                 MOVLW   0x00
+0190   219B           00683                                 CALL    IncBCD                  ; 36
+0191   2992           00684                                 GOTO    $+1
+0192   2993           00685                                 GOTO    $+1
+0193   2994           00686                                 GOTO    $+1
+0194                  00687 IncTime_03:
+0194   3000           00688                                 MOVLW   0x00
+0195   219B           00689                                 CALL    IncBCD                  ; 36
+0196   2997           00690                                 GOTO    $+1
+0197   2998           00691                                 GOTO    $+1
+0198   2999           00692                                 GOTO    $+1
+0199                  00693 IncTime_04:
+0199   299A           00694                                 GOTO    $+1
+019A                  00695 IncTime_Ret:
+019A   0008           00696                                 RETURN
+                      00697 ;--------------------------------------------------------------------
+                      00698 ; increment W as BCD value
+                      00699 ; Timing: 36 (including CALL)
+019B                  00700 IncBCD:
+019B   00A4           00701                                 MOVWF   temp
+                      00702 ; check range
+                      00703 ; L
+019C   300F           00704                                 MOVLW   0x0F
+019D   0524           00705                                 ANDWF   temp,w
+019E   3C09           00706                                 SUBLW   0x09
+019F   1C03           00707                                 BTFSS   STATUS,C
+01A0   29C4           00708                                 GOTO    BCD_RangeError
+                      00709 ; check H
+01A1   0E24           00710                                 SWAPF   temp,w
+01A2   390F           00711                                 ANDLW   0x0F
+01A3   3C09           00712                                 SUBLW   0x09
+01A4   1C03           00713                                 BTFSS   STATUS,C
+01A5   29C4           00714                                 GOTO    BCD_RangeError
+                      00715 ; valid range (0..9)
+01A6   0AA4           00716                                 INCF    temp,f
+01A7   300F           00717                                 MOVLW   0x0F
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE 16
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01A8   0524           00718                                 ANDWF   temp,w
+01A9   3C0A           00719                                 SUBLW   0x0A
+01AA   1D03           00720                                 BTFSS   STATUS,Z
+01AB   29B8           00721                                 GOTO    IncBCD_01
+                      00722 ; overflow
+01AC   30F0           00723                                 MOVLW   0xF0
+01AD   05A4           00724                                 ANDWF   temp,f
+01AE   3010           00725                                 MOVLW   0x10
+01AF   07A4           00726                                 ADDWF   temp,f
+                      00727 ; check
+01B0   0E24           00728                                 SWAPF   temp,w
+01B1   390F           00729                                 ANDLW   0x0F
+01B2   3C0A           00730                                 SUBLW   0x0A
+01B3   1D03           00731                                 BTFSS   STATUS,Z
+01B4   29BF           00732                                 GOTO    IncBCD_02
+                      00733 ; overflow
+01B5   300F           00734                                 MOVLW   0x0F
+01B6   05A4           00735                                 ANDWF   temp,f
+01B7   29C1           00736                                 GOTO    IncBCD_03
+01B8                  00737 IncBCD_01:
+01B8   0000           00738                                 NOP
+01B9   29BA           00739                                 GOTO    $+1
+01BA   29BB           00740                                 GOTO    $+1
+01BB   29BC           00741                                 GOTO    $+1
+01BC   29BD           00742                                 GOTO    $+1
+01BD   29BE           00743                                 GOTO    $+1
+01BE   29C2           00744                                 GOTO    IncBCD_Ret
+01BF                  00745 IncBCD_02:
+01BF   0000           00746                                 NOP
+01C0   29C1           00747                                 GOTO    $+1
+01C1                  00748 IncBCD_03:
+01C1   0000           00749                                 NOP
+01C2                  00750 IncBCD_Ret:
+01C2   0824           00751                                 MOVF    temp,w
+01C3   0008           00752                                 RETURN
+                      00753 ;--------------------------------------------------------------------
+01C4                  00754 BCD_RangeError:
+01C4   3002           00755                                 MOVLW   _BCD_RangeError
+01C5   29C6           00756                                 GOTO    CriticalError
+                      00757 ;--------------------------------------------------------------------
+01C6                  00758 CriticalError:
+01C6   00AC           00759                                 MOVWF   ErrorCode
+01C7   300E           00760                                 MOVLW   0x0E
+01C8   221C           00761                                 CALL    LED_DisplayDigit
+01C9   00AB           00762                                 MOVWF   Digit3
+01CA   3010           00763                                 MOVLW   _SpaceSign
+01CB   221C           00764                                 CALL    LED_DisplayDigit
+01CC   00AA           00765                                 MOVWF   Digit2
+                      00766 ; Display ErrorCode as hex
+01CD   0E2C           00767                                 SWAPF   ErrorCode,w
+01CE   390F           00768                                 ANDLW   0x0F
+01CF   221C           00769                                 CALL    LED_DisplayDigit
+01D0   00A9           00770                                 MOVWF   Digit1
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE 17
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01D1   082C           00771                                 MOVF    ErrorCode,w
+01D2   390F           00772                                 ANDLW   0x0F
+01D3   221C           00773                                 CALL    LED_DisplayDigit
+01D4   00A8           00774                                 MOVWF   Digit0
+01D5                  00775 CriticalError1:
+01D5   0064           00776                                 CLRWDT
+01D6   21DA           00777                                 CALL    RefreshScreen
+01D7   29D5           00778                                 GOTO    CriticalError1
+                      00779 
+                      00780 ;--------------------------------------------------------------------
+01D8                  00781 IntHandle:
+01D8   018B           00782                                 CLRF    INTCON
+01D9   0009           00783                                 RETFIE
+                      00784 
+                      00785 ;--------------------------------------------------------------------
+                      00786 ; Timing: 56 (including CALL)
+01DA                  00787 RefreshScreen:
+01DA   0AA7           00788                         INCF    RefreshCounter,f
+01DB   3004           00789                         MOVLW   D'4'    ; number of digits
+01DC   0227           00790                         SUBWF   RefreshCounter,w
+01DD   1903           00791                         BTFSC   STATUS,Z
+01DE   01A7           00792                         CLRF    RefreshCounter
+                      00793 
+01DF   0827           00794                         MOVF    RefreshCounter,w
+01E0   00A5           00795                         MOVWF   Offset
+01E1   3C03           00796                         SUBLW   D'3'
+01E2   1C03           00797                         BTFSS   STATUS,C
+01E3   2A04           00798                         GOTO    SelectNone
+01E4   30EC           00799                         MOVLW   LOW Select_Table1               ;
+01E5   07A5           00800                         ADDWF   Offset,f                ; Offset is [00..10h]
+01E6   3001           00801                         MOVLW   HIGH Select_Table1
+01E7   1803           00802                         BTFSC   STATUS,C
+01E8   3E01           00803                         ADDLW   1
+01E9   008A           00804                         MOVWF   PCLATH
+01EA   0825           00805                         MOVF    Offset,w                
+01EB   0082           00806                         MOVWF   PCL                     ; load computed offset in PCL
+01EC                  00807 Select_Table1:
+01EC   29F0           00808                         GOTO    Refresh0
+01ED   29F5           00809                         GOTO    Refresh1
+01EE   29FA           00810                         GOTO    Refresh2
+01EF   29FF           00811                         GOTO    Refresh3
+01F0                  00812 Refresh0:
+01F0   2204           00813                         CALL    SelectNone
+01F1   0828           00814                         MOVF    Digit0,w
+01F2   0086           00815                         MOVWF   PORTB
+01F3   2208           00816                         CALL    Select0
+01F4   0008           00817                         RETURN
+01F5                  00818 Refresh1:
+01F5   2204           00819                         CALL    SelectNone
+01F6   0829           00820                         MOVF    Digit1,w
+01F7   0086           00821                         MOVWF   PORTB
+01F8   220D           00822                         CALL    Select1
+01F9   0008           00823                         RETURN
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE 18
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01FA                  00824 Refresh2:
+01FA   2204           00825                         CALL    SelectNone
+01FB   082A           00826                         MOVF    Digit2,w
+01FC   0086           00827                         MOVWF   PORTB
+01FD   2212           00828                         CALL    Select2
+01FE   0008           00829                         RETURN
+01FF                  00830 Refresh3:
+01FF   2204           00831                         CALL    SelectNone
+0200   082B           00832                         MOVF    Digit3,w
+0201   0086           00833                         MOVWF   PORTB
+0202   2217           00834                         CALL    Select3
+0203   0008           00835                         RETURN
+                      00836 
+0204                  00837 SelectNone:
+0204   30F0           00838                         MOVLW   ((1<<_Select0)|(1<<_Select1)|(1<<_Select2)|(1<<_Select3))^0xFF
+0205   05A0           00839                         ANDWF   RAMportA,f
+0206   2246           00840                         CALL    UpdatePortA
+0207   0008           00841                         RETURN
+0208                  00842 Select0:
+0208   30F0           00843                         MOVLW   ((1<<_Select0)|(1<<_Select1)|(1<<_Select2)|(1<<_Select3))^0xFF
+0209   05A0           00844                         ANDWF   RAMportA,f
+020A   15A0           00845                         BSF     RAMportA,_Select0
+020B   2246           00846                         CALL    UpdatePortA
+020C   0008           00847                         RETURN
+020D                  00848 Select1:
+020D   30F0           00849                         MOVLW   ((1<<_Select0)|(1<<_Select1)|(1<<_Select2)|(1<<_Select3))^0xFF
+020E   05A0           00850                         ANDWF   RAMportA,f
+020F   1520           00851                         BSF     RAMportA,_Select1
+0210   2246           00852                         CALL    UpdatePortA
+0211   0008           00853                         RETURN
+0212                  00854 Select2:
+0212   30F0           00855                         MOVLW   ((1<<_Select0)|(1<<_Select1)|(1<<_Select2)|(1<<_Select3))^0xFF
+0213   05A0           00856                         ANDWF   RAMportA,f
+0214   14A0           00857                         BSF     RAMportA,_Select2
+0215   2246           00858                         CALL    UpdatePortA
+0216   0008           00859                         RETURN
+0217                  00860 Select3:
+0217   30F0           00861                         MOVLW   ((1<<_Select0)|(1<<_Select1)|(1<<_Select2)|(1<<_Select3))^0xFF
+0218   05A0           00862                         ANDWF   RAMportA,f
+0219   1420           00863                         BSF     RAMportA,_Select3
+021A   2246           00864                         CALL    UpdatePortA
+021B   0008           00865                         RETURN
+                      00866 
+                      00867 ;--------------------------------------------------------------------
+021C                  00868 LED_DisplayDigit:
+021C   00A6           00869                         MOVWF   LED_Digit
+021D   3C13           00870                         SUBLW   LED_Table1_end-LED_Table1-1
+021E   1C03           00871                         BTFSS   STATUS,C
+021F   2A24           00872                         GOTO    LEDerror                ;C=0 if (-)
+0220   0826           00873                         MOVF    LED_Digit,w
+0221                  00874 LEDok1:
+0221   00A5           00875                         MOVWF   Offset
+0222   2226           00876                         CALL    LED1
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE 19
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0223   0008           00877                         RETURN  
+                      00878 
+0224   3013           00879 LEDerror:               MOVLW   LED_Table1_end-LED_Table1-1 ;last value from table
+0225   2A21           00880                         GOTO    LEDok1
+                      00881 
+0226                  00882 LED1:
+0226   302E           00883                         MOVLW   LOW LED_Table1          ;
+0227   07A5           00884                         ADDWF   Offset,f                ; Offset is [00..10h]
+0228   3002           00885                         MOVLW   HIGH LED_Table1
+0229   1803           00886                         BTFSC   STATUS,C
+022A   3E01           00887                         ADDLW   1
+022B   008A           00888                         MOVWF   PCLATH
+022C   0825           00889                         MOVF    Offset,w                
+022D   0082           00890                         MOVWF   PCL                     ; load computed offset in PCL
+022E                  00891 LED_Table1:
+                      00892 #if 0
+                      00893                         RETLW   B'00111111'^0xFF                ; 0     00
+                      00894                         RETLW   B'00000110'^0xFF                ; 1     01
+                      00895                         RETLW   B'01011011'^0xFF                ; 2     02
+                      00896                         RETLW   B'01001111'^0xFF                ; 3     03
+                      00897                         RETLW   B'01100110'^0xFF                ; 4     04
+                      00898                         RETLW   B'01101101'^0xFF                ; 5     05
+                      00899                         RETLW   B'01111101'^0xFF                ; 6     06
+                      00900                         RETLW   B'00100111'^0xFF                ; 7     07
+                      00901                         RETLW   B'01111111'^0xFF                ; 8     08
+                      00902                         RETLW   B'01101111'^0xFF                ; 9     09
+                      00903                         RETLW   B'01110111'^0xFF                ; A     0A
+                      00904                         RETLW   B'01111100'^0xFF                ; b     0B
+                      00905                         RETLW   B'00111001'^0xFF                ; C     0C
+                      00906                         RETLW   B'01011110'^0xFF                ; d     0D
+                      00907                         RETLW   B'01111001'^0xFF                ; e     0E
+                      00908                         RETLW   B'01110001'^0xFF                ; f     0F
+                      00909 GetSym_Space:           RETLW   B'00000000'^0xFF                ; ' '   10
+                      00910 GetSym_Minus:           RETLW   B'01000000'^0xFF                ; '-'   11
+                      00911                         RETLW   B'01100011'^0xFF                ; 'o' (upper)   12
+                      00912                         RETLW   B'00111110'^0xFF                ; 'U'   13 Out of Range
+                      00913 #else
+022E   343F           00914                         RETLW   B'00111111'             ; 0     00
+022F   3406           00915                         RETLW   B'00000110'             ; 1     01
+0230   345B           00916                         RETLW   B'01011011'             ; 2     02
+0231   344F           00917                         RETLW   B'01001111'             ; 3     03
+0232   3466           00918                         RETLW   B'01100110'             ; 4     04
+0233   346D           00919                         RETLW   B'01101101'             ; 5     05
+0234   347D           00920                         RETLW   B'01111101'             ; 6     06
+0235   3427           00921                         RETLW   B'00100111'             ; 7     07
+0236   347F           00922                         RETLW   B'01111111'             ; 8     08
+0237   346F           00923                         RETLW   B'01101111'             ; 9     09
+0238   3477           00924                         RETLW   B'01110111'             ; A     0A
+0239   347C           00925                         RETLW   B'01111100'             ; b     0B
+023A   3439           00926                         RETLW   B'00111001'             ; c     0C
+023B   345E           00927                         RETLW   B'01011110'             ; d     0D
+023C   3479           00928                         RETLW   B'01111001'             ; e     0E
+023D   3471           00929                         RETLW   B'01110001'             ; f     0F
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE 20
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+023E   3400           00930                         RETLW   B'00000000'             ; ' '   10
+023F   3440           00931                         RETLW   B'01000000'             ; '-'   11
+0240   3463           00932                         RETLW   B'01100011'             ; 'o' (upper)   12
+0241   343E           00933                         RETLW   B'00111110'             ; 'U'   13 Out of Range
+                      00934 #endif
+0242                  00935 LED_Table1_end:
+  00000010            00936 _SpaceSign              EQU     10h                     ; ' '
+  00000011            00937 _MinusSign              EQU     11h                     ; '-'
+  00000012            00938 _O_Sign                 EQU     12h                     ; 'o'
+  00000013            00939 _U_Sign                 EQU     13h                     ; 'U'
+                      00940 
+                      00941 ;--------------------------------------------------------------------
+                      00942 ; Timing: 7 (including CALL)
+0242                  00943 HW_ButtonCheck:
+0242   30FF           00944                         MOVLW   0xFF
+0243   0605           00945                         XORWF   PORTA,w
+0244   3930           00946                         ANDLW   (1<<_ModeButton)|(1<<_StartButton)
+                      00947 ; 1 if a button is pressed
+0245   0008           00948                         RETURN
+                      00949 
+                      00950 ;--------------------------------------------------------------------
+0246                  00951 UpdatePortA:
+0246   00A2           00952                         MOVWF   RAMportAtemp
+0247   0820           00953                         MOVF    RAMportA,w
+0248   0085           00954                         MOVWF   PORTA
+0249   0822           00955                         MOVF    RAMportAtemp,w
+024A   0008           00956                         RETURN
+                      00957 ;--------------------------------------------------------------------
+024B                  00958 UpdatePortB:
+024B   00A3           00959                         MOVWF   RAMportBtemp
+024C   0821           00960                         MOVF    RAMportB,w
+024D   0086           00961                         MOVWF   PORTB
+024E   0823           00962                         MOVF    RAMportBtemp,w
+024F   0008           00963                         RETURN
+                      00964 
+                      00965 ;--------------------------------------------------------------------
+0250                  00966 PowerOnInit:
+                      00967 #if PIC16F628
+                      00968 ; turn off comparators
+0250   3007           00969                         MOVLW   (1<<CM0)|(1<<CM1)|(1<<CM2)
+0251   009F           00970                         MOVWF   CMCON
+                      00971 #endif
+                      00972 ; Set Bank 0 (00h-7fh)
+0252   1303           00973                         BCF     STATUS,RP1
+0253   1283           00974                         BCF     STATUS,RP0
+                      00975 
+0254   018B           00976                         CLRF    INTCON
+                      00977 
+                      00978 ; Set Bank 1 (80h -ffh)
+0255   1683           00979                         BSF     STATUS,RP0
+0256   3030           00980                         MOVLW   _Init_A
+0257   0085           00981                         MOVWF   PORTA   ; TRISA         ; Set data direction for PORTA
+0258   3000           00982                         MOVLW   _Init_B
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE 21
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0259   0086           00983                         MOVWF   PORTB   ; TRISB         ; Set data direction for PORTB
+025A   1283           00984                         BCF     STATUS,RP0
+                      00985 
+025B   0185           00986                         CLRF    PORTA           ;
+025C   0186           00987                         CLRF    PORTB           ;
+025D   01A0           00988                         CLRF    RAMportA
+025E   01A1           00989                         CLRF    RAMportB
+025F   0008           00990                         RETURN
+                      00991 
+                      00992 ;--------------------------------------------------------------------
+                      00993                         END
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE 22
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+ADEN                              00000003
+BASERAM                           00000020
+BCD_Hours                         00000032
+BCD_Minutes                       00000031
+BCD_RangeError                    000001C4
+BCD_Seconds                       00000030
+BCD_SecondsH                      0000002F
+BRGH                              00000002
+Branch                            00000030
+BranchError                       00000043
+BranchTable1_End                  00000043
+Branch_Table1                     0000003E
+ButtonFlags                       0000002E
+C                                 00000000
+C1INV                             00000004
+C1OUT                             00000006
+C2INV                             00000005
+C2OUT                             00000007
+CCP1CON                           00000017
+CCP1IE                            00000002
+CCP1IF                            00000002
+CCP1M0                            00000000
+CCP1M1                            00000001
+CCP1M2                            00000002
+CCP1M3                            00000003
+CCP1X                             00000005
+CCP1Y                             00000004
+CCPR1H                            00000016
+CCPR1L                            00000015
+CIS                               00000003
+CLOCK                             D'4000000'
+CM0                               00000000
+CM1                               00000001
+CM2                               00000002
+CMCON                             0000001F
+CMIE                              00000006
+CMIF                              00000006
+CREN                              00000004
+CSRC                              00000007
+CriticalError                     000001C6
+CriticalError1                    000001D5
+CycleCounter                      00000036
+DC                                00000001
+DEBUG                             0
+DecFuncValue                      00000140
+DecFuncValue01                    0000014E
+DecFuncValue02                    00000151
+Delay04                           0000009E
+Delay06                           0000009D
+Delay09                           0000009B
+Delay11                           0000009A
+Delay533                          00000022
+DelayNN_01                        00000024
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE 23
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+DelayVal01                        00000034
+DelayVal02                        00000035
+Digit0                            00000028
+Digit1                            00000029
+Digit2                            0000002A
+Digit3                            0000002B
+EEADR                             0000009B
+EECON1                            0000009C
+EECON2                            0000009D
+EEDATA                            0000009A
+EEIE                              00000007
+EEIF                              00000007
+ErrorCode                         0000002C
+F                                 00000001
+FERR                              00000002
+FSR                               00000004
+Flag                              00000037
+FuncCheck01                       00000157
+FuncCheck03                       00000152
+FuncValueH                        00000038
+FuncValueL                        00000039
+GIE                               00000007
+HW_ButtonCheck                    00000242
+INDF                              00000000
+INTCON                            0000000B
+INTE                              00000004
+INTEDG                            00000006
+INTF                              00000001
+IRP                               00000007
+IncBCD                            0000019B
+IncBCD_01                         000001B8
+IncBCD_02                         000001BF
+IncBCD_03                         000001C1
+IncBCD_Ret                        000001C2
+IncCompareL                       00000131
+IncFuncValue                      00000120
+IncTE_Exit                        0000013C
+IncTE_Exit01                      0000012D
+IncTime                           00000169
+IncTime_01                        0000018A
+IncTime_02                        0000018F
+IncTime_03                        00000194
+IncTime_04                        00000199
+IncTime_Ret                       0000019A
+IncTimeout                        00000136
+IncTimeout01                      0000012B
+InitState                         00000047
+IntHandle                         000001D8
+LED1                              00000226
+LED_Digit                         00000026
+LED_DisplayDigit                  0000021C
+LED_Table1                        0000022E
+LED_Table1_end                    00000242
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE 24
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+LEDerror                          00000224
+LEDok1                            00000221
+MainCycle                         0000000B
+MainCycle00                       0000001B
+MainCycle01                       0000001E
+MainCycle02                       00000020
+Mode                              00000033
+NOT_BO                            00000000
+NOT_BOD                           00000000
+NOT_BOR                           00000000
+NOT_PD                            00000003
+NOT_POR                           00000001
+NOT_RBPU                          00000007
+NOT_T1SYNC                        00000002
+NOT_TO                            00000004
+NoIncTime                         0000015E
+NoIncTime01                       00000160
+OERR                              00000001
+OPTION_REG                        00000081
+OSCF                              00000003
+Offset                            00000025
+PCL                               00000002
+PCLATH                            0000000A
+PCON                              0000008E
+PEIE                              00000006
+PIC16F628                         1
+PIE1                              0000008C
+PIR1                              0000000C
+PORTA                             00000005
+PORTB                             00000006
+PR2                               00000092
+PS0                               00000000
+PS1                               00000001
+PS2                               00000002
+PSA                               00000003
+PowerOnInit                       00000250
+RAMportA                          00000020
+RAMportAtemp                      00000022
+RAMportB                          00000021
+RAMportBtemp                      00000023
+RBIE                              00000003
+RBIF                              00000000
+RCIE                              00000005
+RCIF                              00000005
+RCREG                             0000001A
+RCSTA                             00000018
+RD                                00000000
+RP0                               00000005
+RP1                               00000006
+RS_01                             00000064
+RS_02                             00000074
+RS_Exit                           0000007F
+RX9                               00000006
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE 25
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+RX9D                              00000000
+Refresh0                          000001F0
+Refresh1                          000001F5
+Refresh2                          000001FA
+Refresh3                          000001FF
+RefreshCounter                    00000027
+RefreshScreen                     000001DA
+ResetState                        000000E1
+ResetState01                      000000EC
+ResetStateRet                     000000EC
+ResetTime                         00000158
+RunningState                      0000005D
+RunningStateRet                   00000099
+RunningState_01                   0000008B
+RunningState_01a                  0000008D
+RunningState_02                   0000008E
+RunningState_03                   00000095
+RunningState_03a                  00000097
+RunningState_04                   00000099
+SPBRG                             00000099
+SPEN                              00000007
+SREN                              00000005
+STATUS                            00000003
+SYNC                              00000004
+Select0                           00000208
+Select1                           0000020D
+Select2                           00000212
+Select3                           00000217
+SelectNone                        00000204
+Select_Table1                     000001EC
+SetNextMode                       0000009F
+SetScreenM                        000000A5
+SetScreenM_01                     000000B4
+SetScreenM_Ret                    000000C1
+SetScreenM_S1                     000000B5
+SetScreenM_S2                     000000B7
+SetScreenM_S3                     000000BB
+SetScreenMinutes                  0000010F
+SetScreenSeconds                  000000FE
+SetScreenSecondsH                 000000ED
+SetState                          00000045
+Start                             00000005
+State                             0000002D
+StateRangeError                   000000C2
+StoppedState                      000000C4
+StoppedState02                    000000D6
+StoppedStateRet                   000000E0
+StoppedState_01                   000000D3
+StoppedState_01a                  000000D5
+StoppedState_03                   000000DD
+StoppedState_03a                  000000DF
+StoppedState_04                   000000E0
+T0CS                              00000005
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE 26
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+T0IE                              00000005
+T0IF                              00000002
+T0SE                              00000004
+T1CKPS0                           00000004
+T1CKPS1                           00000005
+T1CON                             00000010
+T1OSCEN                           00000003
+T2CKPS0                           00000000
+T2CKPS1                           00000001
+T2CON                             00000012
+TMR0                              00000001
+TMR1CS                            00000001
+TMR1H                             0000000F
+TMR1IE                            00000000
+TMR1IF                            00000000
+TMR1L                             0000000E
+TMR1ON                            00000000
+TMR2                              00000011
+TMR2IE                            00000001
+TMR2IF                            00000001
+TMR2ON                            00000002
+TOUTPS0                           00000003
+TOUTPS1                           00000004
+TOUTPS2                           00000005
+TOUTPS3                           00000006
+TRISA                             00000085
+TRISB                             00000086
+TRMT                              00000001
+TX9                               00000006
+TX9D                              00000000
+TXEN                              00000005
+TXIE                              00000004
+TXIF                              00000004
+TXREG                             00000019
+TXSTA                             00000098
+UpdatePortA                       00000246
+UpdatePortB                       0000024B
+VR0                               00000000
+VR1                               00000001
+VR2                               00000002
+VR3                               00000003
+VRCON                             0000009F
+VREN                              00000007
+VROE                              00000006
+VRR                               00000005
+W                                 00000000
+WR                                00000001
+WREN                              00000002
+WRERR                             00000003
+WaitStartState                    00000052
+WaitStartState01                  0000005B
+WaitStartStateRet                 0000005C
+Z                                 00000002
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE 27
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+_BCD_RangeError                   00000002
+_BODEN_OFF                        00003FBF
+_BODEN_ON                         00003FFF
+_BranchError                      00000001
+_CP_OFF                           00003FFF
+_CP_ON                            00001FFF
+_DATA_CP_OFF                      00003FFF
+_DATA_CP_ON                       00003EFF
+_EXTCLK_OSC                       00003FEF
+_FuncResult                       00000000
+_HS_OSC                           00003FEE
+_INTOSC_OSC_CLKOUT                00003FFD
+_INTOSC_OSC_NOCLKOUT              00003FFC
+_InitState                        00000000
+_Init_A                           00000030
+_Init_B                           00000000
+_LP_OSC                           00003FEC
+_LVP_OFF                          00003F7F
+_LVP_ON                           00003FFF
+_MCLRE_OFF                        00003FDF
+_MCLRE_ON                         00003FFF
+_MaxFuncValue                     00000BB8
+_MaxModes                         00000002
+_MinusSign                        00000011
+_ModeButton                       00000004
+_ModeButtonPressed                00000000
+_NumberOfStates                   00000005
+_O_Sign                           00000012
+_PWRTE_OFF                        00003FFF
+_PWRTE_ON                         00003FF7
+_RC_OSC_CLKOUT                    00003FFF
+_RC_OSC_NOCLKOUT                  00003FFE
+_ResetState                       00000004
+_RunningState                     00000002
+_Select0                          00000003
+_Select1                          00000002
+_Select2                          00000001
+_Select3                          00000000
+_ShowMinutes                      00000002
+_ShowSeconds                      00000001
+_ShowSecondsH                     00000000
+_SpaceSign                        00000010
+_StartButton                      00000005
+_StartButtonPressed               00000001
+_StateRangeError                  00000003
+_StoppedState                     00000003
+_U_Sign                           00000013
+_WDT_OFF                          00003FFB
+_WDT_ON                           00003FFF
+_WaitStartState                   00000001
+_XT_OSC                           00003FED
+__16F628A                         00000001
+temp                              00000024
+MPASM 03.20.02 Released       SEC_MTR.ASM   8-3-2003  16:17:06         PAGE 28
+PROJECT
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+
+0000 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0040 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0080 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+00C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0100 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0140 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0180 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+01C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0200 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0240 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX ---------------- ----------------
+2000 : -------X-------- ---------------- ---------------- ----------------
+
+All other memory blocks unused.
+
+Program Memory Words Used:   608
+Program Memory Words Free:  1440
+
+
+Errors   :     0
+Warnings :     0 reported,     0 suppressed
+Messages :     0 reported,     0 suppressed
+
+

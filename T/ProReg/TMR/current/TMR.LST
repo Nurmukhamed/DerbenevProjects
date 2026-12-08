@@ -1,0 +1,635 @@
+MPASM 03.20.02 Released           TMR.ASM   7-25-2003  15:20:09         PAGE  1
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00001 ; Date: 2003-0723
+                      00002 ;------- Project 'T\ProReg\Tmr' -------
+                      00003 ; Status: initial
+                      00004 
+                      00005 #define CLOCK   D'32768'
+                      00006 #define PIC12F629       1
+                      00007 #define DEBUG   0
+                      00008 
+                      00009 
+                      00010                         TITLE   "PROJECT"
+                      00011                         LIST P=12F629
+                      00012 #include <p12f629.inc>        ; processor specific variable definitions
+                      00001         LIST
+                      00002 ; P12F629.INC  Standard Header File, Version 1.04    Microchip Technology, Inc.
+                      00222         LIST
+2007   3F48           00013         __CONFIG  _CP_ON & _WDT_ON & _BODEN_ON & _PWRTE_ON & _LP_OSC & _MCLRE_OFF
+                      00014 
+                      00015 #include                "ram.asm"
+                      00001 #if PIC12F629
+                      00002 ; PIC 12F629
+                      00003 ; 20..5F - register file
+  00000020            00004 BASERAM                 EQU     0x20
+                      00005 
+  00000020            00006 RAM_GPIO                EQU     BASERAM+0x00
+                      00007 
+  00000021            00008 RT_AdjustCounter        EQU     BASERAM+0x01
+                      00009 
+  00000022            00010 TimingCounterH          EQU     BASERAM+0x02
+  00000023            00011 TimingCounterL          EQU     BASERAM+0x03
+                      00012 
+  00000024            00013 LED_TimingCounterH      EQU     BASERAM+0x04
+  00000025            00014 LED_TimingCounterL      EQU     BASERAM+0x05
+                      00015 
+  00000026            00016 DelayCounter            EQU     BASERAM+0x06
+                      00017 
+  00000027            00018 ElapsedTimeH            EQU     BASERAM+0x07
+  00000028            00019 ElapsedTimeL            EQU     BASERAM+0x08
+                      00020 
+  00000029            00021 TimeoutH                EQU     BASERAM+0x09
+  0000002A            00022 TimeoutL                EQU     BASERAM+0x0A
+                      00023 
+  0000002B            00024 LED_TimeCounterOn       EQU     BASERAM+0x0B
+  0000002C            00025 LED_TimeCounterOff      EQU     BASERAM+0x0C
+                      00026 
+  0000002D            00027 Flag                    EQU     BASERAM+0x0D
+  00000000            00028 _Success                EQU     0x0
+                      00029 
+  0000002E            00030 DelayValue              EQU     BASERAM+0x0E
+                      00031 #endif
+                      00016 #include                "pins.asm"
+                      00001 ;----------------- Pins descriptions -----------------
+                      00002 
+                      00003 ; GPIO
+MPASM 03.20.02 Released           TMR.ASM   7-25-2003  15:20:09         PAGE  2
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+  00000000            00004 _Out            EQU     0x0
+  00000001            00005 _GreenLED       EQU     0x1
+  00000002            00006 _TimeSetting    EQU     0x2
+  00000003            00007 _Start          EQU     0x3     ; input only /NotMCLR
+  00000004            00008 _GP4            EQU     0x4     ; OSC2/CLKOUT
+  00000005            00009 _GP5            EQU     0x5     ; OSC1/CLKIN
+                      00010 
+  0000003C            00011 _Init_GPIO      EQU     (1<<_TimeSetting)|(1<<_Start)|(1<<_GP4)|(1<<_GP5)       ; for input
+                      00012 
+                      00017 #include                 "const.asm"
+                      00001 ;--------------------------------------------------------------------
+  00000001            00002 _LED_OnTime05           EQU     D'2'-1          ; in 100-ms intervals
+  00000007            00003 _LED_OffTime05          EQU     D'8'-1          ; in 100-ms intervals
+                      00004 
+  00000004            00005 _LED_OnTime10           EQU     D'5'-1          ; in 100-ms intervals
+  00000004            00006 _LED_OffTime10          EQU     D'5'-1          ; in 100-ms intervals
+                      00007 
+                      00008 #if 0
+                      00009 ; for testing
+                      00010 _Timeout05min           EQU     D'3'*D'10'-1    ; in 100-ms intervals
+                      00011 _Timeout10min           EQU     D'6'*D'10'-1    ; in 100-ms intervals
+                      00012 #else
+  00000BB7            00013 _Timeout05min           EQU     D'300'*D'10'-1  ; in 100-ms intervals
+  0000176F            00014 _Timeout10min           EQU     D'600'*D'10'-1  ; in 100-ms intervals
+                      00015 #endif
+                      00018 
+0000                  00019                         ORG     0000h
+                      00020 
+0000   2805           00021                         GOTO    Start           ; 0000
+0001   0000           00022                         NOP                     ; 0001
+0002   0000           00023                         NOP                     ; 0002
+0003   0000           00024                         NOP                     ; 0003
+0004   288B           00025                         GOTO    IntHandle       ; 0004
+                      00026 
+                      00027 ;--------------------------------------------------------------------
+0005                  00028 Start:
+0005   20B3           00029                         CALL    PowerOnInit
+0006   205E           00030                         CALL    PowerupDelay
+                      00031 ; init variables
+0007   206C           00032                         CALL    InitLED_Timing
+0008   209F           00033                         CALL    ClearElapsedTime
+0009   208D           00034                         CALL    SetOutTimeout
+                      00035 ; start from here
+000A   2821           00036                         GOTO    MainCycle01a
+                      00037 ;--------------------------------------------------------------------
+                      00038 ; 100ms this cycle (819.2 commands @ 32768Hz OSC)
+000B                  00039 MainCycle:
+000B   0064           00040                         CLRWDT
+                      00041 ; Delay714
+000C   3047           00042                         MOVLW   D'71'
+000D   00A6           00043                         MOVWF   DelayCounter
+000E                  00044 MainCycle000:
+                      00045 ; check StartEnable signal
+MPASM 03.20.02 Released           TMR.ASM   7-25-2003  15:20:09         PAGE  3
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+000E   1985           00046                         BTFSC   GPIO,_Start
+000F   2854           00047                         GOTO    MainCycle02
+0010   1985           00048                         BTFSC   GPIO,_Start
+0011   2854           00049                         GOTO    MainCycle02
+0012   1985           00050                         BTFSC   GPIO,_Start
+0013   2854           00051                         GOTO    MainCycle02
+0014   0000           00052                         NOP
+0015   0BA6           00053                         DECFSZ  DelayCounter,f
+0016   280E           00054                         GOTO    MainCycle000    ; *10
+0017   0000           00055                         NOP
+0018   2819           00056                         GOTO    $+1
+                      00057 ; check port (timing)
+0019   208D           00058                         CALL    SetOutTimeout   ; 18
+                      00059 ; check start
+001A   1985           00060                         BTFSC   GPIO,_Start
+001B   2854           00061                         GOTO    MainCycle02     ; start detected
+                      00062 
+001C   20A2           00063                         CALL    IncElapsedTime  ; 7
+001D   20A6           00064                         CALL    TimeoutCheck    ; 11
+001E   3800           00065                         IORLW   0x00
+001F   1D03           00066                         BTFSS   STATUS,Z
+0020   2828           00067                         GOTO    MainCycle01     ; timeout not reached
+                      00068 ; timeout occured - reset output and clear LED
+0021                  00069 MainCycle01a:
+0021   0064           00070                         CLRWDT
+0022   1020           00071                         BCF     RAM_GPIO,_Out
+0023   10A0           00072                         BCF     RAM_GPIO,_GreenLED
+0024   2088           00073                         CALL    UpdateGPIO
+                      00074 ; wait for next Start signal
+0025   1985           00075                         BTFSC   GPIO,_Start
+0026   2854           00076                         GOTO    MainCycle02     ; start detected
+0027   2821           00077                         GOTO    MainCycle01a
+                      00078 ; 
+0028                  00079 MainCycle01:
+                      00080 ; timing correction (9/10 clocks) adjusts to +2 during 10 cycles
+0028   0AA1           00081                         INCF    RT_AdjustCounter,f
+0029   300A           00082                         MOVLW   D'10'
+002A   0221           00083                         SUBWF   RT_AdjustCounter,w
+002B   1903           00084                         BTFSC   STATUS,Z
+002C   01A1           00085                         CLRF    RT_AdjustCounter
+                      00086 
+002D   3002           00087                         MOVLW   D'2'    ; 2 of 10 are +1
+002E   0221           00088                         SUBWF   RT_AdjustCounter,w
+002F   1C03           00089                         BTFSS   STATUS,C
+0030   2831           00090                         GOTO    $+1     ;
+                      00091 
+                      00092 ; active state
+                      00093 ; < Timing: 43
+0031   03A5           00094                         DECF    LED_TimingCounterL,f
+0032   0A25           00095                         INCF    LED_TimingCounterL,w
+0033   1D03           00096                         BTFSS   STATUS,Z
+0034   283D           00097                         GOTO    MainCycle00La
+0035   03A4           00098                         DECF    LED_TimingCounterH,f
+MPASM 03.20.02 Released           TMR.ASM   7-25-2003  15:20:09         PAGE  4
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0036   0A24           00099                         INCF    LED_TimingCounterH,w
+0037   1D03           00100                         BTFSS   STATUS,Z
+0038   283F           00101                         GOTO    MainCycle00Lb
+                      00102 ; change out status
+0039   3002           00103                         MOVLW   (1<<_GreenLED)
+003A   06A0           00104                         XORWF   RAM_GPIO,f
+                      00105 ; reload counter accordingly
+003B   206C           00106                         CALL    InitLED_Timing  ; 31
+003C   2850           00107                         GOTO    MainCycle00Lc
+003D                  00108 MainCycle00La:
+003D   283E           00109                         GOTO    $+1
+003E   283F           00110                         GOTO    $+1
+003F                  00111 MainCycle00Lb:
+003F   2840           00112                         GOTO    $+1
+0040   2841           00113                         GOTO    $+1
+0041   2842           00114                         GOTO    $+1
+0042   2843           00115                         GOTO    $+1
+0043   2844           00116                         GOTO    $+1
+0044   2845           00117                         GOTO    $+1
+0045   2846           00118                         GOTO    $+1
+0046   2847           00119                         GOTO    $+1
+0047   2848           00120                         GOTO    $+1
+0048   2849           00121                         GOTO    $+1
+0049   284A           00122                         GOTO    $+1
+004A   284B           00123                         GOTO    $+1
+004B   284C           00124                         GOTO    $+1
+004C   284D           00125                         GOTO    $+1
+004D   284E           00126                         GOTO    $+1
+004E   284F           00127                         GOTO    $+1
+004F   2850           00128                         GOTO    $+1
+0050                  00129 MainCycle00Lc:
+                      00130 ; >
+                      00131 ; check Start signal
+0050   1985           00132                         BTFSC   GPIO,_Start
+0051   2854           00133                         GOTO    MainCycle02
+                      00134 
+0052   2088           00135                         CALL    UpdateGPIO
+0053   280B           00136                         GOTO    MainCycle       ; MainCycle02
+                      00137 ; input active, output active, LED is ON
+0054                  00138 MainCycle02:
+0054   0064           00139                         CLRWDT
+0055   14A0           00140                         BSF     RAM_GPIO,_GreenLED
+0056   1420           00141                         BSF     RAM_GPIO,_Out
+0057   2088           00142                         CALL    UpdateGPIO
+                      00143 ; check Start signal to be LOW (inactive)
+0058   1985           00144                         BTFSC   GPIO,_Start
+0059   2854           00145                         GOTO    MainCycle02
+                      00146 ; init variables
+005A   206C           00147                         CALL    InitLED_Timing  ; 31
+005B   209F           00148                         CALL    ClearElapsedTime
+005C   208D           00149                         CALL    SetOutTimeout
+                      00150 ;MainCycle02:
+005D   280B           00151                         GOTO    MainCycle
+MPASM 03.20.02 Released           TMR.ASM   7-25-2003  15:20:09         PAGE  5
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00152 
+                      00153 ;--------------------------------------------------------------------
+005E                  00154 PowerupDelay:
+005E   30FF           00155                         MOVLW   0xFF
+005F   00AE           00156                         MOVWF   DelayValue
+0060                  00157 PowerupDelay01:
+0060   0064           00158                         CLRWDT
+0061   2862           00159                         GOTO    $+1
+0062   2863           00160                         GOTO    $+1
+0063   2864           00161                         GOTO    $+1
+0064   2865           00162                         GOTO    $+1
+0065   2866           00163                         GOTO    $+1
+0066   2867           00164                         GOTO    $+1
+0067   2868           00165                         GOTO    $+1
+0068   2869           00166                         GOTO    $+1
+0069   0BAE           00167                         DECFSZ  DelayValue,f
+006A   2860           00168                         GOTO    PowerupDelay01
+006B   0008           00169                         RETURN
+                      00170 
+                      00171 ;--------------------------------------------------------------------
+                      00172 ; Timing: 31
+006C                  00173 InitLED_Timing:
+006C   102D           00174                         BCF     Flag,_Success
+006D   1905           00175                         BTFSC   GPIO,_TimeSetting
+006E   142D           00176                         BSF     Flag,_Success
+                      00177 ; High
+006F   3000           00178                         MOVLW   HIGH    _LED_OnTime05
+0070   182D           00179                         BTFSC   Flag,_Success
+0071   3000           00180                         MOVLW   HIGH    _LED_OnTime10
+0072   00AB           00181                         MOVWF   LED_TimeCounterOn
+                      00182 
+0073   3000           00183                         MOVLW   HIGH    _LED_OffTime05
+0074   182D           00184                         BTFSC   Flag,_Success
+0075   3000           00185                         MOVLW   HIGH    _LED_OffTime10
+0076   00AC           00186                         MOVWF   LED_TimeCounterOff
+                      00187 
+0077   082B           00188                         MOVF    LED_TimeCounterOn,w
+0078   1CA0           00189                         BTFSS   RAM_GPIO,_GreenLED
+0079   082C           00190                         MOVF    LED_TimeCounterOff,w
+007A   00A4           00191                         MOVWF   LED_TimingCounterH
+                      00192 ; Low
+007B   3001           00193                         MOVLW   LOW     _LED_OnTime05
+007C   182D           00194                         BTFSC   Flag,_Success
+007D   3004           00195                         MOVLW   LOW     _LED_OnTime10
+007E   00AB           00196                         MOVWF   LED_TimeCounterOn
+                      00197 
+007F   3007           00198                         MOVLW   LOW     _LED_OffTime05
+0080   182D           00199                         BTFSC   Flag,_Success
+0081   3004           00200                         MOVLW   LOW     _LED_OffTime10
+0082   00AC           00201                         MOVWF   LED_TimeCounterOff
+                      00202 
+0083   082B           00203                         MOVF    LED_TimeCounterOn,w
+0084   1CA0           00204                         BTFSS   RAM_GPIO,_GreenLED
+MPASM 03.20.02 Released           TMR.ASM   7-25-2003  15:20:09         PAGE  6
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0085   082C           00205                         MOVF    LED_TimeCounterOff,w
+0086   00A5           00206                         MOVWF   LED_TimingCounterL
+0087   0008           00207                         RETURN
+                      00208 
+                      00209 ;--------------------------------------------------------------------
+                      00210 ; Timing: 6
+0088                  00211 UpdateGPIO:
+0088   0820           00212                         MOVF    RAM_GPIO,w
+0089   0085           00213                         MOVWF   GPIO
+008A   0008           00214                         RETURN
+                      00215 ;--------------------------------------------------------------------
+008B                  00216 IntHandle:
+008B   018B           00217                         CLRF    INTCON
+008C   0009           00218                         RETFIE
+                      00219 
+                      00220 ;--------------------------------------------------------------------
+                      00221 ; Timing: 18
+                      00222 ; set timing in accordance with GPIO,_TimeSetting
+008D                  00223 SetOutTimeout:
+008D   102D           00224                         BCF     Flag,_Success
+008E   1905           00225                         BTFSC   GPIO,_TimeSetting
+008F   142D           00226                         BSF     Flag,_Success
+                      00227 
+0090   1C2D           00228                         BTFSS   Flag,_Success
+0091   2095           00229                         CALL    SetTimeout05min
+0092   182D           00230                         BTFSC   Flag,_Success
+0093   209A           00231                         CALL    SetTimeout10min
+0094   0008           00232                         RETURN
+                      00233 
+                      00234 ;--------------------------------------------------------------------
+                      00235 ; Timing: 8
+0095                  00236 SetTimeout05min:
+0095   300B           00237                         MOVLW   HIGH    _Timeout05min
+0096   00A9           00238                         MOVWF   TimeoutH
+0097   30B7           00239                         MOVLW   LOW     _Timeout05min
+0098   00AA           00240                         MOVWF   TimeoutL
+0099   0008           00241                         RETURN
+                      00242 ;--------------------------------------------------------------------
+                      00243 ; Timing: 8
+009A                  00244 SetTimeout10min:
+009A   3017           00245                         MOVLW   HIGH    _Timeout10min
+009B   00A9           00246                         MOVWF   TimeoutH
+009C   306F           00247                         MOVLW   LOW     _Timeout10min
+009D   00AA           00248                         MOVWF   TimeoutL
+009E   0008           00249                         RETURN
+                      00250 ;--------------------------------------------------------------------
+                      00251 ; Timing: 6
+009F                  00252 ClearElapsedTime:
+009F   01A7           00253                         CLRF    ElapsedTimeH
+00A0   01A8           00254                         CLRF    ElapsedTimeL
+00A1   0008           00255                         RETURN
+                      00256 
+                      00257 ;--------------------------------------------------------------------
+MPASM 03.20.02 Released           TMR.ASM   7-25-2003  15:20:09         PAGE  7
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00258 ; Timing: 7
+00A2                  00259 IncElapsedTime:
+00A2   0FA8           00260                         INCFSZ  ElapsedTimeL,f
+00A3   28A5           00261                         GOTO    IE0
+00A4   0AA7           00262                         INCF    ElapsedTimeH,f
+00A5                  00263 IE0:
+00A5   3400           00264                         RETLW   0x00
+                      00265 
+                      00266 ;--------------------------------------------------------------------
+                      00267 ; Timing: 11
+00A6                  00268 TimeoutCheck:
+                      00269 ; Compare ElapsedTime And specified Time
+                      00270 ; Compare higher bytes
+00A6   0829           00271                         MOVF    TimeoutH,W              ;
+00A7   0227           00272                         SUBWF   ElapsedTimeH,w          ;W:=ElapsedTimeH-nn
+00A8   1D03           00273                         BTFSS   STATUS,Z
+00A9   28AF           00274                         GOTO    Cmpr_notz
+                      00275 ; Compare lower bytes
+00AA   082A           00276                         MOVF    TimeoutL,W              ;
+00AB   0228           00277                         SUBWF   ElapsedTimeL,w          ;W:=ElapsedTimeL-nn
+00AC   1C03           00278                         BTFSS   STATUS,C                ;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+00AD   3401           00279                         RETLW   0x01                    ; Timeout hasn't been reached
+00AE   3400           00280                         RETLW   0x00
+00AF                  00281 Cmpr_notz:
+00AF   0000           00282                         NOP
+00B0   1C03           00283                         BTFSS   STATUS,C                ;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+00B1   3401           00284                         RETLW   0x01                    ; Timeout hasn't been reached
+                      00285 ; If ElapsedTime>Timeout Value then we're here
+00B2   3400           00286                         RETLW   0x00
+                      00287 
+                      00288 ;--------------------------------------------------------------------
+00B3                  00289 PowerOnInit:
+                      00290 #if PIC12F629
+00B3   3000           00291                         MOVLW   0x00
+00B4   00A0           00292                         MOVWF   RAM_GPIO
+00B5   0085           00293                         MOVWF   GPIO
+                      00294 
+                      00295 ; Set Bank 1 (80h -ffh)
+00B6   1683           00296                         BSF     STATUS,RP0
+                      00297 
+00B7   303C           00298                         MOVLW   _Init_GPIO
+00B8   0085           00299                         MOVWF   GPIO    ;TRISIO         ; Set data direction for GPIO
+00B9   1283           00300                         BCF     STATUS,RP0
+                      00301 ; set interrupt values
+00BA   138B           00302                         BCF     INTCON,GIE
+00BB   0064           00303                         CLRWDT
+00BC   1683           00304                         BSF     STATUS,RP0
+00BD   309F           00305                         MOVLW   (1<<NOT_GPPU)|(1<<PSA)|(1<<PS2)|(1<<PS1)|(1<<PS0)|(1<<T0SE)
+00BE   0081           00306                         MOVWF   OPTION_REG & 0x7F       ; OPTION_REG
+00BF   1283           00307                         BCF     STATUS,RP0
+00C0   0008           00308                         RETURN
+                      00309 #endif
+                      00310 
+MPASM 03.20.02 Released           TMR.ASM   7-25-2003  15:20:09         PAGE  8
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00311                         END
+MPASM 03.20.02 Released           TMR.ASM   7-25-2003  15:20:09         PAGE  9
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+ADIE                              00000006
+ADIF                              00000006
+BASERAM                           00000020
+C                                 00000000
+CAL0                              00000002
+CAL1                              00000003
+CAL2                              00000004
+CAL3                              00000005
+CAL4                              00000006
+CAL5                              00000007
+CINV                              00000004
+CIS                               00000003
+CLOCK                             D'32768'
+CM0                               00000000
+CM1                               00000001
+CM2                               00000002
+CMCON                             00000019
+CMIE                              00000003
+CMIF                              00000003
+COUT                              00000006
+ClearElapsedTime                  0000009F
+Cmpr_notz                         000000AF
+DC                                00000001
+DEBUG                             0
+DelayCounter                      00000026
+DelayValue                        0000002E
+EEADR                             0000009B
+EECON1                            0000009C
+EECON2                            0000009D
+EEDATA                            0000009A
+EEIE                              00000007
+EEIF                              00000007
+ElapsedTimeH                      00000027
+ElapsedTimeL                      00000028
+F                                 00000001
+FSR                               00000004
+Flag                              0000002D
+GIE                               00000007
+GPIE                              00000003
+GPIF                              00000000
+GPIO                              00000005
+IE0                               000000A5
+INDF                              00000000
+INTCON                            0000000B
+INTE                              00000004
+INTEDG                            00000006
+INTF                              00000001
+IOC                               00000096
+IOCB                              00000096
+IRP                               00000007
+IncElapsedTime                    000000A2
+InitLED_Timing                    0000006C
+IntHandle                         0000008B
+MPASM 03.20.02 Released           TMR.ASM   7-25-2003  15:20:09         PAGE 10
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+LED_TimeCounterOff                0000002C
+LED_TimeCounterOn                 0000002B
+LED_TimingCounterH                00000024
+LED_TimingCounterL                00000025
+MainCycle                         0000000B
+MainCycle000                      0000000E
+MainCycle00La                     0000003D
+MainCycle00Lb                     0000003F
+MainCycle00Lc                     00000050
+MainCycle01                       00000028
+MainCycle01a                      00000021
+MainCycle02                       00000054
+NOT_BOD                           00000000
+NOT_GPPU                          00000007
+NOT_PD                            00000003
+NOT_POR                           00000001
+NOT_T1SYNC                        00000002
+NOT_TO                            00000004
+OPTION_REG                        00000081
+OSCCAL                            00000090
+PCL                               00000002
+PCLATH                            0000000A
+PCON                              0000008E
+PEIE                              00000006
+PIC12F629                         1
+PIE1                              0000008C
+PIR1                              0000000C
+PS0                               00000000
+PS1                               00000001
+PS2                               00000002
+PSA                               00000003
+PowerOnInit                       000000B3
+PowerupDelay                      0000005E
+PowerupDelay01                    00000060
+RAM_GPIO                          00000020
+RD                                00000000
+RP0                               00000005
+RP1                               00000006
+RT_AdjustCounter                  00000021
+STATUS                            00000003
+SetOutTimeout                     0000008D
+SetTimeout05min                   00000095
+SetTimeout10min                   0000009A
+Start                             00000005
+T0CS                              00000005
+T0IE                              00000005
+T0IF                              00000002
+T0SE                              00000004
+T1CKPS0                           00000004
+T1CKPS1                           00000005
+T1CON                             00000010
+T1IE                              00000000
+T1IF                              00000000
+MPASM 03.20.02 Released           TMR.ASM   7-25-2003  15:20:09         PAGE 11
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+T1OSCEN                           00000003
+TMR0                              00000001
+TMR1CS                            00000001
+TMR1GE                            00000006
+TMR1H                             0000000F
+TMR1IE                            00000000
+TMR1IF                            00000000
+TMR1L                             0000000E
+TMR1ON                            00000000
+TRISIO                            00000085
+TimeoutCheck                      000000A6
+TimeoutH                          00000029
+TimeoutL                          0000002A
+TimingCounterH                    00000022
+TimingCounterL                    00000023
+UpdateGPIO                        00000088
+VR0                               00000000
+VR1                               00000001
+VR2                               00000002
+VR3                               00000003
+VRCON                             00000099
+VREN                              00000007
+VRR                               00000005
+W                                 00000000
+WPU                               00000095
+WR                                00000001
+WREN                              00000002
+WRERR                             00000003
+Z                                 00000002
+_BODEN_OFF                        00003FBF
+_BODEN_ON                         00003FFF
+_CPD_OFF                          00003FFF
+_CPD_ON                           00003EFF
+_CP_OFF                           00003FFF
+_CP_ON                            00003F7F
+_EC_OSC                           00003FFB
+_EXTRC_OSC_CLKOUT                 00003FFF
+_EXTRC_OSC_NOCLKOUT               00003FFE
+_GP4                              00000004
+_GP5                              00000005
+_GreenLED                         00000001
+_HS_OSC                           00003FFA
+_INTRC_OSC_CLKOUT                 00003FFD
+_INTRC_OSC_NOCLKOUT               00003FFC
+_Init_GPIO                        0000003C
+_LED_OffTime05                    00000007
+_LED_OffTime10                    00000004
+_LED_OnTime05                     00000001
+_LED_OnTime10                     00000004
+_LP_OSC                           00003FF8
+_MCLRE_OFF                        00003FDF
+_MCLRE_ON                         00003FFF
+_Out                              00000000
+MPASM 03.20.02 Released           TMR.ASM   7-25-2003  15:20:09         PAGE 12
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+_PWRTE_OFF                        00003FFF
+_PWRTE_ON                         00003FEF
+_Start                            00000003
+_Success                          00000000
+_TimeSetting                      00000002
+_Timeout05min                     00000BB7
+_Timeout10min                     0000176F
+_WDT_OFF                          00003FF7
+_WDT_ON                           00003FFF
+_XT_OSC                           00003FF9
+__12F629                          00000001
+
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+0000 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0040 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0080 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+00C0 : X--------------- ---------------- ---------------- ----------------
+2000 : -------X-------- ---------------- ---------------- ----------------
+
+All other memory blocks unused.
+
+Program Memory Words Used:   193
+Program Memory Words Free:   831
+
+
+Errors   :     0
+Warnings :     0 reported,     0 suppressed
+Messages :     0 reported,     0 suppressed
+
+

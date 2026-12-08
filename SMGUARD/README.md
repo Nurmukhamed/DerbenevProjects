@@ -1,0 +1,36 @@
+# SMGUARD
+
+## Overview
+"SMGUARD main part": a GSM/SMS security and power-monitoring alarm. A PIC controls a Siemens C35i/C55 phone ("ME") over AT commands, monitors three alarm sensor inputs, environment temperature (DS1820), the primary/secondary DC supply and a Ni-MH or Li-Ion backup battery with charger logic, and sends alarm/status SMS and calls to configured numbers (history in `rev.txt`, test problems in `problems.txt`, both CP866 Russian/English). Settings are kept in an external 24LC16 I2C EEPROM. The main source is `main/current/smguard.asm` (about 18,400 lines, last status 2004-10-16 with `PIC18F2620`; `rev.txt` notes "PIC type changed to PIC18F2620" in 2005, earlier builds were PIC18F252). The folder is a collection: besides firmware it has a PC bootloader tool (C#), schematics, PCB layouts, phone documentation, logs and spreadsheets.
+
+## Interface
+- Target MCU: PIC18F2620, `LIST P=18F2620`, 7.3728 MHz HS oscillator; `CONFIG OSC=HS`, `PWRT=OFF`, `BOREN=OFF`, `WDT=ON`, `LVP=OFF`, code protection on blocks 0..3 and boot block, `WRT*=OFF` [main/current/smguard.asm:LIST] [main/current/smguard.asm:CONFIG]
+- Reset vector `ORG 0000h` `GOTO StartBoot`; `StartBoot` includes `bootldr.asm`, then jumps to `Start_0x0500`; high-priority vector 0008h and low-priority vector 0018h forward to the relocated vector table at `Start_0x0500` (`GOTO Start`, `GOTO IntHandle`, `GOTO IntHandleLow`) via `_NEXT_CMD` offsets [main/current/smguard.asm:StartBoot] [main/current/smguard.asm:Start_0x0500] [main/current/smguard.asm:_NEXT_CMD]
+- `Start`: `PowerOnInit`, `PowerupDelay`, `T_ShowVersion`, `CheckStartupType`, init of the `ProcessME`, `ProcessME_LED`, `ProcessUser`, `ProcessUserLED`, `ProcessBattery`, `ProcessBATTERY_LED` state machines, then `MainLoop` calls them cooperatively with `CLRWDT` [main/current/smguard.asm:Start] [main/current/smguard.asm:MainLoop] [main/current/smguard.asm:ProcessME] [main/current/smguard.asm:ProcessUser] [main/current/smguard.asm:ProcessBattery]
+- Interrupts (`IntHandle`): TMR0 overflow runs `DS1820_ProcessHandler`; UART RX goes to `RX_IntHandle`; INT0/INT1/INT2 set `_Sensor0_Event`..`_Sensor2_Event` in `AlarmSensorFlags` if enabled [main/current/ram.asm:AlarmSensorFlags]; low priority vector is an error trap (`_UnexpectedInt0x18`) [main/current/smguard.asm:IntHandle] [main/current/smguard.asm:DS1820_ProcessHandler] [main/current/smguard.asm:RX_IntHandle] [main/current/smguard.asm:IntHandleLow]
+- SMS commands recognized (default strings `CLEAR`, `STATUS`, `DISABLE`, `ENABLE`, plus arm/disarm strings, stored as EEPROM parameters): `_EEe_SMS_StringToArm` 0x60, `_EEe_SMS_StringToDisarm` 0x70, `_EEe_SMS_StringToClear` 0x80, `_EEe_SMS_StringToGetStatus` 0x90, `_EEe_SMS_StringToDisable` 0x01B0, `_EEe_SMS_StringToEnable` 0x01C0 [main/current/ee24cxx.asm:_EEe_SMS_StringToClear] [main/current/ee24cxx.asm:_EEe_SMS_StringToGetStatus] [main/current/ee24cxx.asm:_EEe_SMS_StringToDisable] [main/current/ee24cxx.asm:_EEe_SMS_StringToEnable]
+- Pins: PORTA `_AN0`, `_MuxSel1`, `_AN2`, `_NotEnableCurrentDet`, `_MuxSel2`; PORTB `_Out0` (sensor 2), `_PWM_OUT`, `_NotBlueLED`/`_ArmDisarmButton`, `_DS1820` (shared with `_MuxSel0`/`_SelectVoltageSource`), `_WhiteLED`, `_BatteryLED`; PORTC `_Out1`, `_Out2`, `_TTX`, `_EE_SCL`, `_EE_SDA`, `_TRX` [main/current/pins.asm:_AN0] [main/current/pins.asm:_DS1820] [main/current/pins.asm:_BatteryLED] [main/current/pins.asm:_TTX] [main/current/pins.asm:_EE_SDA] [main/current/pins.asm:_TRX]
+- External EEPROM 24LC16: `_EE_WRITE` B'10100000', `_EE_READ` B'10100001', `_EE_MaxAddress` = 0x7FF [main/current/ee24cxx.asm:_EE_WRITE] [main/current/ee24cxx.asm:_EE_MaxAddress]
+- Included modules in `main/current/`: `bootldr.asm` (flash updater), `rs232sw.asm` (software serial/terminal), `ee24cxx.asm`, `ee_param.asm`, `eeprom.asm`, `ds1820tm.asm`, `ds1820tp.asm`, `adc_05.asm`/`adc_16.asm` (near-identical ADC variants), `batt_tk.asm`, `li-ion.asm`, `ni-mh_x3.asm`, `butt_one.asm`, `const.asm`, `ram.asm`, `pins.asm`; compile switch `LI_ION_BATTERY` (0 = Ni-MH) [main/current/smguard.asm:LI_ION_BATTERY]
+- Version string defines `VERSION_STRING01..10` ("2004-1016a") [main/current/smguard.asm:VERSION_STRING01]
+- Notable subfolders: `main/` (`current/` firmware, `bak/` many dated snapshots from 031107a, `hex/`), `bootldr_pc/` (`SMGuardProg.exe` and C# sources for the PC flash loader, 57600-N-8-1 per its `file_id.diz`), `fuses/current/fuses.asm` (PIC18F252 fuse burner), `RAND/current/rand.asm` (Nokia ACI protocol data grabber, PIC16F88), `sch/`, `PCB/`, `doc/` (`.rtf` assembly/monitor/user docs), `C55/` (Siemens C55 documents and net-monitor log), `SW/` (call-center monitor PC tools), `logs/`, `view/` (CorelDRAW drawings), `kty/` (KTY81-220 table), `den/` (flowchart images), `msc/`; root has parts/cost `.xls` spreadsheets and `.bin` EEPROM images
+
+## Invariants
+- `CLOCK` is 7372800; the bootloader raises an assembler `ERROR "Oscillator frequency is not supported"` for any other value [main/current/smguard.asm:CLOCK] [main/current/bootldr.asm:CLOCK]
+- Boot block code lives below 0x0500 and application vectors are relocated to 0x0500, so application entry offsets use `_NEXT_CMD` (4 bytes per GOTO) [main/current/smguard.asm:Start_0x0500] [main/current/smguard.asm:_NEXT_CMD]
+- Bootloader write-enable flag must be 0x12 (`WriteEnableFlag`) to reduce accidental flash writes; `AddressH`/`AddressL` "should be in page0" [main/current/bootldr.asm:WriteEnableFlag] [main/current/bootldr.asm:AddressH]
+- Interrupt handler saves and restores STATUS, WREG, BSR, PCLATU/PCLATH and FSR2 through `Int_Keep*` RAM [main/current/smguard.asm:IntHandle]
+- Interrupt priorities are disabled (`RCON,IPEN` cleared) [main/current/smguard.asm:PowerOnInit]
+- Watchdog is enabled; `MainLoop` clears it between process calls [main/current/smguard.asm:MainLoop]
+- DS1820 timing and soft-serial bit timing are cycle-counted for the above clock [main/current/pins.asm:DSPORT_OUT] [main/current/rs232sw.asm:T_TX_INVERTED]
+
+## Side Effects
+- Sends AT commands and SMS to the phone over UART on `_TTX`/`_TRX` and a debug terminal via soft serial [main/current/pins.asm:_TTX] [main/current/rs232sw.asm:T_TX_INVERTED]
+- Drives status LEDs `_WhiteLED`, `_BatteryLED`, `_NotBlueLED`, the PWM-controlled charger output `_PWM_OUT`, and alarm outputs `_Out0`..`_Out2` [main/current/pins.asm:_WhiteLED] [main/current/pins.asm:_PWM_OUT] [main/current/pins.asm:_Out1]
+- Reads and writes the external 24LC16 EEPROM over bit-banged I2C (`_EE_SCL`/`_EE_SDA`) for configuration, report numbers and counters [main/current/pins.asm:_EE_SCL] [main/current/ee24cxx.asm:_EE_WRITE]
+- Bootloader programs flash (program memory) from data received over serial [main/current/bootldr.asm:Bootloader]
+- On critical errors reboots via `CriticalErrorReboot` after a RAM dump [main/current/smguard.asm:CriticalErrorReboot]
+- Switches the ADC input multiplexer and current detector via `_MuxSel1`, `_MuxSel2`, `_NotEnableCurrentDet` [main/current/pins.asm:_MuxSel1] [main/current/pins.asm:_NotEnableCurrentDet]
+
+## Verification
+- Run: `# no automated tests` (assemble `main/current/smguard.asm` with MPASM/MPLAB for PIC18F2620 using `main/current/SMGUARD.mcp` or `smguard.pjt`)

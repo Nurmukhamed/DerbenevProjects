@@ -1,0 +1,1879 @@
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE  1
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00001 ; Date: 2004-0606
+                      00002 ;------- Project 'SAMSUNG AIR CONDITIONER IR Remote decoder' -------
+                      00003 ; Status: partially OK
+                      00004 
+                      00005 #define CLOCK   D'4000000'
+                      00006 #define PIC12F629       1
+                      00007 #define DEBUG           0
+                      00008 #define DISPLAY_RAW_CODES       0
+                      00009 
+                      00010 #define _CodeLengthInBits       D'20'   ; for CONF
+                      00011 ;#define _CodeLengthInBits      D'12'   ; for TV
+                      00012 
+                      00013 #define LED_DEBUG       1
+                      00014 
+                      00015                         TITLE   "PROJECT"
+                      00016                         LIST P=12F629
+                      00017                         RADIX   DEC
+                      00018 ; bandgap bits
+                      00019 #define BG1     D'13'
+                      00020 #define BG0     D'12'
+  0000D1FF            00021 BANDGAP SET     ((1<<BG1)^0xFFFF) & ((1<<D'11')^0xFFFF) & ((1<<D'10')^0xFFFF) & ((1<<D'9')^0xFFFF)
+                      00022 
+                      00023 #include <p12f629.inc>        ; processor specific variable definitions
+                      00001         LIST
+                      00002 ; P12F629.INC  Standard Header File, Version 1.04    Microchip Technology, Inc.
+                      00222         LIST
+2007   11C9           00024         __CONFIG   BANDGAP & _CP_OFF & _WDT_ON & _BODEN_ON & _PWRTE_ON & _XT_OSC & _MCLRE_OFF
+                      00025 
+                      00026 #include                "ram.asm"
+                      00001 #if PIC12F629
+                      00002 ; PIC 12F629
+                      00003 ; 20..5F - register file
+  00000020            00004 BASERAM                 EQU     0x20
+                      00005 
+  00000020            00006 RAM_GPIO                EQU     BASERAM+0x00
+  00000021            00007 TempChar                EQU     BASERAM+0x01
+  00000022            00008 RX_TempChar             EQU     BASERAM+0x02
+  00000023            00009 temp                    EQU     BASERAM+0x03
+  00000024            00010 TimeoutG                EQU     BASERAM+0x04
+  00000025            00011 TimeoutH                EQU     BASERAM+0x05
+  00000026            00012 TimeoutL                EQU     BASERAM+0x06
+                      00013 
+  00000027            00014 Flag                    EQU     BASERAM+0x07
+  00000000            00015 _LowLevel               EQU     0x0
+  00000028            00016 IR_LengthCounterH       EQU     BASERAM+0x08
+  00000029            00017 IR_LengthCounterL       EQU     BASERAM+0x09
+                      00018 
+  0000002A            00019 ElapsedTimeG            EQU     BASERAM+0x0A
+  0000002B            00020 ElapsedTimeH            EQU     BASERAM+0x0B
+  0000002C            00021 ElapsedTimeL            EQU     BASERAM+0x0C
+                      00022 
+  0000002D            00023 IR_KeyCode              EQU     BASERAM+0x0D
+  0000002E            00024 RX_CharsCount           EQU     BASERAM+0x0E
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE  2
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00025 
+  0000002F            00026 ProcessState            EQU     BASERAM+0x0F
+  00000030            00027 Offset                  EQU     BASERAM+0x10
+                      00028 
+  00000031            00029 DelayVal01              EQU     BASERAM+0x11
+  00000032            00030 DelayVal02              EQU     BASERAM+0x12
+                      00031 
+                      00032 
+  00000033            00033 BitMask                 EQU     BASERAM+0x13
+  00000034            00034 BitCounter              EQU     BASERAM+0x14
+  00000035            00035 CodeBuffer              EQU     BASERAM+0x15    ; 
+  00000037            00036 CodeBufferEnd           EQU     BASERAM+0x17    ; 
+                      00037 
+  00000038            00038 ReturnCode              EQU     BASERAM+0x18    ; 
+                      00039 
+  00000038            00040 SkipCounter             EQU     ReturnCode
+                      00041 
+  00000039            00042 IR_DataBuffer           EQU     BASERAM+0x19
+                      00043 
+  0000005F            00044 IR_DataBufferEnd        EQU     BASERAM+0x3F
+  00000026            00045 _IR_DataBufferLength    EQU     IR_DataBufferEnd-IR_DataBuffer
+                      00046 
+                      00047 #endif
+                      00048 
+                      00027 #include                "pins.asm"
+                      00001 ;----------------- Pins descriptions -----------------
+                      00002 
+                      00003 ; GPIO
+  00000000            00004 _TTX            EQU     0x0     ; _GP0
+  00000001            00005 _AmberLED       EQU     0x1
+  00000002            00006 _TRX            EQU     0x2     ; _GP2
+  00000003            00007 _IR_Data        EQU     0x3     ; input only /NotMCLR   - active LOW
+  00000004            00008 _GP4            EQU     0x4     ; OSC2/CLKOUT
+  00000005            00009 _GP5            EQU     0x5     ; OSC1/CLKIN
+                      00010 
+  0000000C            00011 _Init_GPIO      EQU     (1<<_IR_Data)|(1<<_TRX) ; for input
+                      00028 #include                 "const.asm"
+                      00001 ;--------------------------------------------------------------------
+  0000001E            00002 _CycleTime              EQU     D'30'   ; Software time unit for Detection
+                      00003 ;--------------------------------------------------------------------
+                      00004 ; For IR recognition
+  000001E7            00005 _HighCountValue EQU     0x02B9*D'70'/D'100'     ; D'10000'/_CycleTime ; timeout
+                      00006 
+  00000000            00007 _ProcessIR_DataError    EQU     0x00
+                      00008 
+                      00009 ; Start pulse parameters:
+                      00010 ; SAMSUNG AIR CONDITIONER Remote control
+                      00011 
+                      00012 #define PERCENT_TOLERANCE       D'35'
+                      00013 
+                      00014 ; 0x009D +/- nn%
+  00000066            00015 _StartPulseLengthMin    EQU     0x009D*(D'100'-PERCENT_TOLERANCE)/D'100'
+  000000D3            00016 _StartPulseLengthMax    EQU     0x009D*(D'100'+PERCENT_TOLERANCE)/D'100'
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE  3
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00017 
+                      00018 ; 0x008E +/- nn%
+  0000005C            00019 _StartPauseLengthMin    EQU     0x008E*(D'100'-PERCENT_TOLERANCE)/D'100'
+  000000BF            00020 _StartPauseLengthMax    EQU     0x008E*(D'100'+PERCENT_TOLERANCE)/D'100'
+                      00021 
+                      00022 ; Data pulse parameters:
+                      00023 
+                      00024 ; 0x19 +/- nn%
+  00000010            00025 _SyncPulseLengthMin     EQU     0x19*(D'100'-PERCENT_TOLERANCE)/D'100'
+  00000021            00026 _SyncPulseLengthMax     EQU     0x19*(D'100'+PERCENT_TOLERANCE)/D'100'
+                      00027 
+                      00028 ; 0x0D +/- nn%
+  00000008            00029 _ZeroBitPauseLengthMin  EQU     0x0D*(D'100'-PERCENT_TOLERANCE)/D'100'
+  00000011            00030 _ZeroBitPauseLengthMax  EQU     0x0D*(D'100'+PERCENT_TOLERANCE)/D'100'
+                      00031 
+                      00032 ; 0x33 +/- nn%
+  00000021            00033 _OneBitPauseLengthMin   EQU     0x33*(D'100'-PERCENT_TOLERANCE)/D'100'
+  00000044            00034 _OneBitPauseLengthMax   EQU     0x33*(D'100'+PERCENT_TOLERANCE)/D'100'
+                      00035 
+                      00036 
+                      00029 
+0000                  00030                         ORG     0000h
+                      00031 
+0000   2805           00032                         GOTO    Start           ; 0000
+0001   0000           00033                         NOP                     ; 0001
+0002   0000           00034                         NOP                     ; 0002
+0003   0000           00035                         NOP                     ; 0003
+0004   2979           00036                         GOTO    IntHandle       ; 0004
+                      00037 
+                      00038 ;--------------------------------------------------------------------
+0005                  00039 Start:
+0005   2239           00040                         CALL    PowerOnInit
+0006   2235           00041                         CALL    InitSerial
+                      00042 ;--------------------------------------------------------------------
+0007                  00043 MainCycle:
+0007   0064           00044                         CLRWDT
+0008   211A           00045                         CALL    SaveIR_DataToBufferInit
+0009   2019           00046                         CALL    GetRawIR_Data
+000A   00B8           00047                 MOVWF   ReturnCode
+                      00048 
+000B   0838           00049                 MOVF    ReturnCode,w
+000C   3C01           00050                 SUBLW   0x01
+000D   1D03           00051                 BTFSS   STATUS,Z
+000E   2818           00052                 GOTO    MainCycle01
+                      00053 #if DISPLAY_RAW_CODES
+                      00054 ; nothing
+                      00055 #else
+000F   3023           00056                 MOVLW   '#'
+0010   220B           00057                 CALL    T_SendChar
+0011   0835           00058                 MOVF    CodeBuffer+0x00,w
+0012   220B           00059                 CALL    T_SendChar
+0013   0836           00060                 MOVF    CodeBuffer+0x01,w
+0014   220B           00061                 CALL    T_SendChar
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE  4
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0015   0837           00062                 MOVF    CodeBuffer+0x02,w
+0016   220B           00063                 CALL    T_SendChar
+0017   2818           00064                 GOTO    MainCycle02
+                      00065 #endif
+0018                  00066 MainCycle01:
+                      00067 ; error
+                      00068 ;               MOVLW   'E'
+                      00069 ;               CALL    T_SendChar
+0018                  00070 MainCycle02:
+0018   2807           00071                         GOTO    MainCycle
+                      00072 
+                      00073 ;--------------------------------------------------------------------
+                      00074 ; out:  W=0x00  - no data (timeout)
+                      00075 ;       W=0xFF  - error
+                      00076 ;       W=0x01  - valid 'raw code' detected
+0019                  00077 GetRawIR_Data:
+0019   206B           00078                         CALL    InitState
+001A   2140           00079                         CALL    SetWaitIR_Timeout
+001B   2147           00080                         CALL    ClearElapsedTime
+                      00081 #if LED_DEBUG
+                      00082 ; LED initially off
+001C   10A0           00083                 BCF     RAM_GPIO,_AmberLED
+001D   0820           00084                 MOVF    RAM_GPIO,w
+001E   0085           00085                 MOVWF   GPIO
+                      00086 #endif
+                      00087 
+                      00088 ; waiting for the first IR pulse
+001F                  00089 WaitFirstPulse:
+001F   0064           00090                         CLRWDT
+                      00091 
+0020   214B           00092                         CALL    IncElapsedTime  ; 9
+0021   2151           00093                         CALL    TimeoutCheck    ; 18
+0022   1903           00094                         BTFSC   STATUS,Z
+0023   290A           00095                         GOTO    GetIR_DataRetNoData     ; if timeout
+                      00096 
+0024   1985           00097                         BTFSC   GPIO,_IR_Data
+0025   281F           00098                         GOTO    WaitFirstPulse
+                      00099 
+0026   1427           00100                         BSF     Flag,_LowLevel
+0027   2846           00101                         GOTO    CountLowLevel
+                      00102 ;--------------------------------------------------------------------
+                      00103 ; Check results
+0028                  00104 GetRawIR_DataFin:
+                      00105 #if DISPLAY_RAW_CODES
+                      00106         CALL    PrintIR_DataBuffer
+                      00107 #endif
+0028   3004           00108                         MOVLW   _FinishedState
+0029   022F           00109                         SUBWF   ProcessState,w
+002A   1903           00110                         BTFSC   STATUS,Z
+002B   3401           00111                         RETLW   0x01            ; valid code
+002C   34FF           00112                         RETLW   0xFF
+                      00113 
+                      00114 ;--------------------------------------------------------------------
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE  5
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00115 ; This is level 1
+                      00116 ;----------------- HIGH LEVEL ---------------
+002D                  00117 CountHighLevel0a:
+002D   0064           00118                         CLRWDT
+                      00119 #if LED_DEBUG
+002E   14A0           00120                         BSF     RAM_GPIO,_AmberLED
+002F   0820           00121                         MOVF    RAM_GPIO,w
+0030   0085           00122                         MOVWF   GPIO
+                      00123 #else
+                      00124                         GOTO    $+1
+                      00125                         GOTO    $+1
+                      00126 #endif
+0031   2835           00127                         GOTO    CountHighLevel0
+0032                  00128 CountHighLevel:
+                      00129 ; $$$
+                      00130 ; initialize counter
+0032   3001           00131                         MOVLW   .1      ; initial value
+0033   00A9           00132                         MOVWF   IR_LengthCounterL
+0034   01A8           00133                         CLRF    IR_LengthCounterH
+0035                  00134 CountHighLevel0:
+                      00135 ; one internal cycle is 30
+                      00136 ; increment counter
+0035   0FA9           00137                         INCFSZ  IR_LengthCounterL,f
+0036   2838           00138                         GOTO    CountHighLevel1
+0037   0AA8           00139                         INCF    IR_LengthCounterH,f
+0038                  00140 CountHighLevel1:
+                      00141 ; check data for maximum allowable value
+0038   216A           00142                         CALL    CounterCheck    ; 14 CLK
+0039   1D03           00143                         BTFSS   STATUS,Z        ; overflow if Z
+003A   283C           00144                         GOTO    CountHighLevel2
+                      00145 ; Too long high-level pulse, it means the end of IR packet
+003B   2828           00146                         GOTO    GetRawIR_DataFin
+                      00147 
+003C                  00148 CountHighLevel2:
+                      00149 ; check if pulse is finished
+003C   1985           00150                         BTFSC   GPIO,_IR_Data
+003D   282D           00151                         GOTO    CountHighLevel0a
+                      00152 ; got low level - high-level pulse is finished
+                      00153 #if DISPLAY_RAW_CODES
+                      00154                 CALL    SaveIR_DataToBuffer
+                      00155 #else
+003E   2058           00156                 CALL    ProcessIR_Data
+                      00157 #endif
+003F   1427           00158                         BSF     Flag,_LowLevel
+0040   2846           00159                         GOTO    CountLowLevel
+                      00160 
+0041                  00161 CountLowLevel0a:
+0041   0064           00162                         CLRWDT
+                      00163 #if LED_DEBUG
+0042   10A0           00164                         BCF     RAM_GPIO,_AmberLED
+0043   0820           00165                         MOVF    RAM_GPIO,w
+0044   0085           00166                         MOVWF   GPIO
+                      00167 #else
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE  6
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00168                         GOTO    $+1
+                      00169                         GOTO    $+1
+                      00170 #endif
+0045   2849           00171                         GOTO    CountLowLevel0
+                      00172 
+                      00173 ;----------------- LOWER LEVEL ---------------
+0046                  00174 CountLowLevel:
+                      00175 ; $$$
+                      00176 ; initialize counter
+0046   3001           00177                         MOVLW   .1      ; initial value
+0047   00A9           00178                         MOVWF   IR_LengthCounterL
+0048   01A8           00179                         CLRF    IR_LengthCounterH
+0049                  00180 CountLowLevel0:
+0049   0FA9           00181                         INCFSZ  IR_LengthCounterL,f
+004A   284C           00182                         GOTO    CountLowLevel1
+004B   0AA8           00183                         INCF    IR_LengthCounterH,f
+004C                  00184 CountLowLevel1:
+                      00185 ; check for maximum allowable value
+004C   216A           00186                         CALL    CounterCheck    ; 14 CLK
+004D   1D03           00187                         BTFSS   STATUS,Z        ; overflow if Z
+004E   2853           00188                         GOTO    CountLowLevel2
+                      00189 ; Too long low-level pulse, wait until it ends
+004F                  00190 WaitEndOfLowPulse:
+004F   0064           00191                         CLRWDT
+0050   1D85           00192                         BTFSS   GPIO,_IR_Data
+0051   284F           00193                         GOTO    WaitEndOfLowPulse
+                      00194 
+                      00195 ; overflow condition
+0052   2828           00196                         GOTO    GetRawIR_DataFin
+                      00197 ; try from the beginning
+                      00198 ;                       GOTO    GetRawIR_Data
+0053                  00199 CountLowLevel2:
+                      00200 ; check if low level is finished
+0053   1D85           00201                         BTFSS   GPIO,_IR_Data
+0054   2841           00202                         GOTO    CountLowLevel0a
+                      00203 ; got high level - low-level pulse is finished
+                      00204 #if DISPLAY_RAW_CODES
+                      00205                 CALL    SaveIR_DataToBuffer
+                      00206 #else
+0055   2058           00207                 CALL    ProcessIR_Data
+                      00208 #endif
+                      00209 
+0056   1027           00210                         BCF     Flag,_LowLevel
+0057   2832           00211                         GOTO    CountHighLevel
+                      00212 
+                      00213 ;--------------------------------------------------------------------
+0058                  00214 ProcessIR_Data:
+0058   082F           00215                         MOVF    ProcessState,w
+0059   00B0           00216                         MOVWF   Offset                  ; check for range
+005A   3C05           00217                         SUBLW   ProcessTableEnd-ProcessTable-1
+005B   1C03           00218                         BTFSS   STATUS,C
+005C   2908           00219                         GOTO    ProcessIR_DataError             ;C=0 if (-)
+                      00220         
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE  7
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+005D   3065           00221                         MOVLW   LOW ProcessTable                ;
+005E   07B0           00222                         ADDWF   Offset,f                ; Offset is [00..10h]
+005F   3000           00223                         MOVLW   HIGH ProcessTable
+0060   1803           00224                         BTFSC   STATUS,C
+0061   3E01           00225                         ADDLW   1
+0062   008A           00226                         MOVWF   PCLATH
+                      00227 
+0063   0830           00228                         MOVF    Offset,w
+0064   0082           00229                         MOVWF   PCL                     ; load computed offset in PCL
+                      00230 ;--------------------------------------------------------------------
+0065                  00231 ProcessTable:
+  00000000            00232 _InitState              EQU     ($-ProcessTable)
+0065   286B           00233                         GOTO    InitState
+  00000001            00234 _WaitStartState         EQU     ($-ProcessTable)
+0066   2876           00235                         GOTO    WaitStartState
+  00000002            00236 _WaitStartPauseState    EQU     ($-ProcessTable)
+0067   288C           00237                         GOTO    WaitStartPauseState
+  00000003            00238 _ProcessCurrentBitState EQU     ($-ProcessTable)
+0068   28A8           00239                         GOTO    ProcessCurrentBitState
+  00000004            00240 _FinishedState          EQU     ($-ProcessTable)
+0069   2904           00241                         GOTO    FinishedState
+  00000005            00242 _FinishedErrorState     EQU     ($-ProcessTable)
+006A   2905           00243                         GOTO    FinishedErrorState
+006B                  00244 ProcessTableEnd:
+                      00245 ;--------------------------------------------------------------------
+006B                  00246 InitState:
+                      00247 #if 1
+                      00248 ; clear result buffer
+006B   3035           00249                         MOVLW   CodeBuffer
+006C   0084           00250                         MOVWF   FSR
+006D                  00251 InitState01:
+006D   0180           00252                         CLRF    INDF
+006E   0A84           00253                         INCF    FSR,f
+006F   3038           00254                         MOVLW   CodeBufferEnd+1
+0070   0204           00255                         SUBWF   FSR,w
+0071   1D03           00256                         BTFSS   STATUS,Z
+0072   286D           00257                         GOTO    InitState01
+                      00258 #endif
+                      00259 ; change state
+0073   3001           00260                         MOVLW   _WaitStartState
+0074   00AF           00261                         MOVWF   ProcessState
+0075   0008           00262                         RETURN
+                      00263 ;--------------------------------------------------------------------
+0076                  00264 WaitStartState:
+                      00265 ; check if it is a pulse interval
+0076   1C27           00266                         BTFSS   Flag,_LowLevel
+0077   288B           00267                         GOTO    WaitStartStateRet
+                      00268 ; verify start pulse length (Min)
+0078   3000           00269                 MOVLW   HIGH    _StartPulseLengthMin
+0079   0228           00270                 SUBWF   IR_LengthCounterH,w     ; W:=ElapsedTimeH-nn
+007A   1D03           00271                 BTFSS   STATUS,Z
+007B   287E           00272                 GOTO    WaitStartState01nz
+                      00273 ; Compare lower bytes
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE  8
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+007C   3066           00274                 MOVLW   LOW     _StartPulseLengthMin
+007D   0229           00275                 SUBWF   IR_LengthCounterL,w     ; W:=ElapsedTimeL-nn
+007E                  00276 WaitStartState01nz:
+007E   1C03           00277                 BTFSS   STATUS,C                ; C=0 of (-)
+007F   288B           00278                 GOTO    WaitStartStateNotDet
+                      00279 ; If IR_LengthCounter>=_StartPulseLengthMin Value then we're here
+                      00280 
+                      00281 ; verify start pulse length (Max)
+0080   3000           00282                 MOVLW   HIGH    _StartPulseLengthMax
+0081   0228           00283                 SUBWF   IR_LengthCounterH,w     ; W:=ElapsedTimeH-nn
+0082   1D03           00284                 BTFSS   STATUS,Z
+0083   2886           00285                 GOTO    WaitStartState02nz
+                      00286 ; Compare lower bytes
+0084   30D3           00287                 MOVLW   LOW     _StartPulseLengthMax
+0085   0229           00288                 SUBWF   IR_LengthCounterL,w     ; W:=ElapsedTimeL-nn
+0086                  00289 WaitStartState02nz:
+0086   1803           00290                 BTFSC   STATUS,C                ; C=0 of (-)
+0087   288B           00291                 GOTO    WaitStartStateNotDet
+                      00292 ; If IR_LengthCounter<_StartPulseLengthMax Value then we're here
+                      00293 ; Start pulse detected
+                      00294 
+                      00295 ; change state
+0088   3002           00296                         MOVLW   _WaitStartPauseState
+0089   00AF           00297                         MOVWF   ProcessState
+008A   288B           00298                         GOTO    WaitStartStateRet
+008B                  00299 WaitStartStateNotDet:
+                      00300 
+008B                  00301 WaitStartStateRet:
+008B   0008           00302                         RETURN
+                      00303 ;--------------------------------------------------------------------
+008C                  00304 WaitStartPauseState:
+                      00305 ; check if it is a silence interval
+008C   1827           00306                         BTFSC   Flag,_LowLevel
+008D   28A7           00307                         GOTO    WaitStartPauseStateRet
+                      00308 ; verify start pulse length (Min)
+008E   3000           00309                 MOVLW   HIGH    _StartPauseLengthMin
+008F   0228           00310                 SUBWF   IR_LengthCounterH,w     ; W:=ElapsedTimeH-nn
+0090   1D03           00311                 BTFSS   STATUS,Z
+0091   2894           00312                 GOTO    WaitStartPauseState01nz
+                      00313 ; Compare lower bytes
+0092   305C           00314                 MOVLW   LOW     _StartPauseLengthMin
+0093   0229           00315                 SUBWF   IR_LengthCounterL,w     ; W:=ElapsedTimeL-nn
+0094                  00316 WaitStartPauseState01nz:
+0094   1C03           00317                 BTFSS   STATUS,C                ; C=0 of (-)
+0095   28A7           00318                 GOTO    WaitStartPauseStateNotDet
+                      00319 ; If IR_LengthCounter>=_StartPauseLengthMin Value then we're here
+                      00320 
+                      00321 ; verify start pulse length (Max)
+0096   3000           00322                 MOVLW   HIGH    _StartPauseLengthMax
+0097   0228           00323                 SUBWF   IR_LengthCounterH,w     ; W:=ElapsedTimeH-nn
+0098   1D03           00324                 BTFSS   STATUS,Z
+0099   289C           00325                 GOTO    WaitStartPauseState02nz
+                      00326 ; Compare lower bytes
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE  9
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+009A   30BF           00327                 MOVLW   LOW     _StartPauseLengthMax
+009B   0229           00328                 SUBWF   IR_LengthCounterL,w     ; W:=ElapsedTimeL-nn
+009C                  00329 WaitStartPauseState02nz:
+009C   1803           00330                 BTFSC   STATUS,C                ; C=0 of (-)
+009D   28A7           00331                 GOTO    WaitStartPauseStateNotDet
+                      00332 ; If IR_LengthCounter<_StartPauseLengthMax Value then we're here
+                      00333 ; Start pause detected
+                      00334 
+009E   3035           00335                         MOVLW   CodeBuffer
+009F   0084           00336                         MOVWF   FSR
+00A0   3014           00337                         MOVLW   _CodeLengthInBits
+00A1   00B4           00338                         MOVWF   BitCounter
+00A2   3080           00339                         MOVLW   0x80
+00A3   00B3           00340                         MOVWF   BitMask
+                      00341 ; change state
+                      00342 ;               MOVLW   '*'
+                      00343 ;               CALL    T_SendChar
+                      00344 
+00A4   3003           00345                         MOVLW   _ProcessCurrentBitState
+00A5   00AF           00346                         MOVWF   ProcessState
+00A6   28A7           00347                         GOTO    WaitStartPauseStateRet
+00A7                  00348 WaitStartPauseStateNotDet:
+                      00349 
+00A7                  00350 WaitStartPauseStateRet:
+00A7   0008           00351                         RETURN
+                      00352 ;--------------------------------------------------------------------
+00A8                  00353 ProcessCurrentBitState:
+                      00354 ; check if it is a pause interval
+00A8   1827           00355                         BTFSC   Flag,_LowLevel
+00A9   28EF           00356                         GOTO    ProcessCurrentBitState99
+                      00357 ; verify pause length for '0'
+                      00358 ; veryfy pause length (Min)
+00AA   3000           00359                 MOVLW   HIGH    _ZeroBitPauseLengthMin
+00AB   0228           00360                 SUBWF   IR_LengthCounterH,w     ; W:=ElapsedTimeH-nn
+00AC   1D03           00361                 BTFSS   STATUS,Z
+00AD   28B0           00362                 GOTO    ProcessCurrentBitState01nz
+                      00363 ; Compare lower bytes
+00AE   3008           00364                 MOVLW   LOW     _ZeroBitPauseLengthMin
+00AF   0229           00365                 SUBWF   IR_LengthCounterL,w     ; W:=ElapsedTimeL-nn
+00B0                  00366 ProcessCurrentBitState01nz:
+00B0   1C03           00367                 BTFSS   STATUS,C                ; C=0 of (-)
+00B1   28D9           00368                 GOTO    ProcessCurrentBitStateNot0
+                      00369 ; If IR_LengthCounter>=_ZeroBitPauseLengthMin Value then we're here
+                      00370 
+                      00371 ; verify pulse length (Max)
+00B2   3000           00372                 MOVLW   HIGH    _ZeroBitPauseLengthMax
+00B3   0228           00373                 SUBWF   IR_LengthCounterH,w     ; W:=ElapsedTimeH-nn
+00B4   1D03           00374                 BTFSS   STATUS,Z
+00B5   28B8           00375                 GOTO    ProcessCurrentBitState02nz
+                      00376 ; Compare lower bytes
+00B6   3011           00377                 MOVLW   LOW     _ZeroBitPauseLengthMax
+00B7   0229           00378                 SUBWF   IR_LengthCounterL,w     ; W:=ElapsedTimeL-nn
+00B8                  00379 ProcessCurrentBitState02nz:
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE 10
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00B8   1803           00380                 BTFSC   STATUS,C                ; C=0 of (-)
+00B9   28D9           00381                 GOTO    ProcessCurrentBitStateNot0
+                      00382 ; If IR_LengthCounter<_ZeroBitPauseLengthMax Value then we're here
+                      00383 ; '0' bit detected successfully
+00BA   30FF           00384                 MOVLW   0xFF
+00BB   0633           00385                 XORWF   BitMask,w
+00BC   0580           00386                 ANDWF   INDF,f
+00BD                  00387 PrepareForNextBit:
+00BD   03B4           00388                 DECF    BitCounter,f
+00BE   1D03           00389                 BTFSS   STATUS,Z
+00BF   28CB           00390                 GOTO    Skip00
+                      00391 ; all bits placed to memory
+                      00392 ; clear remaining bits
+00C0                  00393 ProcessCurrentBit03s:
+00C0   1003           00394                 BCF     STATUS,C
+00C1   0CB3           00395                 RRF     BitMask,f
+00C2   1C03           00396                 BTFSS   STATUS,C
+00C3   28C8           00397                 GOTO    ProcessCurrentBit03f
+00C4   30FF           00398                 MOVLW   0xFF
+00C5   0633           00399                 XORWF   BitMask,w
+00C6   0580           00400                 ANDWF   INDF,f
+00C7   28C0           00401                 GOTO    ProcessCurrentBit03s
+00C8                  00402 ProcessCurrentBit03f:
+                      00403 ; change state
+00C8   3004           00404                 MOVLW   _FinishedState
+00C9   00AF           00405                 MOVWF   ProcessState
+00CA   2903           00406                 GOTO    ProcessCurrentBitStateRet
+00CB                  00407 Skip00:
+00CB   0CB3           00408                 RRF     BitMask,f
+00CC   1C03           00409                 BTFSS   STATUS,C
+00CD   28D8           00410                 GOTO    Skip01
+00CE   3080           00411                 MOVLW   0x80
+00CF   00B3           00412                 MOVWF   BitMask
+00D0   0A84           00413                 INCF    FSR,f
+                      00414 ; check FSR range
+00D1   3038           00415                 MOVLW   CodeBufferEnd+1
+00D2   0204           00416                 SUBWF   FSR,w
+00D3   1D03           00417                 BTFSS   STATUS,Z
+00D4   28D8           00418                 GOTO    Skip01
+                      00419 ; data buffer overflow error
+00D5   3005           00420                 MOVLW   _FinishedErrorState
+00D6   00AF           00421                 MOVWF   ProcessState
+00D7   2903           00422                 GOTO    ProcessCurrentBitStateRet
+00D8                  00423 Skip01:
+00D8   2903           00424                 GOTO    ProcessCurrentBitStateRet
+00D9                  00425 ProcessCurrentBitStateNot0:
+                      00426 ; try to detect '1'
+                      00427 ; verify pulse length (Min)
+00D9   3000           00428                 MOVLW   HIGH    _OneBitPauseLengthMin
+00DA   0228           00429                 SUBWF   IR_LengthCounterH,w     ; W:=ElapsedTimeH-nn
+00DB   1D03           00430                 BTFSS   STATUS,Z
+00DC   28DF           00431                 GOTO    ProcessCurrentBitState03nz
+                      00432 ; Compare lower bytes
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE 11
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00DD   3021           00433                 MOVLW   LOW     _OneBitPauseLengthMin
+00DE   0229           00434                 SUBWF   IR_LengthCounterL,w     ; W:=ElapsedTimeL-nn
+00DF                  00435 ProcessCurrentBitState03nz:
+00DF   1C03           00436                 BTFSS   STATUS,C                ; C=0 of (-)
+00E0   28EC           00437                 GOTO    ProcessCurrentBitStateNot1
+                      00438 ; If IR_LengthCounter>=_ZeroBitPauseLengthMin Value then we're here
+                      00439 
+                      00440 ; verify pulse length (Max)
+00E1   3000           00441                 MOVLW   HIGH    _OneBitPauseLengthMax
+00E2   0228           00442                 SUBWF   IR_LengthCounterH,w     ; W:=ElapsedTimeH-nn
+00E3   1D03           00443                 BTFSS   STATUS,Z
+00E4   28E7           00444                 GOTO    ProcessCurrentBitState04nz
+                      00445 ; Compare lower bytes
+00E5   3044           00446                 MOVLW   LOW     _OneBitPauseLengthMax
+00E6   0229           00447                 SUBWF   IR_LengthCounterL,w     ; W:=ElapsedTimeL-nn
+00E7                  00448 ProcessCurrentBitState04nz:
+00E7   1803           00449                 BTFSC   STATUS,C                ; C=0 of (-)
+00E8   28EC           00450                 GOTO    ProcessCurrentBitStateNot1
+                      00451 ; If IR_LengthCounter<_ZeroBitPulseLengthMax Value then we're here
+                      00452 ; '1' bit detected successfully
+00E9   0833           00453                 MOVF    BitMask,w
+00EA   0480           00454                 IORWF   INDF,f
+00EB   28BD           00455                 GOTO    PrepareForNextBit
+00EC                  00456 ProcessCurrentBitStateNot1:
+                      00457 ; not '0' nor '1'
+00EC   3005           00458                         MOVLW   _FinishedErrorState
+00ED   00AF           00459                         MOVWF   ProcessState
+00EE   2903           00460                         GOTO    ProcessCurrentBitStateRet
+                      00461 ; This is pulse interval (verify sync pulse)
+00EF                  00462 ProcessCurrentBitState99:
+                      00463 ;               GOTO    ProcessCurrentBitStateRet       ; $$$
+                      00464 ; verify allowed pause interval
+                      00465 ; verify pause length (Min)
+00EF   3000           00466                 MOVLW   HIGH    _SyncPulseLengthMin
+00F0   0228           00467                 SUBWF   IR_LengthCounterH,w     ; W:=ElapsedTimeH-nn
+00F1   1D03           00468                 BTFSS   STATUS,Z
+00F2   28F5           00469                 GOTO    ProcessCurrentBitState99nz
+                      00470 ; Compare lower bytes
+00F3   3010           00471                 MOVLW   LOW     _SyncPulseLengthMin
+00F4   0229           00472                 SUBWF   IR_LengthCounterL,w     ; W:=ElapsedTimeL-nn
+00F5                  00473 ProcessCurrentBitState99nz:
+00F5   1C03           00474                 BTFSS   STATUS,C                ; C=0 of (-)
+00F6   2900           00475                 GOTO    ProcessCurrentBitStateNotP
+                      00476 ; If IR_LengthCounter>=_SyncPulseLengthMin Value then we're here
+                      00477 
+                      00478 ; verify pulse length (Max)
+00F7   3000           00479                 MOVLW   HIGH    _SyncPulseLengthMax
+00F8   0228           00480                 SUBWF   IR_LengthCounterH,w     ; W:=ElapsedTimeH-nn
+00F9   1D03           00481                 BTFSS   STATUS,Z
+00FA   28FD           00482                 GOTO    ProcessCurrentBitState99nz1
+                      00483 ; Compare lower bytes
+00FB   3021           00484                 MOVLW   LOW     _SyncPulseLengthMax
+00FC   0229           00485                 SUBWF   IR_LengthCounterL,w     ; W:=ElapsedTimeL-nn
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE 12
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00FD                  00486 ProcessCurrentBitState99nz1:
+00FD   1803           00487                 BTFSC   STATUS,C                ; C=0 of (-)
+00FE   2900           00488                 GOTO    ProcessCurrentBitStateNotP
+                      00489 ; If IR_LengthCounter<_SyncPulseLengthMax Value then we're here
+                      00490 ; sync pulse interval detected successfully
+                      00491 ;
+                      00492 ; do nothing here
+00FF   2903           00493                 GOTO    ProcessCurrentBitStateRet
+0100                  00494 ProcessCurrentBitStateNotP:
+                      00495 ; pause interval not verified
+0100   3005           00496                         MOVLW   _FinishedErrorState
+0101   00AF           00497                         MOVWF   ProcessState
+0102   2903           00498                         GOTO    ProcessCurrentBitStateRet
+0103                  00499 ProcessCurrentBitStateNoDet:
+                      00500 
+0103                  00501 ProcessCurrentBitStateRet:
+0103   0008           00502                         RETURN
+                      00503 ;--------------------------------------------------------------------
+0104                  00504 FinishedState:
+                      00505 ; verify CodeBuffer
+                      00506 
+                      00507 ; should not go further (no extra data allowed)
+                      00508 ;                       MOVLW   _FinishedErrorState
+                      00509 ;                       MOVWF   ProcessState
+0104   0008           00510                         RETURN
+                      00511 
+                      00512 ;--------------------------------------------------------------------
+0105                  00513 FinishedErrorState:
+                      00514 ; do nothing
+                      00515 
+                      00516 ; change state
+0105   3000           00517                         MOVLW   _InitState
+0106   00AF           00518                         MOVWF   ProcessState
+0107   0008           00519                         RETURN
+                      00520 
+                      00521 ;--------------------------------------------------------------------
+0108                  00522 ProcessIR_DataError:
+0108   3000           00523                         MOVLW   _ProcessIR_DataError
+0109   297B           00524                         GOTO    CriticalError
+                      00525 ;--------------------------------------------------------------------
+010A                  00526 GetIR_DataRetNoData:
+010A   1503           00527                         BSF     STATUS,Z
+010B   3400           00528                         RETLW   0x00
+                      00529 ;--------------------------------------------------------------------
+                      00530 #if 0
+                      00531 ; process final data
+                      00532                         MOVLW   0x1                     ; expected characters in RX buffer
+                      00533                         SUBWF   RX_CharsCount,w
+                      00534                         BTFSS   STATUS,Z
+                      00535                         GOTO    GetIR_DataRet01
+                      00536                         MOVF    IR_KeyCode,w
+                      00537                         GOTO    GetIR_DataRetFin
+                      00538 GetIR_DataRet01:
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE 13
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00539                         ANDLW   0x00    ; no data detected
+                      00540 GetIR_DataRetFin:
+                      00541 #endif
+010C   210E           00542         CALL    PrintIR_DataBuffer
+010D   3400           00543         RETLW   0x00
+                      00544 
+                      00545 ;--------------------------------------------------------------------
+010E                  00546 PrintIR_DataBuffer:
+010E   3055           00547                         MOVLW   0x55
+010F   220B           00548                         CALL    T_SendChar
+                      00549 
+0110   3039           00550                         MOVLW   IR_DataBuffer
+0111   0084           00551                         MOVWF   FSR
+0112                  00552 PrintIR_DataBuffer01:
+0112   0800           00553                         MOVF    INDF,w
+0113   220B           00554                         CALL    T_SendChar
+                      00555 
+0114   0A84           00556                         INCF    FSR,f
+0115   305F           00557                         MOVLW   IR_DataBuffer+_IR_DataBufferLength
+0116   0204           00558                         SUBWF   FSR,w
+0117   1D03           00559                         BTFSS   STATUS,Z
+0118   2912           00560                         GOTO    PrintIR_DataBuffer01
+0119   0008           00561                         RETURN
+                      00562 
+                      00563 ;--------------------------------------------------------------------
+                      00564 ; initialize IR_DataBuffer
+011A                  00565 SaveIR_DataToBufferInit:
+011A   3039           00566                         MOVLW   IR_DataBuffer
+011B   0084           00567                         MOVWF   FSR
+011C                  00568 SaveIR_DataToBufferInit01:
+011C   0180           00569                         CLRF    INDF
+011D   0A84           00570                         INCF    FSR,f
+011E   305F           00571                         MOVLW   IR_DataBuffer+_IR_DataBufferLength
+011F   0204           00572                         SUBWF   FSR,w
+0120   1D03           00573                         BTFSS   STATUS,Z
+0121   291C           00574                         GOTO    SaveIR_DataToBufferInit01
+                      00575 
+0122   3039           00576                         MOVLW   IR_DataBuffer
+0123   0084           00577                         MOVWF   FSR
+                      00578 ; 
+0124   3001           00579                         MOVLW   _WaitStartState
+0125   00AF           00580                         MOVWF   ProcessState
+0126   3013           00581         MOVLW   D'19'
+0127   00B8           00582         MOVWF   SkipCounter
+0128   0008           00583                         RETURN
+                      00584 
+                      00585 ;--------------------------------------------------------------------
+                      00586 ; in: IR_LengthCounterH, IR_LengthCounterL
+                      00587 ; in: Flag,_LowLevel
+                      00588 ; out: Z=1 if buffer overflow
+0129                  00589 SaveIR_DataToBuffer:
+0129   08B8           00590         MOVF    SkipCounter,f
+012A   1903           00591         BTFSC   STATUS,Z
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE 14
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+012B   292E           00592         GOTO    SaveIR_DataToBuffer01
+012C   03B8           00593         DECF    SkipCounter,f
+012D   0008           00594         RETURN
+012E                  00595 SaveIR_DataToBuffer01:
+                      00596 ; set bit 15 to 1 if HIGH level
+012E   1C27           00597                 BTFSS   Flag,_LowLevel
+                      00598 ;               GOTO    SaveIR_DataToBufferRet
+012F   17A8           00599                 BSF     IR_LengthCounterH,7
+0130   305F           00600                         MOVLW   IR_DataBuffer+_IR_DataBufferLength
+0131   0204           00601                         SUBWF   FSR,w
+0132   1803           00602                         BTFSC   STATUS,C
+0133   293F           00603                         GOTO    SaveIR_DataToBufferFin
+0134   0828           00604                         MOVF    IR_LengthCounterH,w
+0135   0080           00605                         MOVWF   INDF
+0136   0A84           00606                         INCF    FSR,f
+                      00607 
+0137   305F           00608                         MOVLW   IR_DataBuffer+_IR_DataBufferLength
+0138   0204           00609                         SUBWF   FSR,w
+0139   1803           00610                         BTFSC   STATUS,C
+013A   293F           00611                         GOTO    SaveIR_DataToBufferFin
+013B   0829           00612                         MOVF    IR_LengthCounterL,w
+013C   0080           00613                         MOVWF   INDF
+013D   0A84           00614                         INCF    FSR,f
+                      00615 
+013E   293F           00616                         GOTO    SaveIR_DataToBufferRet
+013F                  00617 SaveIR_DataToBufferFin:
+                      00618 #if 0
+                      00619 ; send data 
+                      00620                         MOVLW   0xFF
+                      00621                         CALL    T_SendChar
+                      00622                         MOVLW   IR_DataBuffer
+                      00623                         MOVWF   FSR
+                      00624 SendIR_Data01:
+                      00625                         MOVF    INDF,w
+                      00626                         CALL    T_SendChar
+                      00627                         INCF    FSR,f
+                      00628                         MOVLW   IR_DataBuffer+_IR_DataBufferLength
+                      00629                         SUBWF   FSR,w
+                      00630                         BTFSS   STATUS,Z
+                      00631                         GOTO    SendIR_Data01
+                      00632 ; $$$
+                      00633 #endif
+013F                  00634 SaveIR_DataToBufferRet:
+013F   0008           00635                         RETURN
+                      00636 ;--------------------------------------------------------------------
+  000007D0            00637 _WaitIR_Timeout         EQU     D'2000'         ;
+  00000000            00638 _WaitIR_TimeoutG        EQU     D'0'            ; about 3 seconds
+0140                  00639 SetWaitIR_Timeout:
+0140   3000           00640                         MOVLW   _WaitIR_TimeoutG
+0141   00A4           00641                         MOVWF   TimeoutG
+0142   3007           00642                         MOVLW   HIGH    _WaitIR_Timeout
+0143   00A5           00643                         MOVWF   TimeoutH
+0144   30D0           00644                         MOVLW   LOW     _WaitIR_Timeout
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE 15
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0145   00A6           00645                         MOVWF   TimeoutL
+0146   0008           00646                         RETURN
+                      00647 ;--------------------------------------------------------------------
+                      00648 ; Timing: 7 (including CALL)
+0147                  00649 ClearElapsedTime:
+0147   01AA           00650                         CLRF    ElapsedTimeG
+0148   01AB           00651                         CLRF    ElapsedTimeH
+0149   01AC           00652                         CLRF    ElapsedTimeL
+014A   0008           00653                         RETURN
+                      00654 
+                      00655 ;--------------------------------------------------------------------
+                      00656 ; Timing: 9 commands (incl. CALL)
+014B                  00657 IncElapsedTime:
+014B   0FAC           00658                         INCFSZ  ElapsedTimeL,f
+014C   294E           00659                         GOTO    IE0
+014D   0FAB           00660                         INCFSZ  ElapsedTimeH,f
+014E   2950           00661 IE0:                    GOTO    IncElapsedTimeRet
+014F   0AAA           00662                         INCF    ElapsedTimeG,f
+0150                  00663 IncElapsedTimeRet:
+0150   0008           00664                         RETURN
+                      00665 
+                      00666 ;--------------------------------------------------------------------
+                      00667 ; Fixed timing: 18 cycles (incl. CALL)
+                      00668 ; out: zero flag is set if ElapsedTime>Timeout
+0151                  00669 TimeoutCheck:
+                      00670 ; Compare ElapsedTime And specified Time
+                      00671 ; Compare highest bytes
+0151   0824           00672                         MOVF    TimeoutG,w              ;
+0152   022A           00673                         SUBWF   ElapsedTimeG,w          ; W:=ElapsedTimeG-nn
+0153   1D03           00674                         BTFSS   STATUS,Z
+0154   2960           00675                         GOTO    TimeoutCheckNZ_G        ; ElapsedTimeH>SpecifiedTimeH
+                      00676 ; Compare higher bytes
+                      00677 ; 18 cycles (incl. CALL)
+                      00678 ;TimeoutCheck:
+0155   0825           00679                         MOVF    TimeoutH,w              ;
+0156   022B           00680                         SUBWF   ElapsedTimeH,w          ; W:=ElapsedTimeH-nn
+0157   1D03           00681                         BTFSS   STATUS,Z
+0158   2962           00682                         GOTO    TimeoutCheckNZ_H        ; C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+                      00683 
+                      00684 ; Compare lower bytes
+0159   0826           00685                         MOVF    TimeoutL,W              ;
+015A   022C           00686                         SUBWF   ElapsedTimeL,w          ;W:=ElapsedTimeL-nn
+015B   1C03           00687                         BTFSS   STATUS,C                ;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+015C   2968           00688                         GOTO    TE_Exit
+015D   0000           00689                         NOP
+015E   1503           00690                         BSF     STATUS,Z
+015F   3400           00691                         RETLW   0x00
+0160                  00692 TimeoutCheckNZ_G:
+0160   2961           00693                         GOTO    $+1
+0161   2962           00694                         GOTO    $+1
+0162                  00695 TimeoutCheckNZ_H:
+0162   0000           00696                         NOP
+0163   1C03           00697                         BTFSS   STATUS,C                ;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE 16
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0164   2968           00698                         GOTO    TE_Exit
+0165   0000           00699                         NOP
+                      00700 ; If ElapsedTime>Timeout Value then we're here
+0166                  00701 Timeout:
+0166   1503           00702                         BSF     STATUS,Z
+0167   3400           00703                         RETLW   0x00
+0168                  00704 TE_Exit:
+0168   1103           00705                         BCF     STATUS,Z        ; Timeout hasn't been reached
+0169   3401           00706                         RETLW   0x01
+                      00707 
+                      00708 ;--------------------------------------------------------------------
+                      00709 ; 14 clocks (including call)
+                      00710 ; 
+016A                  00711 CounterCheck:
+                      00712 ; Compare higher bytes
+016A   3001           00713                         MOVLW   HIGH _HighCountValue
+016B   0228           00714                         SUBWF   IR_LengthCounterH,w             ;
+016C   1D03           00715                         BTFSS   STATUS,Z
+016D   2978           00716                         GOTO    Cmpr_notz1
+                      00717 ; Compare lower bytes
+016E   0000           00718                         NOP
+016F   30E7           00719                         MOVLW   LOW _HighCountValue
+0170   0229           00720                         SUBWF   IR_LengthCounterL,w             ;
+0171                  00721 Cmpr_notz:
+0171   1C03           00722                         BTFSS   STATUS,C                ;
+0172   2976           00723                         GOTO    CC_Exit
+0173   0000           00724                         NOP
+                      00725 ; Counter is more or equal than max. value
+0174   1503           00726                         BSF     STATUS,Z
+0175   3400           00727                         RETLW   0                       ;
+0176                  00728 CC_Exit:
+0176   1103           00729                         BCF     STATUS,Z
+0177   3401           00730                         RETLW   1                       ;
+0178                  00731 Cmpr_notz1:
+0178   2971           00732                         GOTO    Cmpr_notz
+                      00733 
+                      00734 ;--------------------------------------------------------------------
+0179                  00735 IntHandle:
+0179   018B           00736                         CLRF    INTCON
+017A   0009           00737                         RETFIE
+                      00738 
+                      00739 ;--------------------------------------------------------------------
+017B                  00740 CriticalError:
+017B   0064           00741                         CLRWDT
+017C   2181           00742                         CALL    AmberLED_On
+017D   2189           00743                         CALL    Delay100ms
+017E   2185           00744                         CALL    AmberLED_Off
+017F   2189           00745                         CALL    Delay100ms
+0180   297B           00746                         GOTO    CriticalError
+                      00747 
+                      00748 ;--------------------------------------------------------------------
+0181                  00749 AmberLED_On:
+0181   14A0           00750                         BSF     RAM_GPIO,_AmberLED
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE 17
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0182   0820           00751                         MOVF    RAM_GPIO,w
+0183   0085           00752                         MOVWF   GPIO
+0184   0008           00753                         RETURN
+                      00754 ;--------------------------------------------------------------------
+0185                  00755 AmberLED_Off:
+0185   10A0           00756                         BCF     RAM_GPIO,_AmberLED
+0186   0820           00757                         MOVF    RAM_GPIO,w
+0187   0085           00758                         MOVWF   GPIO
+0188   0008           00759                         RETURN
+                      00760 
+                      00761 ;--------------------------------------------------------------------
+0189                  00762 Delay100ms:
+0189   2193           00763                         CALL    Delay10ms
+018A   2193           00764                         CALL    Delay10ms
+018B   2193           00765                         CALL    Delay10ms
+018C   2193           00766                         CALL    Delay10ms
+018D   2193           00767                         CALL    Delay10ms
+                      00768 
+018E   2193           00769                         CALL    Delay10ms
+018F   2193           00770                         CALL    Delay10ms
+0190   2193           00771                         CALL    Delay10ms
+0191   2193           00772                         CALL    Delay10ms
+0192   2993           00773                         GOTO    Delay10ms
+                      00774 #if CLOCK==D'4000000'
+                      00775 ; 10000 =83*120+36+2+2
+0193                  00776 Delay10ms:
+0193   3053           00777                         MOVLW   D'83'
+0194   00B1           00778                         MOVWF   DelayVal01
+0195                  00779 Delay10ms01:
+0195   300B           00780                         MOVLW   D'11'
+0196   00B2           00781                         MOVWF   DelayVal02
+0197                  00782 Delay10ms02:
+0197   2998           00783                         GOTO    $+1
+0198   2999           00784                         GOTO    $+1
+0199   299A           00785                         GOTO    $+1
+019A   0064           00786                         CLRWDT
+019B   0BB2           00787                         DECFSZ  DelayVal02,f
+019C   2997           00788                         GOTO    Delay10ms02
+019D   0000           00789                         NOP
+019E   299F           00790                         GOTO    $+1
+019F   29A0           00791                         GOTO    $+1
+01A0   0BB1           00792                         DECFSZ  DelayVal01,f
+01A1   2995           00793                         GOTO    Delay10ms01
+                      00794 ; 36
+01A2   3008           00795                         MOVLW   D'8'
+01A3   00B2           00796                         MOVWF   DelayVal02
+01A4                  00797 Delay10ms03:
+01A4   0064           00798                         CLRWDT
+01A5   0BB2           00799                         DECFSZ  DelayVal02,f
+01A6   29A4           00800                         GOTO    Delay10ms03
+01A7   0000           00801                         NOP
+01A8   29A9           00802                         GOTO    $+1
+01A9   0008           00803                         RETURN
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE 18
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00804 #else
+                      00805         ERROR   "Unsupported clock value
+                      00806 #endif
+                      00807 
+                      00808 ;--------------------------------------------------------------------
+                      00809 #include                "rs232sw.asm"
+                      00001 ; SAMPLE
+                      00002 ; Software communication Routines:
+                      00003 ; 2003-0513
+                      00004 
+                      00005 ; InitSerial
+                      00006 ; T_GetByteFromTerm
+                      00007 ; T_GetChar
+                      00008 ; T_SendChar
+                      00009 
+                      00010 ; used RAM locations
+                      00011 #if 0
+                      00012 TempChar                EQU     BASERAM+0x01
+                      00013 RX_TempChar             EQU     BASERAM+0x02
+                      00014 temp                    EQU     BASERAM+0x03
+                      00015 TimeoutG                EQU     BASERAM+0x04
+                      00016 TimeoutH                EQU     BASERAM+0x05
+                      00017 TimeoutL                EQU     BASERAM+0x06
+                      00018 #endif
+                      00019 ;--------------------------------------------------------------------
+                      00020 ; For communication routines
+                      00021 
+                      00022 #define                 PARITY  0
+                      00023 
+                      00024 #define                 RX_PORT         GPIO
+                      00025 #define                 _RX_BIT         _TRX
+                      00026 #define                 TX_PORT         GPIO
+                      00027 #define                 TX_PORT_MEM     RAM_GPIO
+                      00028 #define                 _TX_BIT         _TTX
+                      00029 
+                      00030 ; 0 is for MAX232
+                      00031 #define                 T_TX_INVERTED   0
+                      00032 #define                 T_RX_INVERTED   0
+                      00033 
+                      00034 ;--------------------------------------------------------------------
+                      00035 ; Get current byte from terminal
+                      00036 ; Z=1 if timeout
+  0000CC80            00037 _Timeout                EQU     0xCC80  ; about 20sec @ 4MHz resonator
+  00000012            00038 _TimeoutG               EQU     0x12    ;
+01AA                  00039 GetByteFromTerm:
+                      00040 ; Set timeout value
+01AA   3012           00041                         MOVLW   _TimeoutG
+01AB   00A4           00042                         MOVWF   TimeoutG
+01AC   30CC           00043                         MOVLW   HIGH    _Timeout
+01AD   00A5           00044                         MOVWF   TimeoutH
+01AE   3080           00045                         MOVLW   LOW     _Timeout
+01AF   00A6           00046                         MOVWF   TimeoutL
+01B0                  00047 GetByteFromME01:
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE 19
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01B0   21C9           00048                         CALL    CheckRX_Status
+01B1   1903           00049                         BTFSC   STATUS,Z
+01B2   29B4           00050                         GOTO    GetByteFromME02 ; still no data from the phone
+01B3   29C6           00051                         GOTO    GetByteFromME03
+01B4                  00052 GetByteFromME02:
+                      00053 ; Check timeout
+01B4   03A6           00054                         DECF    TimeoutL,f
+01B5   30FF           00055                         MOVLW   0xFF
+01B6   0226           00056                         SUBWF   TimeoutL,w
+01B7   1D03           00057                         BTFSS   STATUS,Z
+01B8   29B0           00058                         GOTO    GetByteFromME01 ; continue waiting
+01B9   03A5           00059                         DECF    TimeoutH,f
+01BA   30FF           00060                         MOVLW   0xFF
+01BB   0225           00061                         SUBWF   TimeoutH,w
+01BC   1D03           00062                         BTFSS   STATUS,Z
+01BD   29B0           00063                         GOTO    GetByteFromME01 ; continue waiting
+01BE   03A4           00064                         DECF    TimeoutG,f
+01BF   30FF           00065                         MOVLW   0xFF
+01C0   0224           00066                         SUBWF   TimeoutG,w
+01C1   1D03           00067                         BTFSS   STATUS,Z
+01C2   29B0           00068                         GOTO    GetByteFromME01 ; continue waiting
+                      00069 ; timeout expired
+01C3   3000           00070                         MOVLW   0x00
+01C4   1503           00071                         BSF     STATUS,Z
+01C5   29C8           00072                         GOTO    GetByteFromMEFin
+01C6                  00073 GetByteFromME03:
+                      00074 ; get phone data
+01C6   29CF           00075                         GOTO    T_GetChar_
+01C7                  00076 GetChar_Ret:
+01C7   1103           00077                         BCF     STATUS,Z
+                      00078 ;                       GOTO    GetByteFromMEFin
+01C8                  00079 GetByteFromMEFin:
+01C8   0008           00080                         RETURN
+                      00081 
+                      00082 ;--------------------------------------------------------------------
+01C9                  00083 CheckRX_Status:
+                      00084 ; Zero flag is SET when data is NOT ready
+                      00085 ; software implementation
+                      00086 ; checks presense of START pulse in this case
+01C9   1503           00087                         BSF     STATUS,Z
+01CA   1D05           00088                         BTFSS   RX_PORT,_RX_BIT
+01CB   1103           00089                         BCF     STATUS,Z
+01CC   0008           00090                         RETURN
+                      00091 
+                      00092 ;--------------------------------------------------------------------
+                      00093 ; Controller to PC terminal communications
+                      00094 ; get character from serial port
+                      00095 ; 
+01CD                  00096 T_GetChar:
+                      00097 ; software implemented communication routines
+                      00098 ; Wait for start pulse
+                      00099 ; check RX line
+01CD                  00100 T_SW_GetCharW_:
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE 20
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00101 #if T_RX_INVERTED
+                      00102                         BTFSS   RX_PORT,_RX_BIT
+                      00103 #else
+01CD   1905           00104                         BTFSC   RX_PORT,_RX_BIT
+                      00105 #endif
+01CE   29CD           00106                         GOTO    T_SW_GetCharW_
+01CF                  00107 T_GetChar_:
+                      00108 #if PARITY
+                      00109                         BSF     Flag,_Parity
+                      00110 #endif
+01CF   01A2           00111                         CLRF    RX_TempChar
+01D0   21F0           00112                         CALL    RS232_Delay
+                      00113 ; check RX line
+                      00114 #if T_RX_INVERTED
+                      00115                         BTFSS   RX_PORT,_RX_BIT
+                      00116 #else
+01D1   1905           00117                         BTFSC   RX_PORT,_RX_BIT
+                      00118 #endif
+01D2   29EE           00119                         GOTO    T_RX_Error_
+01D3   21FA           00120                         CALL    RS232_Delay2R
+                      00121 ; Get 8 bits
+                      00122 ; 0
+                      00123 #if T_RX_INVERTED
+                      00124                         BTFSS   RX_PORT,_RX_BIT
+                      00125 #else
+01D4   1905           00126                         BTFSC   RX_PORT,_RX_BIT
+                      00127 #endif
+01D5   1422           00128                         BSF     RX_TempChar,0
+01D6   21FA           00129                         CALL    RS232_Delay2R
+                      00130 ; 1
+                      00131 #if T_RX_INVERTED
+                      00132                         BTFSS   RX_PORT,_RX_BIT
+                      00133 #else
+01D7   1905           00134                         BTFSC   RX_PORT,_RX_BIT
+                      00135 #endif
+01D8   14A2           00136                         BSF     RX_TempChar,1
+01D9   21FA           00137                         CALL    RS232_Delay2R
+                      00138 ; 2
+                      00139 #if T_RX_INVERTED
+                      00140                         BTFSS   RX_PORT,_RX_BIT
+                      00141 #else
+01DA   1905           00142                         BTFSC   RX_PORT,_RX_BIT
+                      00143 #endif
+01DB   1522           00144                         BSF     RX_TempChar,2
+01DC   21FA           00145                         CALL    RS232_Delay2R
+                      00146 ; 3
+                      00147 #if T_RX_INVERTED
+                      00148                         BTFSS   RX_PORT,_RX_BIT
+                      00149 #else
+01DD   1905           00150                         BTFSC   RX_PORT,_RX_BIT
+                      00151 #endif
+01DE   15A2           00152                         BSF     RX_TempChar,3
+01DF   21FA           00153                         CALL    RS232_Delay2R
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE 21
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00154 ; 4
+                      00155 #if T_RX_INVERTED
+                      00156                         BTFSS   RX_PORT,_RX_BIT
+                      00157 #else
+01E0   1905           00158                         BTFSC   RX_PORT,_RX_BIT
+                      00159 #endif
+01E1   1622           00160                         BSF     RX_TempChar,4
+01E2   21FA           00161                         CALL    RS232_Delay2R
+                      00162 ; 5
+                      00163 #if T_RX_INVERTED
+                      00164                         BTFSS   RX_PORT,_RX_BIT
+                      00165 #else
+01E3   1905           00166                         BTFSC   RX_PORT,_RX_BIT
+                      00167 #endif
+01E4   16A2           00168                         BSF     RX_TempChar,5
+01E5   21FA           00169                         CALL    RS232_Delay2R
+                      00170 ; 6
+                      00171 #if T_RX_INVERTED
+                      00172                         BTFSS   RX_PORT,_RX_BIT
+                      00173 #else
+01E6   1905           00174                         BTFSC   RX_PORT,_RX_BIT
+                      00175 #endif
+01E7   1722           00176                         BSF     RX_TempChar,6
+01E8   21FA           00177                         CALL    RS232_Delay2R
+                      00178 ; 7
+                      00179 #if T_RX_INVERTED
+                      00180                         BTFSS   RX_PORT,_RX_BIT
+                      00181 #else
+01E9   1905           00182                         BTFSC   RX_PORT,_RX_BIT
+                      00183 #endif
+01EA   17A2           00184                         BSF     RX_TempChar,7
+01EB   21FA           00185                         CALL    RS232_Delay2R
+                      00186 
+                      00187 #if PARITY
+                      00188 #if T_RX_INVERTED
+                      00189                         BTFSS   RX_PORT,_RX_BIT
+                      00190 #else
+                      00191                         BTFSC   RX_PORT,_RX_BIT
+                      00192 #endif
+                      00193                         BCF     Flag,_Parity
+                      00194                         CALL    RS232_Delay2R
+                      00195 #endif
+                      00196 ; Check Stop bit - should be always 1
+                      00197 #if T_RX_INVERTED
+                      00198                         BTFSC   RX_PORT,_RX_BIT
+                      00199 #else
+01EC   1D05           00200                         BTFSS   RX_PORT,_RX_BIT
+                      00201 #endif
+01ED   29EE           00202                         GOTO    T_RX_Error_
+                      00203 
+                      00204 #if PARITY
+                      00205 ; calculate parity bit
+                      00206                         MOVF    RX_TempChar,w
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE 22
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00207                         MOVWF   temp
+                      00208                         SWAPF   temp,w
+                      00209                         XORWF   temp,f
+                      00210 
+                      00211                         MOVF    temp,w
+                      00212                         RRF     temp,f
+                      00213                         RRF     temp,f
+                      00214                         XORWF   temp,f
+                      00215 
+                      00216                         MOVF    temp,w
+                      00217                         RRF     temp,f
+                      00218                         XORWF   temp,f
+                      00219 
+                      00220 ; check parity validity
+                      00221                         MOVF    temp,w
+                      00222                         XORWF   Flag,w
+                      00223                         ANDLW   0x01
+                      00224                         BTFSS   STATUS,Z
+                      00225                         GOTO    T_RX_Error_
+                      00226 ; do nothing
+                      00227 #endif
+01EE                  00228 T_RX_Error_:
+01EE   0822           00229                         MOVF    RX_TempChar,w
+01EF   0008           00230                         RETURN
+                      00231 
+                      00232 ;--------------------------------------------------------------------
+01F0                  00233 RS232_Delay:    ; h-6 commands here (incl. CALL)
+                      00234 #if CLOCK==D'9216000'
+                      00235 ; half period == 120 commands
+                      00236                         MOVLW   .10
+                      00237                         MOVWF   temp
+                      00238 RS232_Delay01:
+                      00239                         GOTO    $+1     ; 2
+                      00240                         GOTO    $+1     ; 2
+                      00241                         GOTO    $+1     ; 2
+                      00242                         NOP             ; 1
+                      00243                         DECFSZ  temp,f  ; 3
+                      00244                         GOTO    RS232_Delay01   ;
+                      00245                         NOP             ;
+                      00246 
+                      00247                         GOTO    $+1
+                      00248                         GOTO    $+1
+                      00249 
+                      00250                         GOTO    $+1
+                      00251                         GOTO    $+1
+                      00252 #else
+                      00253 #if CLOCK==D'4000000'
+                      00254 ; half period ~= 52 commands
+01F0   3004           00255                         MOVLW   .4
+01F1   00A3           00256                         MOVWF   temp
+01F2                  00257 RS232_Delay01:
+01F2   29F3           00258                         GOTO    $+1     ; 2
+01F3   29F4           00259                         GOTO    $+1     ; 2
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE 23
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01F4   29F5           00260                         GOTO    $+1     ; 2
+01F5   0000           00261                         NOP             ; 1
+01F6   0BA3           00262                         DECFSZ  temp,f  ; 3
+01F7   29F2           00263                         GOTO    RS232_Delay01   ;
+01F8   0000           00264                         NOP             ;
+                      00265 #else
+                      00266         Error "Different Clock Speed"
+                      00267 #endif
+                      00268 #endif
+01F9   0008           00269                         RETURN
+                      00270 
+                      00271 ;--------------------------------------------------------------------
+01FA                  00272 RS232_Delay2R:
+01FA   29FB           00273                         GOTO    $+1
+01FB   29FC           00274                         GOTO    $+1
+01FC   29FD           00275                         GOTO    $+1
+01FD   29FE           00276                         GOTO    RS232_Delay2
+                      00277 ;--------------------------------------------------------------------
+01FE                  00278 RS232_Delay2T:
+01FE                  00279 RS232_Delay2:           ; p-10 commands here
+                      00280 ; delay full period of required frequency
+                      00281 ; for 9.216MHz resonator and 9600 bits/sec
+                      00282 ; 1 command=.434027778 mks
+                      00283 ; Period T=1000000/9600=104.166mks or 240 commands
+                      00284 #if CLOCK==D'9216000'
+                      00285 ; period == 240 commands
+                      00286                         MOVLW   .22
+                      00287                         MOVWF   temp
+                      00288 RS232_Delay2_01:
+                      00289                         GOTO    $+1     ; 2
+                      00290                         GOTO    $+1     ; 2
+                      00291                         GOTO    $+1     ; 2
+                      00292                         NOP             ; 1
+                      00293                         DECFSZ  temp,f  ; 3
+                      00294                         GOTO    RS232_Delay2_01 ;
+                      00295                         NOP             ;
+                      00296 
+                      00297                         GOTO    $+1
+                      00298                         GOTO    $+1
+                      00299 #else
+                      00300 #if CLOCK==D'4000000'
+                      00301 ; period == 102 commands
+01FE   3008           00302                         MOVLW   .8
+01FF   00A3           00303                         MOVWF   temp
+0200                  00304 RS232_Delay2_01:
+0200   2A01           00305                         GOTO    $+1     ; 2
+0201   2A02           00306                         GOTO    $+1     ; 2
+0202   2A03           00307                         GOTO    $+1     ; 2
+0203   0000           00308                         NOP             ; 1
+0204   0BA3           00309                         DECFSZ  temp,f  ; 3
+0205   2A00           00310                         GOTO    RS232_Delay2_01 ;
+0206   0000           00311                         NOP             ;
+                      00312 
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE 24
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0207   2A08           00313                         GOTO    $+1
+0208   2A09           00314                         GOTO    $+1
+0209   2A0A           00315                         GOTO    $+1
+                      00316 #else
+                      00317         Error "Different Clock Speed"
+                      00318 #endif
+                      00319 #endif
+020A   0008           00320                         RETURN
+                      00321 
+                      00322 
+                      00323 ; Controller to PC terminal communications
+                      00324 ; _TTX pin on PORTB
+                      00325 ;--------------------------------------------------------------------
+                      00326 ; send char to serial port
+020B                  00327 T_SendChar:
+                      00328 ; software implemented serial communications
+                      00329 
+020B   00A1           00330                         MOVWF   TempChar        ; remember value
+                      00331 ; assume that TX is 1 initially
+                      00332 
+                      00333 #if PARITY
+                      00334 ; Calculate parity bit (if needed)
+                      00335                         BCF     Flag,_Parity
+                      00336                         MOVWF   temp
+                      00337                         SWAPF   temp,w
+                      00338                         XORWF   temp,f
+                      00339 
+                      00340                         MOVF    temp,w
+                      00341                         RRF     temp,f
+                      00342                         RRF     temp,f
+                      00343                         XORWF   temp,f
+                      00344 
+                      00345                         MOVF    temp,w
+                      00346                         RRF     temp,f
+                      00347                         XORWF   temp,f
+                      00348                         BTFSS   temp,0
+                      00349                         BSF     Flag,_Parity    ; set parity bit
+                      00350 #endif
+                      00351 ; Send 'Start' bit
+020C   3900           00352                         ANDLW   0x00
+020D   222E           00353                         CALL    T_TX_Out_
+                      00354 
+020E   3001           00355                         MOVLW   0x01
+020F   0521           00356                         ANDWF   TempChar,w
+0210   222E           00357                         CALL    T_TX_Out_
+0211   3002           00358                         MOVLW   0x02
+0212   0521           00359                         ANDWF   TempChar,w
+0213   222E           00360                         CALL    T_TX_Out_
+0214   3004           00361                         MOVLW   0x04
+0215   0521           00362                         ANDWF   TempChar,w
+0216   222E           00363                         CALL    T_TX_Out_
+0217   3008           00364                         MOVLW   0x08
+0218   0521           00365                         ANDWF   TempChar,w
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE 25
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0219   222E           00366                         CALL    T_TX_Out_
+021A   3010           00367                         MOVLW   0x10
+021B   0521           00368                         ANDWF   TempChar,w
+021C   222E           00369                         CALL    T_TX_Out_
+021D   3020           00370                         MOVLW   0x20
+021E   0521           00371                         ANDWF   TempChar,w
+021F   222E           00372                         CALL    T_TX_Out_
+0220   3040           00373                         MOVLW   0x40
+0221   0521           00374                         ANDWF   TempChar,w
+0222   222E           00375                         CALL    T_TX_Out_
+0223   3080           00376                         MOVLW   0x80
+0224   0521           00377                         ANDWF   TempChar,w
+0225   222E           00378                         CALL    T_TX_Out_
+                      00379 #if PARITY
+                      00380 ; send PARITY bit
+                      00381                         MOVLW   (1<<_Parity)    ; just test bit
+                      00382                         ANDWF   Flag,w
+                      00383                         CALL    T_TX_Out_
+                      00384 #endif
+                      00385 ; Send 'Stop' bit
+0226   3001           00386                         MOVLW   0x01
+0227   1103           00387                         BCF     STATUS,Z
+0228   222E           00388                         CALL    T_TX_Out_
+                      00389 ; to avoid false alarms when send several chars in sequence
+0229   3001           00390                         MOVLW   0x01
+022A   1103           00391                         BCF     STATUS,Z
+022B   222E           00392                         CALL    T_TX_Out_
+                      00393 ; set TX back to 1
+022C   0821           00394                         MOVF    TempChar,w
+022D   0008           00395                         RETURN
+                      00396 
+                      00397 ;--------------------------------------------------------------------
+022E                  00398 T_TX_Out_:
+022E   1020           00399                         BCF     TX_PORT_MEM,_TX_BIT
+                      00400 #if T_TX_INVERTED
+                      00401                         BTFSC   STATUS,Z                ; *
+                      00402 #else
+022F   1D03           00403                         BTFSS   STATUS,Z                ; *
+                      00404 #endif
+0230   1420           00405                         BSF     TX_PORT_MEM,_TX_BIT
+0231   0820           00406                         MOVF    TX_PORT_MEM,w
+0232   0085           00407                         MOVWF   TX_PORT
+0233   0000           00408                         NOP
+0234   29FE           00409                         GOTO    RS232_Delay2T
+                      00410 
+                      00411 ;--------------------------------------------------------------------
+0235                  00412 InitSerial:
+                      00413 #if T_TX_INVERTED
+                      00414                         MOVLW   (1<<_TX1)^0xFF
+                      00415                         ANDWF   TX_PORT_MEM,f
+                      00416 #else
+0235   3001           00417                         MOVLW   1<<_TTX
+0236   04A0           00418                         IORWF   TX_PORT_MEM,f
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE 26
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00419 #endif
+0237   0085           00420                         MOVWF   TX_PORT
+0238   0008           00421                         RETURN
+                      00422 
+                      00810 
+                      00811 ;--------------------------------------------------------------------
+0239                  00812 PowerOnInit:
+                      00813 #if PIC12F629
+0239   3000           00814                         MOVLW   0x00
+023A   00A0           00815                         MOVWF   RAM_GPIO
+023B   0085           00816                         MOVWF   GPIO
+                      00817 
+                      00818 ; Set Bank 1 (80h -ffh)
+023C   1683           00819                         BSF     STATUS,RP0
+                      00820 
+023D   300C           00821                         MOVLW   _Init_GPIO
+023E   0085           00822                         MOVWF   GPIO    ;TRISIO         ; Set data direction for GPIO
+023F   1283           00823                         BCF     STATUS,RP0
+                      00824 ; set interrupt values
+0240   138B           00825                         BCF     INTCON,GIE
+0241   0064           00826                         CLRWDT
+0242   1683           00827                         BSF     STATUS,RP0
+0243   309F           00828                         MOVLW   (1<<NOT_GPPU)|(1<<PSA)|(1<<PS2)|(1<<PS1)|(1<<PS0)|(1<<T0SE)
+0244   0081           00829                         MOVWF   OPTION_REG & 0x7F       ; OPTION_REG
+0245   1283           00830                         BCF     STATUS,RP0
+0246   0008           00831                         RETURN
+                      00832 #endif
+                      00833 
+                      00834 ;--------------------------------------------------------------------
+                      00835                         END
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE 27
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+ADIE                              00000006
+ADIF                              00000006
+AmberLED_Off                      00000185
+AmberLED_On                       00000181
+BANDGAP                           0000D1FF
+BASERAM                           00000020
+BG0                               D'12'
+BG1                               D'13'
+BitCounter                        00000034
+BitMask                           00000033
+C                                 00000000
+CAL0                              00000002
+CAL1                              00000003
+CAL2                              00000004
+CAL3                              00000005
+CAL4                              00000006
+CAL5                              00000007
+CC_Exit                           00000176
+CINV                              00000004
+CIS                               00000003
+CLOCK                             D'4000000'
+CM0                               00000000
+CM1                               00000001
+CM2                               00000002
+CMCON                             00000019
+CMIE                              00000003
+CMIF                              00000003
+COUT                              00000006
+CheckRX_Status                    000001C9
+ClearElapsedTime                  00000147
+Cmpr_notz                         00000171
+Cmpr_notz1                        00000178
+CodeBuffer                        00000035
+CodeBufferEnd                     00000037
+CountHighLevel                    00000032
+CountHighLevel0                   00000035
+CountHighLevel0a                  0000002D
+CountHighLevel1                   00000038
+CountHighLevel2                   0000003C
+CountLowLevel                     00000046
+CountLowLevel0                    00000049
+CountLowLevel0a                   00000041
+CountLowLevel1                    0000004C
+CountLowLevel2                    00000053
+CounterCheck                      0000016A
+CriticalError                     0000017B
+DC                                00000001
+DEBUG                             0
+DISPLAY_RAW_CODES                 0
+Delay100ms                        00000189
+Delay10ms                         00000193
+Delay10ms01                       00000195
+Delay10ms02                       00000197
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE 28
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+Delay10ms03                       000001A4
+DelayVal01                        00000031
+DelayVal02                        00000032
+EEADR                             0000009B
+EECON1                            0000009C
+EECON2                            0000009D
+EEDATA                            0000009A
+EEIE                              00000007
+EEIF                              00000007
+ElapsedTimeG                      0000002A
+ElapsedTimeH                      0000002B
+ElapsedTimeL                      0000002C
+F                                 00000001
+FSR                               00000004
+FinishedErrorState                00000105
+FinishedState                     00000104
+Flag                              00000027
+GIE                               00000007
+GPIE                              00000003
+GPIF                              00000000
+GPIO                              00000005
+GetByteFromME01                   000001B0
+GetByteFromME02                   000001B4
+GetByteFromME03                   000001C6
+GetByteFromMEFin                  000001C8
+GetByteFromTerm                   000001AA
+GetChar_Ret                       000001C7
+GetIR_DataRetNoData               0000010A
+GetRawIR_Data                     00000019
+GetRawIR_DataFin                  00000028
+IE0                               0000014E
+INDF                              00000000
+INTCON                            0000000B
+INTE                              00000004
+INTEDG                            00000006
+INTF                              00000001
+IOC                               00000096
+IOCB                              00000096
+IRP                               00000007
+IR_DataBuffer                     00000039
+IR_DataBufferEnd                  0000005F
+IR_KeyCode                        0000002D
+IR_LengthCounterH                 00000028
+IR_LengthCounterL                 00000029
+IncElapsedTime                    0000014B
+IncElapsedTimeRet                 00000150
+InitSerial                        00000235
+InitState                         0000006B
+InitState01                       0000006D
+IntHandle                         00000179
+LED_DEBUG                         1
+MainCycle                         00000007
+MainCycle01                       00000018
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE 29
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+MainCycle02                       00000018
+NOT_BOD                           00000000
+NOT_GPPU                          00000007
+NOT_PD                            00000003
+NOT_POR                           00000001
+NOT_T1SYNC                        00000002
+NOT_TO                            00000004
+OPTION_REG                        00000081
+OSCCAL                            00000090
+Offset                            00000030
+PARITY                            0
+PCL                               00000002
+PCLATH                            0000000A
+PCON                              0000008E
+PEIE                              00000006
+PERCENT_TOLERANCE                 D'35'
+PIC12F629                         1
+PIE1                              0000008C
+PIR1                              0000000C
+PS0                               00000000
+PS1                               00000001
+PS2                               00000002
+PSA                               00000003
+PowerOnInit                       00000239
+PrepareForNextBit                 000000BD
+PrintIR_DataBuffer                0000010E
+PrintIR_DataBuffer01              00000112
+ProcessCurrentBit03f              000000C8
+ProcessCurrentBit03s              000000C0
+ProcessCurrentBitState            000000A8
+ProcessCurrentBitState01nz        000000B0
+ProcessCurrentBitState02nz        000000B8
+ProcessCurrentBitState03nz        000000DF
+ProcessCurrentBitState04nz        000000E7
+ProcessCurrentBitState99          000000EF
+ProcessCurrentBitState99nz        000000F5
+ProcessCurrentBitState99nz1       000000FD
+ProcessCurrentBitStateNoDet       00000103
+ProcessCurrentBitStateNot0        000000D9
+ProcessCurrentBitStateNot1        000000EC
+ProcessCurrentBitStateNotP        00000100
+ProcessCurrentBitStateRet         00000103
+ProcessIR_Data                    00000058
+ProcessIR_DataError               00000108
+ProcessState                      0000002F
+ProcessTable                      00000065
+ProcessTableEnd                   0000006B
+RAM_GPIO                          00000020
+RD                                00000000
+RP0                               00000005
+RP1                               00000006
+RS232_Delay                       000001F0
+RS232_Delay01                     000001F2
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE 30
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+RS232_Delay2                      000001FE
+RS232_Delay2R                     000001FA
+RS232_Delay2T                     000001FE
+RS232_Delay2_01                   00000200
+RX_CharsCount                     0000002E
+RX_PORT                           GPIO
+RX_TempChar                       00000022
+ReturnCode                        00000038
+STATUS                            00000003
+SaveIR_DataToBuffer               00000129
+SaveIR_DataToBuffer01             0000012E
+SaveIR_DataToBufferFin            0000013F
+SaveIR_DataToBufferInit           0000011A
+SaveIR_DataToBufferInit01         0000011C
+SaveIR_DataToBufferRet            0000013F
+SetWaitIR_Timeout                 00000140
+Skip00                            000000CB
+Skip01                            000000D8
+SkipCounter                       00000038
+Start                             00000005
+T0CS                              00000005
+T0IE                              00000005
+T0IF                              00000002
+T0SE                              00000004
+T1CKPS0                           00000004
+T1CKPS1                           00000005
+T1CON                             00000010
+T1IE                              00000000
+T1IF                              00000000
+T1OSCEN                           00000003
+TE_Exit                           00000168
+TMR0                              00000001
+TMR1CS                            00000001
+TMR1GE                            00000006
+TMR1H                             0000000F
+TMR1IE                            00000000
+TMR1IF                            00000000
+TMR1L                             0000000E
+TMR1ON                            00000000
+TRISIO                            00000085
+TX_PORT                           GPIO
+TX_PORT_MEM                       RAM_GPIO
+T_GetChar                         000001CD
+T_GetChar_                        000001CF
+T_RX_Error_                       000001EE
+T_RX_INVERTED                     0
+T_SW_GetCharW_                    000001CD
+T_SendChar                        0000020B
+T_TX_INVERTED                     0
+T_TX_Out_                         0000022E
+TempChar                          00000021
+Timeout                           00000166
+TimeoutCheck                      00000151
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE 31
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+TimeoutCheckNZ_G                  00000160
+TimeoutCheckNZ_H                  00000162
+TimeoutG                          00000024
+TimeoutH                          00000025
+TimeoutL                          00000026
+VR0                               00000000
+VR1                               00000001
+VR2                               00000002
+VR3                               00000003
+VRCON                             00000099
+VREN                              00000007
+VRR                               00000005
+W                                 00000000
+WPU                               00000095
+WR                                00000001
+WREN                              00000002
+WRERR                             00000003
+WaitEndOfLowPulse                 0000004F
+WaitFirstPulse                    0000001F
+WaitStartPauseState               0000008C
+WaitStartPauseState01nz           00000094
+WaitStartPauseState02nz           0000009C
+WaitStartPauseStateNotDet         000000A7
+WaitStartPauseStateRet            000000A7
+WaitStartState                    00000076
+WaitStartState01nz                0000007E
+WaitStartState02nz                00000086
+WaitStartStateNotDet              0000008B
+WaitStartStateRet                 0000008B
+Z                                 00000002
+_AmberLED                         00000001
+_BODEN_OFF                        00003FBF
+_BODEN_ON                         00003FFF
+_CPD_OFF                          00003FFF
+_CPD_ON                           00003EFF
+_CP_OFF                           00003FFF
+_CP_ON                            00003F7F
+_CodeLengthInBits                 D'20'
+_CycleTime                        0000001E
+_EC_OSC                           00003FFB
+_EXTRC_OSC_CLKOUT                 00003FFF
+_EXTRC_OSC_NOCLKOUT               00003FFE
+_FinishedErrorState               00000005
+_FinishedState                    00000004
+_GP4                              00000004
+_GP5                              00000005
+_HS_OSC                           00003FFA
+_HighCountValue                   000001E7
+_INTRC_OSC_CLKOUT                 00003FFD
+_INTRC_OSC_NOCLKOUT               00003FFC
+_IR_Data                          00000003
+_IR_DataBufferLength              00000026
+_InitState                        00000000
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE 32
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+_Init_GPIO                        0000000C
+_LP_OSC                           00003FF8
+_LowLevel                         00000000
+_MCLRE_OFF                        00003FDF
+_MCLRE_ON                         00003FFF
+_OneBitPauseLengthMax             00000044
+_OneBitPauseLengthMin             00000021
+_PWRTE_OFF                        00003FFF
+_PWRTE_ON                         00003FEF
+_ProcessCurrentBitState           00000003
+_ProcessIR_DataError              00000000
+_RX_BIT                           _TRX
+_StartPauseLengthMax              000000BF
+_StartPauseLengthMin              0000005C
+_StartPulseLengthMax              000000D3
+_StartPulseLengthMin              00000066
+_SyncPulseLengthMax               00000021
+_SyncPulseLengthMin               00000010
+_TRX                              00000002
+_TTX                              00000000
+_TX_BIT                           _TTX
+_Timeout                          0000CC80
+_TimeoutG                         00000012
+_WDT_OFF                          00003FF7
+_WDT_ON                           00003FFF
+_WaitIR_Timeout                   000007D0
+_WaitIR_TimeoutG                  00000000
+_WaitStartPauseState              00000002
+_WaitStartState                   00000001
+_XT_OSC                           00003FF9
+_ZeroBitPauseLengthMax            00000011
+_ZeroBitPauseLengthMin            00000008
+__12F629                          00000001
+temp                              00000023
+
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+0000 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0040 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0080 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+00C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0100 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0140 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0180 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+01C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+MPASM 03.20.02 Released       AIRCOND.ASM   6-7-2004  1:03:50         PAGE 33
+PROJECT
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+
+0200 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0240 : XXXXXXX--------- ---------------- ---------------- ----------------
+2000 : -------X-------- ---------------- ---------------- ----------------
+
+All other memory blocks unused.
+
+Program Memory Words Used:   583
+Program Memory Words Free:   441
+
+
+Errors   :     0
+Warnings :     0 reported,     0 suppressed
+Messages :     0 reported,     0 suppressed
+
+

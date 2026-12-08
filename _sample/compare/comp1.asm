@@ -1,0 +1,7 @@
+		MOVLW	D'10'	; NN
+		SUBWF	AA,w
+		BTFSS	STATUS,C
+		GOTO	A01	; AA<NN
+; AA>=NN
+		NOP	
+A01:

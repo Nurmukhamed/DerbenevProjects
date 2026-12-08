@@ -1,0 +1,873 @@
+; Date: 16-Sep-1999 Rev. A
+;------------------- Project 'PIC 16F877 test' -------
+;
+; F=4MHz
+; 1 command=1 mks or 2.0 mks
+#define _SPBRG_Value	.25	; for 2404 baud rate @ 4MHz OSC (low speed mode)
+
+#include <16F877.inc>        ; processor specific variable definitions
+	 __CONFIG   _CP_OFF & _WDT_OFF & _BODEN_ON & _PWRTE_ON & _XT_OSC & _WRT_ENABLE_ON & _LVP_OFF & _DEBUG_OFF & _CPD_OFF
+		TITLE	"Project 'Panasonic PBX protocol analyzer'"
+		LIST P=16F877
+
+		INCLUDE	"Ram.asm"
+		INCLUDE	"Pins.asm"
+;		INCLUDE "Const.asm"
+
+CR		EQU	0dh
+LF		EQU	0Ah
+ESC		EQU	1Bh
+
+TRUE	equ	1
+FALSE	equ	0
+
+#define DEBUG	TRUE
+
+		ORG	0000h
+
+		clrf    PCLATH            ; ensure page bits are cleared
+		GOTO	Start		; 0000
+;--------------------------------------------------------------------
+Start:
+		CALL	PowerOnInit
+#if DEBUG
+;	MOVLW	0feh
+;	MOVWF	IR_LengthCounterL
+;	MOVLW	7fh
+;	MOVWF	IR_LengthCounterH
+;	CALL	CounterCheck
+	CALL	IR_Grab
+#endif
+		CALL	ClearAddress	; debug only
+		CALL	InitSerial
+
+		CALL	ButtonCheck
+		ANDLW	1
+		BTFSC	STATUS,Z
+		GOTO	NotPressed
+; pressed
+		CALL	MainMenu
+Start1:
+		CALL	ButtonCheck
+		ANDLW	1
+		BTFSC	STATUS,Z
+		GOTO	NotPressed
+; pressed
+		CALL	RedLEDon
+		GOTO	Start2
+NotPressed:
+		CALL	RedLEDoff
+Start2:
+;		CALL	IR_Grab
+		GOTO	Start1
+
+;--------------------------------------------------------------------
+IR_Grab:
+; Get current address from ext. memory
+		MOVLW	0
+		MOVWF	AddressH
+		MOVLW	.2
+		MOVWF	AddressL
+		CALL	UpdateAddress
+		CALL	ReadRAM_Data
+		MOVWF	IR_AddressL
+		CALL	IncAddress
+		CALL	ReadRAM_Data
+		MOVWF	IR_AddressH
+; waiting for the first IR pulse
+WaitFirstPulse:
+		BTFSS	PORTA,_IR_Data
+		GOTO	WaitFirstPulse
+; This is level 1
+; initialize counter
+		CLRF	IR_LengthCounterL
+		CLRF	IR_LengthCounterH
+CountHighLevel:
+; delay 20mks total
+; increment counter
+		INCFSZ	IR_LengthCounterL,f
+		GOTO	CountHighLevel1
+		INCF	IR_LengthCounterH,f
+CountHighLevel1:
+; check for maximum allowable value (7ffeh)
+_HighCountValue	EQU	7FFEh
+
+		CALL	CounterCheck	; 14 CLK
+		IORLW	0
+		BTFSS	STATUS,Z	; overflow if Z
+		GOTO	CountHighLevel2
+; Too long high-level pulse, wait until it ends
+WaitEndOfHighPulse:
+		BTFSC	PORTA,_IR_Data
+		GOTO	WaitEndOfHighPulse
+CountHighLevel2:
+; check if pulse is finished
+		BTFSC	PORTA,_IR_Data
+		GOTO	CountHighLevel3
+; got low level - high-level pulse is finished
+; write to ext RAM
+;$$$
+		GOTO	HighLevelRet
+CountHighLevel3:
+		GOTO	CountHighLevel
+HighLevelRet:
+
+		RETURN
+
+;--------------------------------------------------------------------
+; 14 clocks (including call)
+CounterCheck:
+; Compare higher bytes
+		MOVLW	HIGH _HighCountValue
+		SUBWF	IR_LengthCounterH,w		;
+		BTFSS	STATUS,Z
+		GOTO	Cmpr_notz1
+; Compare lower bytes
+		NOP
+		MOVLW	LOW _HighCountValue
+		SUBWF	IR_LengthCounterL,w		;
+Cmpr_notz:
+		BTFSS	STATUS,C		;
+		GOTO	TE_Exit
+		NOP
+; Counter is more or equal than max. value
+		RETLW	0			;
+TE_Exit:
+		RETLW	1			;
+Cmpr_notz1:
+		GOTO	Cmpr_notz
+
+;--------------------------------------------------------------------
+MainMenu:
+		BCF	Flag,_Exit
+
+; show main menu on a terminal
+
+		MOVLW	LOW MainMessage
+		MOVWF	MessageAddrL
+		MOVLW	HIGH MainMessage
+		MOVWF	MessageAddrH
+		CALL	DisplayMessage
+
+		CALL	GetChar
+		CALL	Selection
+
+		BTFSS	Flag,_Exit
+		GOTO	MainMenu
+
+		RETURN
+
+;--------------------------------------------------------------------
+DisplayMessage:
+		CLRF	CharCounter
+DisplayMessage1:
+		MOVF	CharCounter,w
+		CALL	GetMessageChar
+		IORLW	0
+		BTFSC	STATUS,Z
+		GOTO	DisplayMessageRet
+		CALL	SendChar
+		INCF	CharCounter,f
+		GOTO	DisplayMessage1
+DisplayMessageRet:
+		RETURN
+
+;--------------------------------------------------------------------
+; modes are:
+
+_SendDataToPC		EQU	'1'
+_ShowStatus		EQU	'2'
+_ResetPointer		EQU	'3'
+_ClearRAM		EQU	'4'
+_TestRAM		EQU	'5'
+_ExitFromTerminal	EQU	'6'
+
+Selection:
+		MOVWF	Select
+		SUBLW	_SendDataToPC
+		BTFSC	STATUS,Z
+		GOTO	SendDataToPC
+
+		MOVF	Select,w
+		SUBLW	_ShowStatus
+		BTFSC	STATUS,Z
+		GOTO	ShowStatus
+
+		MOVF	Select,w
+		SUBLW	_ResetPointer
+		BTFSC	STATUS,Z
+		GOTO	ResetPointer
+
+		MOVF	Select,w
+		SUBLW	_ClearRAM
+		BTFSC	STATUS,Z
+		GOTO	ClearRAM
+
+		MOVF	Select,w
+		SUBLW	_TestRAM
+		BTFSC	STATUS,Z
+		GOTO	TestRAM
+
+		MOVF	Select,w
+		SUBLW	_ExitFromTerminal
+		BTFSC	STATUS,Z
+		GOTO	ExitFromTerminal
+
+		RETURN
+
+;--------------------------------------------------------------------
+; get current character from table in program memory
+; in: W=offset
+GetMessageChar:
+		MOVWF	Offset
+		MOVF	MessageAddrL,w
+		ADDWF	Offset,f	
+		MOVF	MessageAddrH,w
+		BTFSC	STATUS,C
+		ADDLW	1
+		MOVWF	PCLATH
+		MOVF	Offset,w		
+		MOVWF	PCL			; load computed offset in PCL
+
+;--------------------------------------------------------------------
+MainMessage:
+		RETLW	CR
+		RETLW	LF
+
+		RETLW	'-'
+		RETLW	'-'
+		RETLW	'-'
+		RETLW	'-'
+		RETLW	' '
+		RETLW	'M'
+		RETLW	'a'
+		RETLW	'i'
+		RETLW	'n'
+		RETLW	' '
+		RETLW	'M'
+		RETLW	'e'
+		RETLW	'n'
+		RETLW	'u'
+		RETLW	' '
+		RETLW	'-'
+		RETLW	'-'
+		RETLW	'-'
+		RETLW	'-'
+		RETLW	CR
+		RETLW	LF
+;
+		RETLW	'1'
+		RETLW	' '
+		RETLW	'-'
+		RETLW	' '
+		RETLW	'S'
+		RETLW	'e'
+		RETLW	'n'
+		RETLW	'd'
+		RETLW	' '
+		RETLW	'D'
+		RETLW	'a'
+		RETLW	't'
+		RETLW	'a'
+		RETLW	' '
+		RETLW	't'
+		RETLW	'o'
+		RETLW	' '
+		RETLW	'P'
+		RETLW	'C'
+		RETLW	CR
+		RETLW	LF
+;
+		RETLW	'2'
+		RETLW	' '
+		RETLW	'-'
+		RETLW	' '
+		RETLW	'S'
+		RETLW	'h'
+		RETLW	'o'
+		RETLW	'w'
+		RETLW	' '
+		RETLW	'S'
+		RETLW	't'
+		RETLW	'a'
+		RETLW	't'
+		RETLW	'u'
+		RETLW	's'
+		RETLW	CR
+		RETLW	LF
+;
+		RETLW	'3'
+		RETLW	' '
+		RETLW	'-'
+		RETLW	' '
+		RETLW	'R'
+		RETLW	'e'
+		RETLW	's'
+		RETLW	'e'
+		RETLW	't'
+		RETLW	' '
+		RETLW	'P'
+		RETLW	'o'
+		RETLW	'i'
+		RETLW	'n'
+		RETLW	't'
+		RETLW	'e'
+		RETLW	'r'
+		RETLW	CR
+		RETLW	LF
+;
+		RETLW	'4'
+		RETLW	' '
+		RETLW	'-'
+		RETLW	' '
+		RETLW	'C'
+		RETLW	'l'
+		RETLW	'e'
+		RETLW	'a'
+		RETLW	'r'
+		RETLW	' '
+		RETLW	'R'
+		RETLW	'A'
+		RETLW	'M'
+		RETLW	CR
+		RETLW	LF
+;
+		RETLW	'5'
+		RETLW	' '
+		RETLW	'-'
+		RETLW	' '
+		RETLW	'T'
+		RETLW	'e'
+		RETLW	's'
+		RETLW	't'
+		RETLW	' '
+		RETLW	'R'
+		RETLW	'A'
+		RETLW	'M'
+		RETLW	' '
+		RETLW	'('
+		RETLW	'n'
+		RETLW	'o'
+		RETLW	'n'
+		RETLW	'-'
+		RETLW	'd'
+		RETLW	'e'
+		RETLW	's'
+		RETLW	't'
+		RETLW	'r'
+		RETLW	'u'
+		RETLW	'c'
+		RETLW	't'
+		RETLW	'i'
+		RETLW	'v'
+		RETLW	'e'
+		RETLW	CR
+		RETLW	LF
+;
+		RETLW	'6'
+		RETLW	' '
+		RETLW	'-'
+		RETLW	' '
+		RETLW	'E'
+		RETLW	'x'
+		RETLW	'i'
+		RETLW	't'
+		RETLW	' '
+		RETLW	'f'
+		RETLW	'r'
+		RETLW	'o'
+		RETLW	'm'
+		RETLW	' '
+		RETLW	't'
+		RETLW	'e'
+		RETLW	'r'
+		RETLW	'm'
+		RETLW	'i'
+		RETLW	'n'
+		RETLW	'a'
+		RETLW	'l'
+		RETLW	CR
+		RETLW	LF
+
+		RETLW	0
+
+;--------------------------------------------------------------------
+StatusMessage:
+		RETLW	'S'
+		RETLW	't'
+		RETLW	'a'
+		RETLW	't'
+		RETLW	'u'
+		RETLW	's'
+		RETLW	':'
+		RETLW	CR
+		RETLW	LF
+
+		RETLW	0
+
+;--------------------------------------------------------------------
+SendDataToPC_Message:
+		RETLW	'S'
+		RETLW	'e'
+		RETLW	'n'
+		RETLW	'd'
+		RETLW	' '
+		RETLW	'r'
+		RETLW	'a'
+		RETLW	'w'
+		RETLW	' '
+		RETLW	'd'
+		RETLW	'a'
+		RETLW	't'
+		RETLW	'a'
+		RETLW	'.'
+		RETLW	' '
+		RETLW	'P'
+		RETLW	'r'
+		RETLW	'e'
+		RETLW	's'
+		RETLW	's'
+		RETLW	' '
+		RETLW	'E'
+		RETLW	'S'
+		RETLW	'C'
+		RETLW	' '
+		RETLW	't'
+		RETLW	'o'
+		RETLW	' '
+		RETLW	'c'
+		RETLW	'a'
+		RETLW	'n'
+		RETLW	'c'
+		RETLW	'e'
+		RETLW	'l'
+		RETLW	' '
+		RETLW	'o'
+		RETLW	'r'
+		RETLW	CR
+		RETLW	LF
+		RETLW	'a'
+		RETLW	'n'
+		RETLW	'y'
+		RETLW	' '
+		RETLW	'o'
+		RETLW	't'
+		RETLW	'h'
+		RETLW	'e'
+		RETLW	'r'
+		RETLW	' '
+		RETLW	'k'
+		RETLW	'e'
+		RETLW	'y'
+		RETLW	' '
+		RETLW	't'
+		RETLW	'o'
+		RETLW	' '
+		RETLW	'c'
+		RETLW	'o'
+		RETLW	'n'
+		RETLW	't'
+		RETLW	'i'
+		RETLW	'n'
+		RETLW	'u'
+		RETLW	'e'
+		RETLW	'.'
+		RETLW	'.'
+		RETLW	'.'
+		RETLW	CR
+		RETLW	LF
+
+		RETLW	0
+
+;--------------------------------------------------------------------
+SendDataToPC:
+		MOVLW	LOW SendDataToPC_Message
+		MOVWF	MessageAddrL
+		MOVLW	HIGH SendDataToPC_Message
+		MOVWF	MessageAddrH
+		CALL	DisplayMessage
+		CALL	GetChar
+		SUBLW	ESC
+		BTFSC	STATUS,Z
+		GOTO	SendDataToPC_Ret
+; Send Data
+		CALL	ClearAddress
+SendDataCycle:
+		CALL	ReadRAM_Data
+		CALL	SendChar
+		CALL	IncAddress
+
+		MOVF	AddressH,w
+		SUBLW	07Fh
+		BTFSS	STATUS,Z
+		GOTO	SendDataToPC1
+		MOVF	AddressL,w
+		SUBLW	0FFh
+		BTFSS	STATUS,Z
+		GOTO	SendDataToPC1
+; end address reached (32KBytes)
+		GOTO	SendDataToPC_Ret
+SendDataToPC1:
+		GOTO	SendDataCycle
+SendDataToPC_Ret:
+; press a key to go to main menu
+		CALL	GetChar
+		RETURN
+
+;--------------------------------------------------------------------
+ShowStatus:
+		MOVLW	LOW StatusMessage
+		MOVWF	MessageAddrL
+		MOVLW	HIGH StatusMessage
+		MOVWF	MessageAddrH
+		CALL	DisplayMessage
+		RETURN
+
+;--------------------------------------------------------------------
+ResetPointer:
+		RETURN
+
+;--------------------------------------------------------------------
+ClearRAM:
+; Clear Data
+		CALL	ClearAddress
+ClearDataCycle:
+		MOVLW	0
+		CALL	WriteRAM_Data
+		CALL	IncAddress
+
+		MOVF	AddressH,w
+		SUBLW	07Fh
+		BTFSS	STATUS,Z
+		GOTO	ClearData1
+		MOVF	AddressL,w
+		SUBLW	0FFh
+		BTFSS	STATUS,Z
+		GOTO	ClearData1
+; end address reached (32KBytes)
+		GOTO	ClearDataRet
+ClearData1:
+		GOTO	ClearDataCycle
+ClearDataRet:
+		RETURN
+
+;--------------------------------------------------------------------
+TestRAM:
+		CALL	ClearAddress
+TestDataCycle:
+		CALL	TestRAM_Data
+		CALL	IncAddress
+
+		MOVF	AddressH,w
+		SUBLW	07Fh
+		BTFSS	STATUS,Z
+		GOTO	TestData1
+		MOVF	AddressL,w
+		SUBLW	0FFh
+		BTFSS	STATUS,Z
+		GOTO	TestData1
+		MOVF	AddressL,w
+		SUBLW	0FFh
+		BTFSS	STATUS,Z
+		GOTO	ClearData1
+; end address reached (32KBytes)
+		GOTO	TestDataRet
+TestData1:
+		GOTO	TestDataCycle
+TestDataRet:
+		RETURN
+
+;--------------------------------------------------------------------
+ExitFromTerminal:
+		BSF	Flag,_Exit
+		RETURN
+;--------------------------------------------------------------------
+InitSerial:
+; Configures RC7/RX/DT and RC6/TX/CK pins as serial port pins
+		BSF	RCSTA,SPEN
+; select bank #1
+		BSF	STATUS,RP0
+		MOVLW	_SPBRG_Value
+		MOVWF	SPBRG
+		BCF	TXSTA,TX9	; set 8 bit operations
+		BCF	TXSTA,SYNC	; set USART async mode
+		BCF	TXSTA,BRGH	; low speed mode
+; select bank #0
+		BCF	STATUS,RP0
+		MOVLW	1<<SPEN		; enable serial
+		MOVLW	RCSTA
+		BSF	RCSTA,CREN	; enable continuous serial receive
+;;		BCF	RCSTA,ADDEN	; disable address detection
+; select bank #1
+		BSF	STATUS,RP0
+		BSF	TXSTA,TXEN
+; select bank #0
+		BCF	STATUS,RP0
+		RETURN
+		
+;--------------------------------------------------------------------
+; send char to serial port
+SendChar:
+;		MOVF	TxData,w
+		MOVWF	TXREG
+
+; check if transmission completed
+
+		BSF	STATUS,RP0
+SendChar1:
+		BTFSS	TXSTA,TRMT
+		GOTO	SendChar1
+		BCF	STATUS,RP0
+
+		RETURN
+
+;--------------------------------------------------------------------
+; get character from serial port
+GetChar:
+; check 'RX complete' flag
+WaitForChar:
+		BTFSS	PIR1,RCIF
+		GOTO	WaitForChar
+		MOVF	RCSTA,w
+
+		MOVF	RCREG,w		; read RX register
+		RETURN
+
+;--------------------------------------------------------------------
+ClearAddress:
+		CLRF	AddressH
+		CLRF	AddressL
+		GOTO	UpdateAddress
+
+;--------------------------------------------------------------------
+UpdateAddress:
+		MOVF	AddressH,w
+		MOVWF	PORTB
+		BCF	PORTA,_AddrStrobe		
+		BSF	PORTA,_AddrStrobe		
+		BCF	PORTA,_AddrStrobe		
+		MOVF	AddressL,w
+		MOVWF	PORTB
+		RETURN
+
+;--------------------------------------------------------------------
+IncAddress:
+		INCFSZ	AddressL,f
+		GOTO	IncAddressRet
+;
+		INCF	AddressH,f
+		BTFSS	AddressH,7
+		GOTO	IncAddressRet
+; Address overflow
+		MOVLW	07fh
+		MOVWF	AddressH
+		MOVLW	0ffh
+		MOVWF	AddressL
+IncAddressRet:
+		GOTO	UpdateAddress
+
+;--------------------------------------------------------------------
+ReadRAM_Data:
+; redirect ports RA0..RA3 and RD0..RD3 for input
+		BSF	STATUS,RP0	; select bank #1
+		MOVLW	_Init_A2
+		MOVWF	TRISA
+		MOVLW	_Init_D2
+		MOVWF	TRISD
+		BCF	STATUS,RP0	; select bank #0
+
+		BSF	PORTC,_CE	; enable chip
+		BCF	PORTC,_OE	; output enable
+		BSF	PORTC,_WE	; disable write
+; read RAM data
+		SWAPF	PORTD,w
+		ANDLW	0f0h
+		MOVWF	RAM_Data
+		MOVF	PORTA,w
+		ANDLW	0fh
+		IORWF	RAM_Data,f
+; redirect ports back to output
+		BSF	STATUS,RP0	; select bank #1
+		MOVLW	_Init_A
+		MOVWF	TRISA
+		MOVLW	_Init_D
+		MOVWF	TRISD
+		BCF	STATUS,RP0	; select bank #0
+
+		MOVF	RAM_Data,w
+		RETURN
+
+;--------------------------------------------------------------------
+WriteRAM_Data:
+		MOVWF	RAM_Data
+		ANDLW	0fh
+		MOVWF	PORTA
+		SWAPF	RAM_Data,w
+		ANDLW	0fh
+		MOVWF	PORTD
+		BCF	PORTC,_WE	; write pulse
+		BSF	PORTC,_WE
+		RETURN
+
+;--------------------------------------------------------------------
+TestRAM_Data:
+; redirect ports RA0..RA3 and RD0..RD3 for input
+		BSF	STATUS,RP0	; select bank #1
+		MOVLW	_Init_A2
+		MOVWF	TRISA
+		MOVLW	_Init_D2
+		MOVWF	TRISD
+		BCF	STATUS,RP0	; select bank #0
+
+		BSF	PORTC,_CE	; enable chip
+		BCF	PORTC,_OE	; output enable
+		BSF	PORTC,_WE	; disable write
+; read RAM data
+		SWAPF	PORTD,w
+		ANDLW	0f0h
+		MOVWF	KeepData
+		MOVF	PORTA,w
+		ANDLW	0fh
+		IORWF	KeepData,f
+
+; redirect ports back to output
+		BSF	STATUS,RP0	; select bank #1
+		MOVLW	_Init_A
+		MOVWF	TRISA
+		MOVLW	_Init_D
+		MOVWF	TRISD
+		BCF	STATUS,RP0	; select bank #0
+
+; write test value
+	MOVF	AddressL,w
+		MOVWF	RAM_Data
+		ANDLW	0fh
+		MOVWF	PORTA
+		SWAPF	RAM_Data,w
+		ANDLW	0fh
+		MOVWF	PORTD
+		BCF	PORTC,_WE	; write pulse
+		BSF	PORTC,_WE
+
+; redirect ports RA0..RA3 and RD0..RD3 for input
+		BSF	STATUS,RP0	; select bank #1
+		MOVLW	_Init_A2
+		MOVWF	TRISA
+		MOVLW	_Init_D2
+		MOVWF	TRISD
+		BCF	STATUS,RP0	; select bank #0
+
+		BSF	PORTC,_CE	; enable chip
+		BCF	PORTC,_OE	; output enable
+		BSF	PORTC,_WE	; disable write
+; read RAM data
+		SWAPF	PORTD,w
+		ANDLW	0f0h
+		MOVWF	TestData
+		MOVF	PORTA,w
+		ANDLW	0fh
+		IORWF	TestData,f
+
+; check data
+		MOVF	TestData,w
+		SUBWF	RAM_Data,w
+		BTFSS	STATUS,Z
+		GOTO	RAM_TestError
+; redirect ports back to output
+		BSF	STATUS,RP0	; select bank #1
+		MOVLW	_Init_A
+		MOVWF	TRISA
+		MOVLW	_Init_D
+		MOVWF	TRISD
+		BCF	STATUS,RP0	; select bank #0
+; write original value to back to RAM
+		MOVF	KeepData,w
+		ANDLW	0fh
+		MOVWF	PORTA
+		SWAPF	KeepData,w
+		ANDLW	0fh
+		MOVWF	PORTD
+		BCF	PORTC,_WE	; write pulse
+		BSF	PORTC,_WE
+		RETURN
+
+;--------------------------------------------------------------------
+RAM_TestError:
+		CALL	RedLEDon
+		GOTO	RAM_TestError
+
+;--------------------------------------------------------------------
+ButtonCheck:
+		MOVLW	0
+		BTFSS	PORTC,_Button
+		ADDLW	.1
+; Acc=1 if button pressed (low logic level on the port)
+		RETURN
+
+;--------------------------------------------------------------------
+RedLEDon:
+		BSF	RAMportC,_RedLED
+		GOTO	UpdatePortC
+
+;--------------------------------------------------------------------
+RedLEDoff:
+		BCF	RAMportC,_RedLED
+		GOTO	UpdatePortC
+
+;--------------------------------------------------------------------
+;----------- Update PORTA based on memory mirror cell ---------------
+UpdatePortA:
+		MOVWF	temp
+		MOVF	RAMportA,w
+		MOVWF	PORTA
+		MOVF	temp,w
+		RETURN
+
+;--------------------------------------------------------------------
+;----------- Update PORTB based on memory mirror cell ---------------
+UpdatePortB:
+		MOVWF	temp
+		MOVF	RAMportB,w
+		MOVWF	PORTB
+		MOVF	temp,w
+		RETURN
+
+;--------------------------------------------------------------------
+;----------- Update PortC based on memory mirror cell ---------------
+UpdatePortC:
+		MOVWF	temp
+		MOVF	RAMportC,w
+		MOVWF	PORTC
+		MOVF	temp,w
+		RETURN
+
+;--------------------------------------------------------------------
+;----------- Update PortC based on memory mirror cell ---------------
+UpdatePortD:
+		MOVWF	temp
+		MOVF	RAMportD,w
+		MOVWF	PORTD
+		MOVF	temp,w
+		RETURN
+
+;--------------------------------------------------------------------
+PowerOnInit:
+		BSF	STATUS,RP0	; select bank 1
+; configure AN0..AN7 for digital operation
+		MOVLW	B'10000110'
+		MOVWF	ADCON1
+
+		MOVLW	_Init_A
+		MOVWF	TRISA
+		MOVLW	_Init_B
+		MOVWF	TRISB
+		MOVLW	_Init_C
+		MOVWF	TRISC
+		MOVLW	_Init_D
+		MOVWF	TRISD
+		BCF	STATUS,RP0	; select bank 0
+
+		RETURN
+
+
+	END

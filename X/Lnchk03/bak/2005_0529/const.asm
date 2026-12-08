@@ -1,0 +1,18 @@
+;--------------------------------------------------------------------
+CR			EQU	0x0D
+LF			EQU	0x0A
+ESC			EQU	0x1B
+BS			EQU	0x08
+
+;--------------------------------------------------------------------
+_RAM_Checksum		EQU	0x5AA5
+
+;--------------------------------------------------------------------
+; Error codes:
+_iRX_QueueOverflow		EQU	0xE0
+_UnexpectedInt0x18		EQU	0xE1
+_RX1_PTR_IntegrityError		EQU	0xE2
+_RX1_QueueOverflowError		EQU	0xE3
+_TX1_QueueOverflowError		EQU	0xE4
+_TX1_PTR_IntegrityError		EQU	0xE5
+_RX_TX1_ShouldNeverHappenError	EQU	0xE6

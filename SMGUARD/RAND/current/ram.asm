@@ -1,0 +1,18 @@
+#if PIC16F88
+; 20..7F - register file
+BASERAM			EQU	0x20
+#endif
+RAMportA		EQU	BASERAM+0x00
+RAMportB		EQU	BASERAM+0x01
+
+RandomG			EQU	BASERAM+0x02
+RandomH			EQU	BASERAM+0x03
+RandomL			EQU	BASERAM+0x04
+
+CounterG		EQU	BASERAM+0x05
+CounterH		EQU	BASERAM+0x06
+CounterL		EQU	BASERAM+0x07
+
+RandomOutG		EQU	BASERAM+0x08
+RandomOutH		EQU	BASERAM+0x09
+RandomOutL		EQU	BASERAM+0x0A

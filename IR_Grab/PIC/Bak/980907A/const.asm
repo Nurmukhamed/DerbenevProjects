@@ -1,0 +1,19 @@
+;PIC 16F84
+;--------- Constants -------------------
+
+; lower level is active
+TbeginLow	EQU	.198	; duration of lower level for the first pulse
+TbeginHigh	EQU	.185	; duration of upper level for the first pulse
+
+TLow		EQU	.28	; duration of lower level
+ThighL		EQU	.18	; duration of upper level for bit 'zero'
+ThighH		EQU	.66	; duration of upper level for bit 'one'
+
+; considering 30% possible distortions, here are allowable ranges:
+TlowRangeHigh	EQU	.28+8
+TlowRangeLow	EQU	.28-8
+ThighLRangeHigh	EQU	.18+5
+ThighLRangeLow	EQU	.18-5
+ThighHRangeHigh	EQU	.66+20
+ThighHRangeLow	EQU	.66-20
+

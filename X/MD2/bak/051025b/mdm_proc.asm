@@ -1,0 +1,1123 @@
+; SLM24xx modem high-level routines
+; mdm_proc.asm
+
+; used files: SLM24_P.asm
+
+; const
+_NumberOfRingsBeforeAnswer	EQU	D'3'
+
+; used RAM:
+#if 0
+ModemProcessState	EQU	BASERAM+0x00
+ProcessMdmOffsetL	EQU	BASERAM+0x01
+ProcessMdmOffsetH	EQU	BASERAM+0x02
+
+MTX_DataBuffer			EQU	0x600	; 
+MTX_DataBufferEnd		EQU	0x680	; adjust this if needed
+_MTX_DataBufferLength		EQU	MTX_DataBufferEnd-MTX_DataBuffer+1	; D'304'
+MRX_DataBuffer			EQU	MTX_DataBufferEnd+1
+MRX_DataBufferEnd		EQU	0x6FF
+_MRX_DataBufferLength		EQU	MRX_DataBufferEnd-MRX_DataBuffer+1	;
+#endif
+
+;--------------------------------------------------------------------
+ModemProcessInit:
+; init variables (RX)
+		MOVLW	HIGH	MRX_DataBuffer
+		MOVWF	MRX_DataPointerH
+		MOVLW	LOW	MRX_DataBuffer
+		MOVWF	MRX_DataPointerL
+;
+		CLRF	MRX_ByteCounterH
+		CLRF	MRX_ByteCounterL
+
+; init variables (TX)
+		MOVLW	HIGH	MTX_DataBuffer
+		MOVWF	MTX_DataPointerH
+		MOVLW	LOW	MTX_DataBuffer
+		MOVWF	MTX_DataPointerL
+;
+		CLRF	MTX_ByteCounterH
+		CLRF	MTX_ByteCounterL
+
+		MOVLW	_ModemInitState
+		CALL	SetModemProcessState
+		RETURN
+
+;--------------------------------------------------------------------
+ModemProcess:
+			MOVF	ModemProcessState,w
+
+				MOVLW	_NumberOfModemProcessStates
+				SUBWF	ModemProcessState,w			; W:=State-nn
+				BTFSC	STATUS,C
+				GOTO	ModemBranchError		; C=0 if (-)
+				MOVF	ModemProcessState,w
+				MOVWF	ProcessMdmOffsetL
+				CLRF	ProcessMdmOffsetH
+#if _NEXT_CMD==4
+; multiply by 4
+				BCF	STATUS,C
+				RLCF	ProcessMdmOffsetL,f
+				RLCF	ProcessMdmOffsetH,f
+				RLCF	ProcessMdmOffsetL,f
+				RLCF	ProcessMdmOffsetH,f
+#else
+		ERROR
+#endif
+				MOVLW	LOW ModemBranchTable		;
+				ADDWF	ProcessMdmOffsetL,f		;
+				MOVLW	HIGH ModemBranchTable
+				ADDWFC	ProcessMdmOffsetH,w
+				MOVWF	PCLATH
+				MOVF	ProcessMdmOffsetL,w		
+				MOVWF	PCL			; load computed offset in PCL
+ModemBranchTable:
+_ModemInitState			EQU	($-ModemBranchTable)/_NEXT_CMD
+				GOTO	ModemInitState				; 0
+_ModemCheckIfAvail01		EQU	($-ModemBranchTable)/_NEXT_CMD
+				GOTO	ModemCheckIfAvail01			; 1
+_ModemCheckIfAvail02		EQU	($-ModemBranchTable)/_NEXT_CMD
+				GOTO	ModemCheckIfAvail02			; 
+_ModemWaitForIncomingCall01	EQU	($-ModemBranchTable)/_NEXT_CMD
+				GOTO	ModemWaitForIncomingCall01
+_ModemWaitForIncomingCall02	EQU	($-ModemBranchTable)/_NEXT_CMD
+				GOTO	ModemWaitForIncomingCall02
+_ModemAnswerIncomingCall01	EQU	($-ModemBranchTable)/_NEXT_CMD
+				GOTO	ModemAnswerIncomingCall01
+_ModemAnswerIncomingCall02	EQU	($-ModemBranchTable)/_NEXT_CMD
+				GOTO	ModemAnswerIncomingCall02
+_ModemConnected01		EQU	($-ModemBranchTable)/_NEXT_CMD
+				GOTO	ModemConnected01
+ModemBranchTable_End		EQU	$
+_NumberOfModemProcessStates	EQU	(ModemBranchTable_End-ModemBranchTable)/_NEXT_CMD
+ModemBranchError:		
+; System error
+			MOVLW	_ModemBranchError	; error code
+			GOTO	CriticalErrorHalt
+
+;--------------------------------------------------------------------
+SetModemProcessState:
+			MOVWF	ModemProcessState
+			RETURN
+
+;--------------------------------------------------------------------
+ModemInitState:
+			CALL	SetStatusLED_Off
+			CALL	ResetModem
+; change state
+			MOVLW	_ModemCheckIfAvail01
+			CALL	SetModemProcessState
+				RETURN
+;--------------------------------------------------------------------
+ModemCheckIfAvail01:
+; Check if Modem is available
+; send "AT" command
+		MOVLW	D'01'
+			CALL	SendCommandToModem
+			BZ	ModemCheckIfAvail01_Err
+
+			CALL	ModemSetWaitDataTimeout
+			CALL	ModemClearElapsedTime
+
+			CALL	ExpectOK_Init
+			BCF	ModemFlags,_ResponseReceived
+			BCF	Flag,_Passed
+; change state
+			MOVLW	_ModemCheckIfAvail02
+			GOTO	SetModemProcessState
+ModemCheckIfAvail01_Err:
+			MOVLW	_ModemError02A
+			CALL	CriticalErrorHalt
+			MOVLW	_ModemCheckIfAvail01
+			GOTO	SetModemProcessState
+;--------------------------------------------------------------------
+ModemCheckIfAvail02:
+		CALL	RX_TX2
+; Wait for the command to complete
+; send/receive
+			CALL	MRX_TX
+			CALL	MRX_QueueStatus
+			BZ	ModemCheckIfAvail02t		; empty queue
+; we have data received
+			BSF	ModemFlags,_ResponseReceived
+			CALL	GetByteFromMRX_Queue
+		CALL	QT2_SendCharModemResp
+			CALL	ExpectOK
+;			BTFSC	STATUS,Z
+;			BSF	Flag,_Passed
+			BZ	ModemCheckIfAvail02_OK
+ModemCheckIfAvail02t:
+			CALL	ModemIncTime_TimeoutCheck
+			BNZ	ModemCheckIfAvail02_Ret	; continue to wait
+; timeout
+; check if we have received something
+			BTFSS	ModemFlags,_ResponseReceived
+			BRA	ModemCheckIfAvail02_Nothing
+;			BTFSS	Flag,_Passed
+;			BRA	ModemCheckIfAvail02_Err
+ModemCheckIfAvail02_OK:
+; OK received
+			CALL	SetStatusLED_Ready
+
+			CALL	ModemSetWaitDataTimeout
+			CALL	ModemClearElapsedTime
+; init variables
+			BCF	ModemFlags,_AnswerNeeded
+			CLRF	RingsCounter
+; change state
+			CALL	ModemWaitRingTimeout
+			CALL	ModemClearElapsedTime	;
+			MOVLW	_ModemWaitForIncomingCall01
+;			GOTO	ModemPauseStateInit	; pause (idle loops), then specified state
+			GOTO	SetModemProcessState
+ModemCheckIfAvail02_Err:
+; ME Response is not 'OK'
+ModemCheckIfAvail02_Nothing:
+			GOTO	NoModemResponse
+ModemCheckIfAvail02_Ret:
+			RETURN
+
+;--------------------------------------------------------------------
+; no response at all
+NoModemResponse:
+			CALL	SetStatusLED_Off
+
+; change state
+			MOVLW	_ModemInitState
+			GOTO	SetModemProcessState
+
+;--------------------------------------------------------------------
+ModemWaitForIncomingCall01:
+		CALL	RX_TX2
+;ME_RingDetect01:
+; ring detection routine
+; waits for <CR><LF>RING<CR><LF> from the modem
+			CALL	MRX_TX
+
+			CALL	MRX_QueueStatus
+			BZ	ModemWaitForIncomingCall01t		; empty queue
+; we have data received
+			CALL	GetByteFromMRX_Queue
+		CALL	QT2_SendCharModemResp
+;			CALL	GetNumberOfCallingParty
+			CALL	RingDetect
+			BZ	ModemWaitForIncomingCall01b	; ring detected
+ModemWaitForIncomingCall01t:
+			CALL	ModemIncTime_TimeoutCheck
+			BNZ	ModemWaitForIncomingCall01_Ret	; continue to wait
+; timeout
+			MOVLW	_ModemCheckIfAvail01
+			CALL	SetModemProcessState
+			BRA	ModemWaitForIncomingCall01_Ret	;_Ret
+ModemWaitForIncomingCall01b:
+		BTFSC	ModemFlags,_RingDetected
+		BRA	ModemWaitForIncomingCall01b_Skip
+; for testing only
+	MOVLW	'*'
+	CALL	QT2_SendCharModemResp
+		BSF	ModemFlags,_RingDetected
+		INCF	RingsCounter,f
+		MOVLW	_NumberOfRingsBeforeAnswer
+		SUBWF	RingsCounter,w
+		BTFSC	STATUS,C
+		BSF	ModemFlags,_AnswerNeeded	; RingsCounter>=
+ModemWaitForIncomingCall01b_Skip:
+
+; change ME status LED
+		MOVLW	_StatusLED_Ring
+		MOVWF	StatusLED_State
+; change state
+#if 1
+			BTFSS	ModemFlags,_AnswerNeeded
+			BRA	ModemWaitForIncomingCall01_C2
+
+			MOVLW	_ModemAnswerIncomingCall01		; 
+			RCALL	SetModemProcessState
+			BRA	ModemWaitForIncomingCall01_Ret
+ModemWaitForIncomingCall01_C2:
+			MOVLW	_ModemWaitForIncomingCall02
+			RCALL	SetModemProcessState
+			CALL	ModemRingLED_Timeout
+			CALL	ModemClearElapsedTime
+			CALL	RingDetectInit
+		BCF	ModemFlags,_RingDetected
+			BRA	ModemWaitForIncomingCall01_Ret
+#endif
+ModemWaitForIncomingCall01_Ret:
+			RETURN
+;--------------------------------------------------------------------
+ModemWaitForIncomingCall02:
+		CALL	RX_TX2
+; ring detection routine
+; waits for <CR><LF>RING<CR><LF> from the modem
+			CALL	MRX_TX
+
+			CALL	MRX_QueueStatus
+			BZ	ModemWaitForIncomingCall02a		; empty queue
+; we have data received
+			CALL	GetByteFromMRX_Queue
+		CALL	QT2_SendCharModemResp
+;		CALL	QT_SendCharME_Resp
+
+;			CALL	GetNumberOfCallingParty
+			CALL	RingDetect
+			BZ	ModemWaitForIncomingCall02b	; ring detected
+ModemWaitForIncomingCall02a:
+			BRA	ModemWaitForIncomingCall02t
+ModemWaitForIncomingCall02b:
+		BTFSC	ModemFlags,_RingDetected
+		BRA	ModemWaitForIncomingCall02b_Skip
+; for testing only
+	MOVLW	'*'
+	CALL	QT2_SendCharModemResp
+		BSF	ModemFlags,_RingDetected
+		INCF	RingsCounter,f
+		MOVLW	_NumberOfRingsBeforeAnswer
+		SUBWF	RingsCounter,w
+		BTFSC	STATUS,C
+		BSF	ModemFlags,_AnswerNeeded	; RingsCounter>=
+ModemWaitForIncomingCall02b_Skip:
+		CALL	RingDetectInit
+ModemWaitForIncomingCall02t:
+			CALL	ModemIncTime_TimeoutCheck
+			BNZ	ModemWaitForIncomingCall02t1	; continue to wait
+; timeout
+; change ME status LED
+		MOVLW	_StatusLED_Off	; $$$ change later
+		MOVWF	StatusLED_State
+
+ModemWaitForIncomingCall02t0:
+			CALL	RingDetectInit
+		BCF	ModemFlags,_RingDetected
+			CALL	ModemWaitRingTimeout
+			CALL	ModemClearElapsedTime
+; change state
+			MOVLW	_ModemWaitForIncomingCall01
+			GOTO	SetModemProcessState
+;			GOTO	ME_PauseStateInit	; pause (idle loops), then specified state
+ModemWaitForIncomingCall02t1:
+; check flag
+		BTFSS	ModemFlags,_AnswerNeeded	; RingsCounter>=
+		BRA	ModemWaitForIncomingCall02_Ret
+; change state
+		BRA	ModemWaitForIncomingCall02t0
+ModemWaitForIncomingCall02_Ret:
+			RETURN
+
+;--------------------------------------------------------------------
+ModemAnswerIncomingCall01:
+; Check if Modem is available
+; send "ATA" command
+		MOVLW	D'05'
+			CALL	SendCommandToModem
+			BZ	ModemAnswerIncomingCall01_Err
+
+			CALL	ModemSetWaitDataTimeout
+			CALL	ModemClearElapsedTime
+
+			CALL	ExpectOK_Init
+			BCF	ModemFlags,_ResponseReceived
+			BCF	Flag,_Passed
+; set LED
+		MOVLW	_StatusLED_Connected
+		MOVWF	StatusLED_State
+; change state
+			MOVLW	_ModemAnswerIncomingCall02
+			GOTO	SetModemProcessState
+ModemAnswerIncomingCall01_Err:
+			MOVLW	_ModemError02A		; $$$
+			CALL	CriticalErrorHalt
+			MOVLW	_ModemAnswerIncomingCall01
+			GOTO	SetModemProcessState
+
+;--------------------------------------------------------------------
+ModemAnswerIncomingCall02:
+		CALL	RX_TX2
+; Wait for the command to complete
+; send/receive
+			CALL	MRX_TX
+			CALL	MRX_QueueStatus
+			BZ	ModemAnswerIncomingCall02t		; empty queue
+; we have data received
+			BSF	ModemFlags,_ResponseReceived
+			CALL	GetByteFromMRX_Queue
+		CALL	QT2_SendCharModemResp
+			CALL	ExpectOK
+;			BTFSC	STATUS,Z
+;			BSF	Flag,_Passed
+			BZ	ModemAnswerIncomingCall02_OK
+ModemAnswerIncomingCall02t:
+			CALL	ModemIncTime_TimeoutCheck
+			BNZ	ModemAnswerIncomingCall02_Ret	; continue to wait
+; timeout
+; check if we have received something
+			BTFSS	ModemFlags,_ResponseReceived
+			BRA	ModemAnswerIncomingCall02_NA
+;			BTFSS	Flag,_Passed
+;			BRA	ModemAnswerIncomingCall02_Err
+ModemAnswerIncomingCall02_OK:
+; OK received
+			CALL	SetStatusLED_Ready
+
+			CALL	ModemSetWaitDataTimeout
+			CALL	ModemClearElapsedTime
+; init variables
+			BCF	ModemFlags,_AnswerNeeded
+			CLRF	RingsCounter
+; change state
+			CALL	ModemWaitRingTimeout
+			CALL	ModemClearElapsedTime	;
+			MOVLW	_ModemWaitForIncomingCall01	; $$$
+;			GOTO	ModemPauseStateInit	; pause (idle loops), then specified state
+			GOTO	SetModemProcessState
+ModemAnswerIncomingCall02_Err:
+; ME Response is not 'OK'
+ModemAnswerIncomingCall02_NA:
+			GOTO	NoModemResponse
+ModemAnswerIncomingCall02_Ret:
+			RETURN
+
+;--------------------------------------------------------------------
+ModemConnected01:
+		CALL	RX_TX2
+			RETURN
+
+;--------------------------------------------------------------------
+ModemConnected02:
+		CALL	RX_TX2
+			RETURN
+
+;--------------------------------------------------------------------
+; in: current char from RX buffer
+; out: zero flag is set if ring detected
+RingDetect:
+			MOVWF	RingDataTemp
+; verify Status
+			MOVLW	_RingDataLength
+			SUBWF	RingDetectStatus,w
+			BC	RingDetectOk	; RingDetectStatus>=_RingDataLength
+
+			RCALL	GetRingChar
+			SUBWF	RingDataTemp,w
+			BNZ	RingDetectNoneC
+; 
+RingDetect01:
+			INCF	RingDetectStatus,f
+; check if we have verified all buffer
+			MOVLW	_RingDataLength
+			SUBWF	RingDetectStatus,w
+			BC	RingDetectOk
+
+			BRA	RingDetectNone
+RingDetectOk:
+; ring detected
+			MOVF	RingDataTemp,w
+			BSF	STATUS,Z
+			RETURN
+RingDetectNoneC:
+			CLRF	RingDetectStatus
+; try to verify as the first char
+			RCALL	GetRingChar
+			SUBWF	RingDataTemp,w
+			BC	RingDetect01
+			CLRF	RingDetectStatus
+RingDetectNone:
+			MOVF	RingDataTemp,w
+			BCF	STATUS,Z
+			RETURN
+;--------------------------------------------------------------------
+_RingDataLength		EQU	0x08
+
+;--------------------------------------------------------------------
+; in: RingDetectStatus
+; out: W: expected char
+GetRingChar:
+			MOVF	RingDetectStatus,w
+			SUBLW	_RingDataLength-1
+			BNC	GetRingCharError
+			MOVLW	HIGH	ME_GetRingCharTable
+			MOVWF	TBLPTRH
+			MOVLW	LOW	ME_GetRingCharTable
+			ADDWF	RingDetectStatus,w
+			MOVWF	TBLPTRL
+			BTFSC	STATUS,C
+			INCF	TBLPTRH
+			TBLRD	*
+			MOVF	TABLAT,w
+			RETURN
+GetRingCharError:
+			RETLW	0xFF
+ME_GetRingCharTable:
+			DB	CR,LF
+			DB	'R','I'
+			DB	'N','G'
+			DB	CR,LF
+_RingDataLength		EQU	D'8'
+
+;--------------------------------------------------------------------
+RingDetectInit:
+			CLRF	RingDetectStatus
+			RETURN
+
+;--------------------------------------------------------------------
+; puts (adds) command to MTX queue buffer
+; in: W: Command number (in the following table)
+; out: zero flag is set if error
+SendCommandToModem:
+			MOVWF	CommandNumber
+; check command number range
+			MOVLW	_MaxCommandNumber
+			SUBWF	CommandNumber,w
+			BC	SendCommandToModemErr	; CommandNumber>=
+
+			MOVLW	HIGH	ModemCMD_Table
+			MOVWF	TBLPTRH
+			MOVLW	LOW	ModemCMD_Table
+			MOVWF	TBLPTRL
+; *2 (ME_CMD_TableSize)
+			MOVF	CommandNumber,w
+			ADDWF	TBLPTRL,f
+			BTFSC	STATUS,C
+			INCF	TBLPTRH,f
+			MOVF	CommandNumber,w
+			ADDWF	TBLPTRL,f
+			BTFSC	STATUS,C
+			INCF	TBLPTRH,f
+
+			TBLRD	*+		; get low byte of address from program memory
+			MOVF	TABLAT,w
+			MOVWF	StringAddressL
+			TBLRD	*+		; get low byte of address from program memory
+			MOVF	TABLAT,w
+			MOVWF	StringAddressH
+; set pointer to desired data
+			MOVF	StringAddressH,w
+			MOVWF	TBLPTRH
+			MOVF	StringAddressL,w
+			MOVWF	TBLPTRL
+; test - get table data
+SendCommandToModemNxt:
+			TBLRD	*+		; get low byte of address from program memory
+			MOVF	TABLAT,w
+			BZ	SendCommandToModemEnd
+; process current char
+			RCALL	PutByteToMTX_Queue
+			BZ	SendCommandToModemErr
+
+			BRA	SendCommandToModemNxt
+SendCommandToModemEnd:
+; Result is OK
+			BCF	STATUS,Z
+			RETLW	0x01
+SendCommandToModemRetErr:
+			BSF	STATUS,Z
+			RETLW	0x00
+SendCommandToModemErr:
+			MOVLW	_SendMdmError01
+			CALL	CriticalErrorHalt
+			BRA	SendCommandToModemRetErr
+
+;--------------------------------------------------------------------
+ModemCMD_Table:
+			DW	ModemCmd000
+			DW	ModemCmd001
+			DW	ModemCmd002
+			DW	ModemCmd003
+			DW	ModemCmd004
+_MaxCommandNumber	EQU	($-ModemCMD_Table)/2	; max allowed+1
+;--------------------------------------------------------------------
+; Program memory table data routines
+; AT command (the same as cmd #001)
+ModemCmd000:
+			DB	'A','T'
+			DB	CR,0x00
+;--------------------------------------------------------------------
+; AT command
+ModemCmd001:
+			DB	'A','T'
+			DB	CR,0x00
+;--------------------------------------------------------------------
+; Activate command echo
+ModemCmd002:
+			DB	'A','T'
+			DB	'E','1'
+			DB	CR,0x00
+;--------------------------------------------------------------------
+; Display acknowledgements
+; ATQ0
+ModemCmd003:
+			DB	'A','T'
+			DB	'Q','0'
+			DB	CR,0x00
+;--------------------------------------------------------------------
+; Output acknowledgements as text
+; ATV1
+ModemCmd004:
+			DB	'A','T'
+			DB	'V','1'
+			DB	CR,0x00
+;--------------------------------------------------------------------
+; Output acknowledgements as text
+; ATA
+ModemCmd005:
+			DB	'A','T'
+			DB	'A',CR
+			DB	0x00,0x00
+
+;--------------------------------------------------------------------
+;--------------------------------------------------------------------
+; sends/receives data
+; should be called often enough
+; out: zero flag is set if RX/TX buffer overflow (or error condition)
+MRX_TX:
+#if 1
+; send using no interrupts
+; check if we have something to send
+			CALL	MTX_QueueStatus
+			BZ	MRX_TX_NothingToSend	; empty queue
+; send current byte from TX_Queue if we can
+			CALL	CheckModemTX
+			BNZ	MRX_TX_01	; previous data in modem is not sent
+; data sent
+			CALL	GetByteFromMTX_Queue
+			BNZ	MRX_TX_00
+; should never happen
+		MOVLW	_MRX_TX_ShouldNeverHappenError
+		GOTO	CriticalErrorHalt		; 
+			BRA	MRX_TX_Error
+MRX_TX_00:
+			CALL	WriteModemData
+;;		BTFSC	TraceToTerminalFlag,_TraceME_CommandsFlag
+;;		CALL	QT_SendChar
+			BRA	MRX_TX_01
+;MRX_TX_Err01:
+;			BRA	MRX_TX_Error
+;			BRA	MRX_TX_01
+MRX_TX_01:
+MRX_TX_NothingToSend:
+#endif
+
+#if 1	; !HW_RX_INTERRUPT
+; software communication routine (no interrupts used)
+; check if we have received something
+			CALL	CheckModemRX
+			BZ	MRX_DataNotReceived		; no data from the modem
+; we have data from the modem
+; check for possible data loss (insufficient software design)
+;		BTFSS	Flag,_ModemRX_Performance
+;		BRA	RX_TX_01ss
+;		MOVLW	_ModemRX_PossibleDataLoss
+;		CALL	CriticalError
+;MRX_TX_01ss:
+;		BSF	Flag,_ModemRX_Performance
+
+			CALL	ReadModemData
+		RCALL	PutByteToMRX_Queue	;
+			BZ	MRX_TX_Error
+MRX_DataNotReceived:
+; reset flag
+;		BCF	Flag,_ME_RX_Performance
+#endif
+; result is OK
+			BCF	STATUS,Z
+			RETLW	0x01
+MRX_TX_Error:
+			BSF	STATUS,Z
+			RETLW	0x00
+
+;--------------------------------------------------------------------
+_ModemRingLED_Timeout		EQU	D'6000'		;
+_ModemRingLEDTimeoutG		EQU	D'0'
+ModemRingLED_Timeout:
+			MOVLW	_ModemRingLEDTimeoutG
+			MOVWF	ModemTimeoutG
+			MOVLW	HIGH	_ModemRingLED_Timeout
+			MOVWF	ModemTimeoutH
+			MOVLW	LOW	_ModemRingLED_Timeout
+			MOVWF	ModemTimeoutL
+			RETURN
+
+;--------------------------------------------------------------------
+ModemWaitRingTimeout:
+_ModemWaitRingTimeout		EQU	D'65535'		;
+_ModemWaitRingTimeoutG		EQU	D'100'
+ModemSetWaitRingTimeout:
+			MOVLW	_ModemWaitRingTimeoutG
+			MOVWF	ModemTimeoutG
+			MOVLW	HIGH	_ModemWaitRingTimeout
+			MOVWF	ModemTimeoutH
+			MOVLW	LOW	_ModemWaitRingTimeout
+			MOVWF	ModemTimeoutL
+			RETURN
+
+;--------------------------------------------------------------------
+_ModemWaitDataTimeout		EQU	D'15000'		;
+_ModemWaitDataTimeoutG		EQU	D'0'
+ModemSetWaitDataTimeout:
+			MOVLW	_ModemWaitDataTimeoutG
+			MOVWF	ModemTimeoutG
+			MOVLW	HIGH	_ModemWaitDataTimeout
+			MOVWF	ModemTimeoutH
+			MOVLW	LOW	_ModemWaitDataTimeout
+			MOVWF	ModemTimeoutL
+			RETURN
+
+;--------------------------------------------------------------------
+; Timing: 7 (including CALL)
+ModemClearElapsedTime:
+			CLRF	ModemElapsedTimeG
+			CLRF	ModemElapsedTimeH
+			CLRF	ModemElapsedTimeL
+			RETURN
+
+;--------------------------------------------------------------------
+; Timing: 9 commands (incl. CALL)
+ModemIncElapsedTime:
+			INCFSZ	ModemElapsedTimeL,f
+			BRA	ModemIE0
+			INCFSZ	ModemElapsedTimeH,f
+			BRA	ModemIncElapsedTimeRet
+			INCF	ModemElapsedTimeG,f
+			RETURN
+ModemIE0:
+			BRA	ModemIncElapsedTimeRet
+ModemIncElapsedTimeRet:
+			RETURN
+;--------------------------------------------------------------------
+ModemIncTime_TimeoutCheck:
+			RCALL	ModemIncElapsedTime
+;			BRA	ModemTimeoutCheck
+;--------------------------------------------------------------------
+; Fixed timing: 15 cycles (incl. CALL)
+ModemTimeoutCheck:
+; Compare ElapsedTime And specified Time
+; Compare highest bytes
+			MOVF	ModemTimeoutG,w		;
+			SUBWF	ModemElapsedTimeG,w		; W:=ElapsedTimeG-nn
+			BNZ	ModemTE_TimeoutG		; ElapsedTimeH>SpecifiedTimeH
+; Compare higher bytes
+			MOVF	ModemTimeoutH,w		;
+			SUBWF	ModemElapsedTimeH,w		; W:=ElapsedTimeH-nn
+			BNZ	ModemTE_TimeoutL
+; Compare lower bytes
+			MOVF	ModemTimeoutL,W		;
+			SUBWF	ModemElapsedTimeL,w		;W:=ElapsedTimeL-nn
+			BNC	ModemTE_Exit
+			NOP
+; If ElapsedTime>Timeout Value then we're here
+ModemTimeout:
+			BSF	STATUS,Z
+			RETLW	0x00		; Timeout has been reached
+ModemTE_TimeoutG:
+			BRA	ModemTE_TimeoutG1
+ModemTE_TimeoutG1:
+			NOP
+ModemTE_TimeoutL:
+			NOP
+			BNC	ModemTE_Exit
+			NOP
+			BSF	STATUS,Z
+			RETLW	0x00		; Timeout has been reached
+ModemTE_Exit:
+			BCF	STATUS,Z	; Timeout hasn't been reached
+			RETLW	0x01
+
+;--------------------------------------------------------------------
+ExpectOK_Init:
+			CLRF	ExpectOK_Pointer
+			RETURN
+;--------------------------------------------------------------------
+; out: zero flag is set if '<CR><LF>OK<CR><LF>' detected
+ExpectOK:
+; keep WREG
+			MOVFF	WREG,KeepW_01
+		RCALL	ExpectOK_Sub
+			MOVF	WREG,w	; update zero flag
+			BZ	ExpectOK_RetZ	; success, already finished
+; compare chars
+			SUBWF	KeepW_01,w
+			BZ	ExpectOK_CheckLastZ
+; miscompare, try to verify as the first char
+			CLRF	ExpectOK_Pointer
+		RCALL	ExpectOK_Sub
+			MOVF	WREG,w	; update zero flag
+			BZ	ExpectOK_RetZ	; success, this was the last one == the first (empty table)
+; compare first chars
+			SUBWF	KeepW_01,w
+			BZ	ExpectOK_CheckLastZ
+			BRA	ExpectOK_RetNone
+ExpectOK_CheckLastZ:
+; check if this is the last character
+			INCF	ExpectOK_Pointer,f
+		RCALL	ExpectOK_Sub
+			MOVF	WREG,w	; update zero flag
+			BZ	ExpectOK_RetZ	; success, this was the last one
+; continue with next
+;			BRA	ExpectOK_RetNone
+ExpectOK_RetNone:
+			BCF	STATUS,Z
+			BRA	ExpectOK_Ret
+ExpectOK_RetZ:
+			BSF	STATUS,Z
+ExpectOK_Ret:
+			MOVFF	KeepW_01,WREG
+			RETURN
+;--------------------------------------------------------------------
+ExpectOK_Sub:
+			MOVF	ExpectOK_Pointer,w
+			MOVWF	OffsetL
+			ADDWF	OffsetL,f
+; check pointer range
+			SUBLW	(ExpectOK_Branch_TableEnd-ExpectOK_Branch_Table)/_NEXT_CMD_REL
+			BNC	ExpectOK_Error
+			MOVLW	LOW	ExpectOK_Branch_Table	;
+			ADDWF	OffsetL,f		;
+			MOVLW	HIGH	ExpectOK_Branch_Table
+			BTFSC	STATUS,C
+			ADDLW	1
+			MOVWF	PCLATH
+			MOVF	OffsetL,w
+			MOVWF	PCL			; load computed offset in PCL
+ExpectOK_Branch_Table:
+			RETLW	CR
+			RETLW	LF
+			RETLW	'O'
+			RETLW	'K'
+			RETLW	CR
+			RETLW	LF
+			RETLW	0x00
+ExpectOK_Branch_TableEnd:
+ExpectOK_Error:
+			MOVLW	_ExpectOK_Error
+			GOTO	CriticalErrorHalt
+
+;--------------------------------------------------------------------
+; in: W: data
+; out: zero flag is set if error (queue overflow)
+; mod: FSR2, temp
+PutByteToMTX_Queue:
+; keep WREG
+			MOVFF	WREG,MTX_KeepWREG
+; check integrity
+			RCALL	ChkMTX_DataPointersIntegrity
+; check if TX queue is full (Counter>=Length)
+			MOVLW	HIGH	_MTX_DataBufferLength
+			SUBWF	MTX_ByteCounterH,w
+			BNZ	PutByteToMTX_Queue01
+			MOVLW	LOW	_MTX_DataBufferLength
+			SUBWF	MTX_ByteCounterL,w
+			BC	PutByteToMTX_QueueFullErr		; queue is full
+PutByteToMTX_Queue01:
+
+; we have free space in buffer
+; calculate address of "last free" location
+			MOVF	MTX_DataPointerL,w
+			ADDWF	MTX_ByteCounterL,w
+			MOVWF	FSR2L
+			MOVF	MTX_DataPointerH,w
+			ADDWFC	MTX_ByteCounterH,w
+			MOVWF	FSR2H
+; check if location exceeds right border then count from the beginning
+			MOVF	FSR2H,w
+			SUBLW	HIGH	MTX_DataBufferEnd
+			BNZ	PutByteToMTX_Queue01a
+			MOVF	FSR2L,w
+			SUBLW	LOW	MTX_DataBufferEnd
+PutByteToMTX_Queue01a:
+			BC	PutByteToMTX_Queue02	; no correction needed
+; select desired position from the beginning
+#if 1
+			MOVLW	LOW	_MTX_DataBufferLength
+			SUBWF	FSR2L,f
+			MOVLW	HIGH	_MTX_DataBufferLength
+			SUBWFB	FSR2H,f
+#else
+			MOVLW	HIGH	MTX_DataBuffer
+			MOVWF	FSR2H
+			MOVLW	LOW	MTX_DataBuffer
+			MOVWF	FSR2L
+#endif
+PutByteToMTX_Queue02:
+; place data there
+			MOVFF	MTX_KeepWREG,INDF2
+; increment counter
+			INCF	MTX_ByteCounterL,f
+			BTFSC	STATUS,Z
+			INCF	MTX_ByteCounterH,f
+#if 0
+; range check - looks like it is not needed
+#endif
+			BCF	STATUS,Z	; ok
+			BRA	PutByteToMTX_QueueRestW
+PutByteToMTX_QueueFullErr:
+#if 1
+; remove this later
+		MOVLW	_MTX_QueueOverflowError
+		CALL	CriticalErrorHalt
+#endif
+; queue overflow error
+			BSF	STATUS,Z
+PutByteToMTX_QueueRestW:
+			MOVFF	MTX_KeepWREG,WREG
+			RETURN
+;--------------------------------------------------------------------
+; out: Zero flag is set if error
+ChkMTX_DataPointersIntegrity:
+; DataPointer should be within specified range from beginning to end address
+			MOVLW	HIGH	MTX_DataBuffer
+			SUBWF	MTX_DataPointerH,w
+			BNZ	ChkMTX_DataPointerValidity01
+			MOVLW	LOW	MTX_DataBuffer
+			SUBWF	MTX_DataPointerL,w
+ChkMTX_DataPointerValidity01:
+			BNC	ChkMTX_DataPointerValidityErr
+;
+			MOVF	MTX_DataPointerH,w
+			SUBLW	HIGH	MTX_DataBufferEnd
+			BNZ	ChkMTX_DataPointerValidity02
+			MOVF	MTX_DataPointerL,w
+			SUBLW	LOW	MTX_DataBufferEnd
+ChkMTX_DataPointerValidity02:
+			BNC	ChkMTX_DataPointerValidityErr
+; verify DataCounter
+			MOVF	MTX_ByteCounterH,w
+			SUBLW	HIGH	_MTX_DataBufferLength
+			BNZ	ChkMTX_DataPointerValidity03
+			MOVF	MTX_ByteCounterL,w
+			SUBLW	LOW	_MTX_DataBufferLength
+ChkMTX_DataPointerValidity03:
+			BNC	ChkMTX_DataPointerValidityErr
+; verified OK
+			BCF	STATUS,Z
+			RETLW	0xFF
+ChkMTX_DataPointerValidityErr:
+; Unexpected condition
+		MOVLW	_MTX_PTR_IntegrityError
+		GOTO	CriticalErrorHalt
+			BSF	STATUS,Z
+			RETLW	0x00
+;--------------------------------------------------------------------
+; out: W: data
+; out: zero flag is set if error (empty queue)
+; mod: FSR2, MTX_Temp
+GetByteFromMTX_Queue:
+; check integrity
+			RCALL	ChkMTX_DataPointersIntegrity
+; check if have something in the TX queue
+			CALL	MTX_QueueStatus
+			BNZ	GetByteFromMTX_Queue01
+; error (empty queue)
+;GetByteFromMTX_QueueEmptyError:
+			MOVLW	0x00
+			BSF	STATUS,Z
+			BRA	GetByteFromMTX_QueueRet
+GetByteFromMTX_Queue01:
+
+; get byte from current pointer and move pointer to the next location
+			MOVFF	MTX_DataPointerL,FSR2L
+			MOVFF	MTX_DataPointerH,FSR2H
+			MOVFF	POSTINC2,MTX_Temp
+; check if location exceeds right border then count from the beginning
+			MOVF	FSR2H,w
+			SUBLW	HIGH	MTX_DataBufferEnd
+			BNZ	GetByteFromMTX_Queue01a
+			MOVF	FSR2L,w
+			SUBLW	LOW	MTX_DataBufferEnd
+GetByteFromMTX_Queue01a:
+		BC	GetByteFromMTX_Queue02	; no correction needed
+; select desired position from the beginning
+			MOVLW	HIGH	MTX_DataBuffer
+			MOVWF	FSR2H
+			MOVLW	LOW	MTX_DataBuffer
+			MOVWF	FSR2L
+GetByteFromMTX_Queue02:
+; update pointer
+			MOVFF	FSR2L,MTX_DataPointerL
+			MOVFF	FSR2H,MTX_DataPointerH
+; decrement counter
+			DECF	MTX_ByteCounterL,f
+			INFSNZ	MTX_ByteCounterL,w
+			DECF	MTX_ByteCounterH,f
+; get current char from the queue
+			MOVFF	MTX_Temp,WREG
+			BCF	STATUS,Z
+GetByteFromMTX_QueueRet:
+			RETURN
+
+
+;--------------------------------------------------------------------
+; out: zero flag is set if queue is empty
+MTX_QueueStatus:
+			MOVF	MTX_ByteCounterH,w
+			IORWF	MTX_ByteCounterL,w
+			RETURN
+;--------------------------------------------------------------------
+; in: W: data
+; out: zero flag is set if error (queue overflow)
+; mod: FSR2, temp
+PutByteToMRX_Queue:
+; keep WREG
+			MOVFF	WREG,MRX_KeepWREG
+; check integrity
+			RCALL	ChkMRX_DataPointersIntegrity
+; check if TX queue is full (Counter>=Length)
+			MOVLW	HIGH	_MRX_DataBufferLength
+			SUBWF	MRX_ByteCounterH,w
+			BNZ	PutByteToMRX_Queue01
+			MOVLW	LOW	_MRX_DataBufferLength
+			SUBWF	MRX_ByteCounterL,w
+			BC	PutByteToMRX_QueueFullErr		; queue is full
+PutByteToMRX_Queue01:
+
+; we have free space in buffer
+; calculate address of "last free" location
+			MOVF	MRX_DataPointerL,w
+			ADDWF	MRX_ByteCounterL,w
+			MOVWF	FSR2L
+			MOVF	MRX_DataPointerH,w
+			ADDWFC	MRX_ByteCounterH,w
+			MOVWF	FSR2H
+; check if location exceeds right border then count from the beginning
+			MOVF	FSR2H,w
+			SUBLW	HIGH	MRX_DataBufferEnd
+			BNZ	PutByteToMRX_Queue01a
+			MOVF	FSR2L,w
+			SUBLW	LOW	MRX_DataBufferEnd
+PutByteToMRX_Queue01a:
+			BC	PutByteToMRX_Queue02	; no correction needed
+; select desired position from the beginning
+#if 1
+			MOVLW	LOW	_MRX_DataBufferLength
+			SUBWF	FSR2L,f
+			MOVLW	HIGH	_MRX_DataBufferLength
+			SUBWFB	FSR2H,f
+#else
+			MOVLW	HIGH	MRX_DataBuffer
+			MOVWF	FSR2H
+			MOVLW	LOW	MRX_DataBuffer
+			MOVWF	FSR2L
+#endif
+PutByteToMRX_Queue02:
+; place data there
+			MOVFF	MRX_KeepWREG,INDF2
+; increment counter
+			INCF	MRX_ByteCounterL,f
+			BTFSC	STATUS,Z
+			INCF	MRX_ByteCounterH,f
+#if 0
+; range check - looks like it is not needed
+#endif
+			BCF	STATUS,Z	; ok
+			BRA	PutByteToMRX_QueueRestW
+PutByteToMRX_QueueFullErr:
+#if 1
+; remove this later
+		MOVLW	_MRX_QueueOverflowError
+		CALL	CriticalErrorHalt
+#endif
+; queue overflow error
+			BSF	STATUS,Z
+PutByteToMRX_QueueRestW:
+			MOVFF	MRX_KeepWREG,WREG
+			RETURN
+;--------------------------------------------------------------------
+; out: Zero flag is set if error
+ChkMRX_DataPointersIntegrity:
+; DataPointer should be within specified range from beginning to end address
+			MOVLW	HIGH	MRX_DataBuffer
+			SUBWF	MRX_DataPointerH,w
+			BNZ	ChkMRX_DataPointerValidity01
+			MOVLW	LOW	MRX_DataBuffer
+			SUBWF	MRX_DataPointerL,w
+ChkMRX_DataPointerValidity01:
+			BNC	ChkMRX_DataPointerValidityErr
+;
+			MOVF	MRX_DataPointerH,w
+			SUBLW	HIGH	MRX_DataBufferEnd
+			BNZ	ChkMRX_DataPointerValidity02
+			MOVF	MRX_DataPointerL,w
+			SUBLW	LOW	MRX_DataBufferEnd
+ChkMRX_DataPointerValidity02:
+			BNC	ChkMRX_DataPointerValidityErr
+; verify DataCounter
+			MOVF	MRX_ByteCounterH,w
+			SUBLW	HIGH	_MRX_DataBufferLength
+			BNZ	ChkMRX_DataPointerValidity03
+			MOVF	MRX_ByteCounterL,w
+			SUBLW	LOW	_MRX_DataBufferLength
+ChkMRX_DataPointerValidity03:
+			BNC	ChkMRX_DataPointerValidityErr
+; verified OK
+			BCF	STATUS,Z
+			RETLW	0xFF
+ChkMRX_DataPointerValidityErr:
+; Unexpected condition
+		MOVLW	_MRX_PTR_IntegrityError
+		GOTO	CriticalErrorHalt
+			BSF	STATUS,Z
+			RETLW	0x00
+;--------------------------------------------------------------------
+; out: W: data
+; out: zero flag is set if error (empty queue)
+; mod: FSR2, MRX_Temp
+GetByteFromMRX_Queue:
+; check integrity
+			RCALL	ChkMRX_DataPointersIntegrity
+; check if have something in the RX queue
+			CALL	MRX_QueueStatus
+			BNZ	GetByteFromMRX_Queue01
+; error (empty queue)
+;GetByteFromMRX_QueueEmptyError:
+			MOVLW	0x00
+			BSF	STATUS,Z
+			BRA	GetByteFromMRX_QueueRet
+GetByteFromMRX_Queue01:
+
+; get byte from current pointer and move pointer to the next location
+			MOVFF	MRX_DataPointerL,FSR2L
+			MOVFF	MRX_DataPointerH,FSR2H
+			MOVFF	POSTINC2,MRX_Temp
+; check if location exceeds right border then count from the beginning
+			MOVF	FSR2H,w
+			SUBLW	HIGH	MRX_DataBufferEnd
+			BNZ	GetByteFromMRX_Queue01a
+			MOVF	FSR2L,w
+			SUBLW	LOW	MRX_DataBufferEnd
+GetByteFromMRX_Queue01a:
+		BC	GetByteFromMRX_Queue02	; no correction needed
+; select desired position from the beginning
+			MOVLW	HIGH	MRX_DataBuffer
+			MOVWF	FSR2H
+			MOVLW	LOW	MRX_DataBuffer
+			MOVWF	FSR2L
+GetByteFromMRX_Queue02:
+; update pointer
+			MOVFF	FSR2L,MRX_DataPointerL
+			MOVFF	FSR2H,MRX_DataPointerH
+; decrement counter
+			DECF	MRX_ByteCounterL,f
+			INFSNZ	MRX_ByteCounterL,w
+			DECF	MRX_ByteCounterH,f
+; get current char from the queue
+			MOVFF	MRX_Temp,WREG
+			BCF	STATUS,Z
+GetByteFromMRX_QueueRet:
+			RETURN
+
+;--------------------------------------------------------------------
+; out: zero flag is set if queue is empty
+MRX_QueueStatus:
+			MOVF	MRX_ByteCounterH,w
+			IORWF	MRX_ByteCounterL,w
+			RETURN
+
+;--------------------------------------------------------------------
+QT2_SendCharModemResp:
+			MOVWF	QTX2_Temp
+			CALL	TX2_QueueStatusFull
+			BNZ	QT2_SendCharModemRespRet	; overflow - ignore
+			MOVF	QTX2_Temp,w
+			CALL	PutByteToTX2_Queue
+QT2_SendCharModemRespRet:
+			RETURN

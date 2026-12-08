@@ -1,0 +1,1988 @@
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE  1
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00001 ; Date: 28-June-1999 20:00 Rev. A
+                    00002 ;------------------- Project 'Panasonic PBX protocol analyzer' -------
+                    00003 ; F=10MHz
+                    00004 ; 1 command=.4 mks or .8 mks
+                    00005 ; RC=On, WDT=OFF
+0000                00006 fuses
+                    00007 ; #include <p16F84.in        ; processor specific variable definitions
+                    00008 ;        __CONFIG   _CP_OFF & _WDT_ON & _PWRTE_ON & _RC_OSC
+                    00009                 TITLE   "Project 'Panasonic PBX protocol analyzer'"
+                    00010                 LIST P=16F84
+                    00011 
+                    00012                 INCLUDE "PicReg.equ"
+                    00085                 list
+                    00013                 INCLUDE "Ram.asm"
+                    00001 ;PIC 16F84
+                    00002 ;0C..4F - register file
+                    00003 
+  00000012          00004 Offset                  EQU     12h
+                    00005 
+                    00006 ; used by interrupt routine to count once per second
+  00000016          00007 ElapsedTimeL            EQU     16h     ; Low byte of Timeout value
+  00000017          00008 ElapsedTimeH            EQU     17h     ; High byte of timeout value
+  00000018          00009 ElapsedTimeG            EQU     18h     ; Third byte of timeout value
+                    00010 
+  00000019          00011 BitMask                 EQU     19h     ;used by LED_OutDigit
+  0000001A          00012 LED_Digit               EQU     1Ah     ;used by LED_OutDigit
+  0000001B          00013 LED_Byte                EQU     1Bh     ;
+                    00014 ;LED_DigitsCounter      EQU     1Ch     ;current digit number (Used by LED_OutDigit)
+  0000001D          00015 LED_Data                EQU     1Dh     ;7-segment code
+                    00016 
+  0000001F          00017 State                   EQU     1Fh     ;State of the program
+                    00018 
+  00000020          00019 CurrentDigit            EQU     20h
+  00000021          00020 DelayValue              EQU     21h
+  00000022          00021 DelayTemp               EQU     22h
+                    00022 
+  00000023          00023 KeepW                   EQU     23h
+  00000024          00024 KeepSTATUS              EQU     24h
+                    00025 
+  00000025          00026 TimeoutG                EQU     25h
+  00000026          00027 TimeoutH                EQU     26h
+  00000027          00028 TimeoutL                EQU     27h
+                    00029 
+  00000028          00030 Mode                    EQU     28h
+                    00031 
+  00000029          00032 Flag                    EQU     29h
+  00000000          00033 _ButtonPressed          EQU     0
+  00000001          00034 _Timeout                EQU     1
+  00000002          00035 _TimeUpdated            EQU     2
+                    00036 
+  0000002A          00037 select_temp             EQU     2Ah
+  0000002B          00038 temp                    EQU     2Bh
+                    00039 
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE  2
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00040 ; Variables for interrupt handle procedures
+  0000002C          00041 RAMportA                EQU     2Ch     ; Memory register for PortA
+  0000002D          00042 RAMportAtemp            EQU     2Dh     ; temp for WREG
+  0000002E          00043 RAMportB                EQU     2Eh     ; Memory register for PortB
+  0000002F          00044 RAMportBtemp            EQU     2Fh     ; temp for WREG
+                    00045 
+                    00046 ; Data Buffer
+  00000030          00047 DataBuf                 EQU     30      ; 30-3Fh (19+47)/8=9 bytes really?
+  0000003F          00048 DataBufEnd              EQU     3Fh
+  00000014          00049 BufferLength            EQU     .20     ;DataBufEnd-DataBuf
+                    00050 
+  00000045          00051 TimeCounter             EQU     45h     ; 
+  00000046          00052 BitCounter              EQU     46h     ; 
+                    00053 
+  00000047          00054 temp12                  EQU     47h     ; used by RS232_PutChar1
+                    00055 
+                    00056                 CBLOCK  0x48
+  00000048          00057                         TxReg                   ; Transmit Data Holding/Shift Reg
+  00000049          00058                         RxReg                   ; Rcv Data Holding Reg
+  0000004A          00059                         RxTemp
+  0000004B          00060                         SerialStatus            ; Txmt & Rev Status/Control Reg
+  0000004C          00061                         BitCount
+  0000004D          00062                         ExtraBitCount           ; Parity & Stop Bit Count
+  0000004E          00063                         SaveWReg                ; temp hold reg of WREG on INT
+  0000004F          00064                         SaveStatus              ; temp hold reg of STATUS Reg on INT
+                    00065                 ENDC
+                    00066 
+                    00014                 INCLUDE "Pins.asm"
+                    00001 ;----------------- Pins descriptions --------------
+                    00002 
+                    00003 ;Port_A
+  00000000          00004 _RedLED         EQU     .0
+  00000001          00005 _GreenLED       EQU     .1
+                    00006 
+  00000010          00007 _Init_A         EQU     B'00010000'
+                    00008 
+                    00009 ;Port_B
+  00000006          00010 _SerialPortTX   EQU     Port_B
+  00000000          00011 _TX             EQU     0       ; serial output transmit signal
+                    00012 
+  00000001          00013 _GetA           EQU     .1      ; bit 1
+  00000002          00014 _GetB           EQU     .2      ; bit 2
+  00000007          00015 _GetKey         EQU     .7      ; bit 7
+                    00016 
+  000000FE          00017 _Init_B         EQU     B'11111110'     ; input
+                    00018 
+                    00019 ;**************************************************************************************************
+                    00020 ;                       Pin Assignements
+                    00021 ;**************************************************************************************************
+                    00022 #define RX_MASK 0x10            ; RX pin is connected to RA4, ie. bit 4
+                    00023 #define RX_Pin  Port_A,4        ; RX Pin : RA4
+                    00024 #define RX      RxTemp,4
+                    00025 
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE  3
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00026 #define _txmtProgress   SerialStatus,0
+                    00027 #define _txmtEnable     SerialStatus,1
+                    00028 
+                    00029 #define _rcvProgress    SerialStatus,2
+                    00030 #define _rcvOver        SerialStatus,3
+                    00031 #define _ParityErr      SerialStatus,4
+                    00032 #define _FrameErr       SerialStatus,5
+                    00033 
+                    00034 #define _parityBit      SerialStatus,7
+                    00035 
+                    00015                 INCLUDE "Const.asm"
+                    00001 ;PIC 16F84
+                    00002 ;--------- Constants -------------------
+                    00003 
+                    00016 
+  00000001          00017 TRUE    equ     1
+  00000000          00018 FALSE   equ     0
+                    00019 
+0000                00020                 ORG     0000h
+                    00021 
+0000 2805           00022                 GOTO    Start           ; 0000
+0001 0000           00023                 NOP                     ; 0001
+0002 0000           00024                 NOP                     ; 0002
+0003 0000           00025                 NOP                     ; 0003
+0004 2A76           00026                 GOTO    Interrupt       ; 0004
+                    00027 
+0005                00028 Start:
+0005 2220           00029                 CALL    PowerOnInit
+0006 2286           00030                 CALL    InitSerialPort
+0007                00031 Begin:
+                    00032 ;               CALL    Wait
+0007 2063           00033                 CALL    TestGetData
+0008 2042           00034                 CALL    SendData
+0009 2807           00035                 GOTO    Begin
+                    00036 
+                    00037 ;--------------------------------------------------------------------
+000A                00038 GetData:
+000A 2038           00039                 CALL    ClearBuffer
+                    00040 ; waiting for the 'START SIGNAL' to appear
+000B                00041 WaitForStart:
+000B 1C86           00042                 BTFSS   Port_B,_GetA
+000C 280B           00043                 GOTO    WaitForStart
+                    00044 ; waiting for the 'START SIGNAL' to finish
+000D                00045 WaitForStart1:
+000D 1886           00046                 BTFSC   Port_B,_GetA
+000E 280D           00047                 GOTO    WaitForStart1
+                    00048 ; Collect RealData
+000F 2237           00049                 CALL    Delay25_6mks
+0010 222B           00050                 CALL    Delay3_2mks     ; right to the pulse middle
+0011 1D06           00051                 BTFSS   Port_B,_GetB
+0012 17B0           00052                 BSF     DataBuf+0,7     ; 00
+0013 2232           00053                 CALL    Delay2_4mks
+                    00054 
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE  4
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0014 2237           00055                 CALL    Delay25_6mks
+0015 222B           00056                 CALL    Delay3_2mks     ; right to the pulse middle
+0016 1D06           00057                 BTFSS   Port_B,_GetB
+0017 1730           00058                 BSF     DataBuf+0,6     ; 01
+0018 2232           00059                 CALL    Delay2_4mks
+                    00060 
+0019 2237           00061                 CALL    Delay25_6mks
+001A 222B           00062                 CALL    Delay3_2mks     ; right to the pulse middle
+001B 1D06           00063                 BTFSS   Port_B,_GetB
+001C 16B0           00064                 BSF     DataBuf+0,5     ; 02
+001D 2232           00065                 CALL    Delay2_4mks
+                    00066 
+001E 2237           00067                 CALL    Delay25_6mks
+001F 222B           00068                 CALL    Delay3_2mks     ; right to the pulse middle
+0020 1D06           00069                 BTFSS   Port_B,_GetB
+0021 1630           00070                 BSF     DataBuf+0,4     ; 03
+0022 2232           00071                 CALL    Delay2_4mks
+                    00072 
+0023 2237           00073                 CALL    Delay25_6mks
+0024 222B           00074                 CALL    Delay3_2mks     ; right to the pulse middle
+0025 1D06           00075                 BTFSS   Port_B,_GetB
+0026 15B0           00076                 BSF     DataBuf+0,3     ; 04
+0027 2232           00077                 CALL    Delay2_4mks
+                    00078 
+0028 2237           00079                 CALL    Delay25_6mks
+0029 222B           00080                 CALL    Delay3_2mks     ; right to the pulse middle
+002A 1D06           00081                 BTFSS   Port_B,_GetB
+002B 1530           00082                 BSF     DataBuf+0,2     ; 05
+002C 2232           00083                 CALL    Delay2_4mks
+                    00084 
+002D 2237           00085                 CALL    Delay25_6mks
+002E 222B           00086                 CALL    Delay3_2mks     ; right to the pulse middle
+002F 1D06           00087                 BTFSS   Port_B,_GetB
+0030 14B0           00088                 BSF     DataBuf+0,1     ; 06
+0031 2232           00089                 CALL    Delay2_4mks
+                    00090 
+0032 2237           00091                 CALL    Delay25_6mks
+0033 222B           00092                 CALL    Delay3_2mks     ; right to the pulse middle
+0034 1D06           00093                 BTFSS   Port_B,_GetB
+0035 1430           00094                 BSF     DataBuf+0,0     ; 07
+0036 2232           00095                 CALL    Delay2_4mks
+                    00096 
+0037 0008           00097                 RETURN
+                    00098 
+                    00099 ;--------------------------------------------------------------------
+0038                00100 ClearBuffer:
+0038 3030           00101                 MOVLW   DataBuf
+0039 0084           00102                 MOVWF   FSR
+003A 3014           00103                 MOVLW   BufferLength
+003B 00C6           00104                 MOVWF   BitCounter
+003C                00105 ClearBufferCycle:
+003C 3030           00106                 MOVLW   '0'
+003D 0080           00107                 MOVWF   INDF0
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE  5
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+003E 0A84           00108                 INCF    FSR,f
+003F 0BC6           00109                 DECFSZ  BitCounter,f
+0040 283C           00110                 GOTO    ClearBufferCycle
+0041 0008           00111                 RETURN
+                    00112 
+                    00113 ;--------------------------------------------------------------------
+0042                00114 SendData:
+0042 2212           00115                 CALL    GreenLEDon
+0043 3023           00116                 MOVLW   '#'
+0044 2292           00117                 CALL    RS232_PutChar1
+0045 3030           00118                 MOVLW   DataBuf
+0046 0084           00119                 MOVWF   FSR
+0047 3014           00120                 MOVLW   BufferLength
+0048 00C6           00121                 MOVWF   BitCounter
+0049                00122 SendDataCycle:
+0049 0800           00123                 MOVF    INDF0,w
+004A 2292           00124                 CALL    RS232_PutChar1
+004B 0A84           00125                 INCF    FSR,f
+004C 0BC6           00126                 DECFSZ  BitCounter,f
+004D 2849           00127                 GOTO    SendDataCycle
+004E 300D           00128                 MOVLW   0dh
+004F 2292           00129                 CALL    RS232_PutChar1
+0050 300A           00130                 MOVLW   0Ah
+0051 2292           00131                 CALL    RS232_PutChar1
+0052 2214           00132                 CALL    GreenLEDoff
+0053 0008           00133                 RETURN
+                    00134 
+                    00135 ;--------------------------------------------------------------------
+0054                00136 Delay:
+0054 00A2           00137                 MOVWF   DelayTemp
+0055 30DC           00138                 MOVLW   .220
+0056 00A1           00139                 MoVWF   DelayValue
+0057 03A1           00140 Dly:            DECF    DelayValue,f
+0058 1D03           00141                 BTFSS   STATUS,Z
+0059 2857           00142                 GOTO    Dly
+005A 0822           00143                 MOVF    DelayTemp,w
+005B 0008           00144                 RETURN
+                    00145 
+                    00146 ;--------------------------------------------------------------------
+005C                00147 Wait:   ; waiting 'clean' state to beging
+005C 30C8           00148                 MOVLW   .200
+005D 00C5           00149                 MOVWF   TimeCounter
+005E                00150 Wait00:
+005E 1D06           00151                 BTFSS   Port_B,_GetB
+005F 285C           00152                 GOTO    Wait
+                    00153 ;
+0060 0BC5           00154                 DECFSZ  TimeCounter,f
+0061 285E           00155                 GOTO    Wait00
+0062 0008           00156                 RETURN
+                    00157 
+                    00158 ;--------------------------------------------------------------------
+0063                00159 TestGetData:
+0063 2038           00160                 CALL    ClearBuffer
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE  6
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0064 3030           00161                 MOVLW   DataBuf
+0065 0084           00162                 MOVWF   FSR
+0066 3010           00163                 MOVLW   .16
+0067 00C5           00164                 MOVWF   TimeCounter
+0068 3015           00165                 MOVLW   BufferLength+1
+0069 00C6           00166                 MOVWF   BitCounter
+                    00167 ; waiting for the 'START SIGNAL' to appear
+006A                00168 TWaitForStart:
+006A 1906           00169                 BTFSC   Port_B,_GetB
+006B 286A           00170                 GOTO    TWaitForStart
+                    00171 ; waiting for the 'START SIGNAL' to finish
+006C                00172 TWaitForStart1:
+006C 1D06           00173                 BTFSS   Port_B,_GetB
+006D 286C           00174                 GOTO    TWaitForStart1
+                    00175 ; Collect RealData
+006E                00176 Cycle00:
+006E 1D06           00177                 BTFSS   Port_B,_GetB            ; 0.4mks
+006F 2878           00178                 GOTO    Next00                  ; 0.4mks
+                    00179 ; dec time counter
+0070 0BC5           00180                 DECFSZ  TimeCounter,f           ; 0.4mks
+0071 286E           00181                 GOTO    Cycle00                 ; 0.4mks
+                    00182 ; Timeout for current bit expired
+                    00183 ; Current bit is zero
+0072 3010           00184                 MOVLW   .16
+0073 00C5           00185                 MOVWF   TimeCounter
+0074 0A84           00186                 INCF    FSR,f
+0075                00187 Next01:
+0075 0BC6           00188                 DECFSZ  BitCounter,f
+0076 286E           00189                 GOTO    Cycle00 
+0077 2880           00190                 GOTO    Finish
+0078                00191 Next00:
+0078 300E           00192                 MOVLW   .14
+0079 00C5           00193                 MOVWF   TimeCounter
+007A 3031           00194                 MOVLW   '1'
+007B 0080           00195                 MOVWF   INDF0
+007C 0A84           00196                 INCF    FSR,f
+007D                00197 Next02:
+007D 1D06           00198                 BTFSS   Port_B,_GetB
+007E 287D           00199                 GOTO    Next02                  ; wait till the end of current pulse
+007F 2875           00200                 GOTO    Next01          
+0080                00201 Finish:
+                    00202                 
+0080 0008           00203                 RETURN
+                    00204 
+0081                00205 SetCurrentBitToZero:
+0081 3030           00206                 MOVLW   '0'
+0082 0080           00207                 MOVWF   INDF0
+0083 0A84           00208                 INCF    FSR,f
+0084 0008           00209                 RETURN
+0085                00210 SetCurrentBitToOne:
+0085 3031           00211                 MOVLW   '1'
+0086 0080           00212                 MOVWF   INDF0
+0087 0A84           00213                 INCF    FSR,f
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE  7
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0088 0008           00214                 RETURN
+                    00215 
+                    00216 
+0089 1D06           00217                 BTFSS   Port_B,_GetB            ; 0.4mks
+008A 17B0           00218                 BSF     DataBuf+0,7     ; 00
+008B 1D06           00219                 BTFSS   Port_B,_GetB
+008C 1730           00220                 BSF     DataBuf+0,6     ; 00
+008D 1D06           00221                 BTFSS   Port_B,_GetB
+008E 16B0           00222                 BSF     DataBuf+0,5     ; 00
+008F 1D06           00223                 BTFSS   Port_B,_GetB
+0090 1630           00224                 BSF     DataBuf+0,4     ; 00
+0091 1D06           00225                 BTFSS   Port_B,_GetB
+0092 15B0           00226                 BSF     DataBuf+0,3     ; 00
+0093 1D06           00227                 BTFSS   Port_B,_GetB
+0094 1530           00228                 BSF     DataBuf+0,2     ; 00
+0095 1D06           00229                 BTFSS   Port_B,_GetB
+0096 14B0           00230                 BSF     DataBuf+0,1     ; 00
+0097 1D06           00231                 BTFSS   Port_B,_GetB
+0098 1430           00232                 BSF     DataBuf+0,0     ; 00
+                    00233 
+                    00234 ;1
+0099 1D06           00235                 BTFSS   Port_B,_GetB            ; 0.4mks
+009A 17B1           00236                 BSF     DataBuf+1,7     ; 00
+009B 1D06           00237                 BTFSS   Port_B,_GetB
+009C 1731           00238                 BSF     DataBuf+1,6     ; 00
+009D 1D06           00239                 BTFSS   Port_B,_GetB
+009E 16B1           00240                 BSF     DataBuf+1,5     ; 00
+009F 1D06           00241                 BTFSS   Port_B,_GetB
+00A0 1631           00242                 BSF     DataBuf+1,4     ; 00
+00A1 1D06           00243                 BTFSS   Port_B,_GetB
+00A2 15B1           00244                 BSF     DataBuf+1,3     ; 00
+00A3 1D06           00245                 BTFSS   Port_B,_GetB
+00A4 1531           00246                 BSF     DataBuf+1,2     ; 00
+00A5 1D06           00247                 BTFSS   Port_B,_GetB
+00A6 14B1           00248                 BSF     DataBuf+1,1     ; 00
+00A7 1D06           00249                 BTFSS   Port_B,_GetB
+00A8 1431           00250                 BSF     DataBuf+1,0     ; 00
+                    00251 ;2
+00A9 1D06           00252                 BTFSS   Port_B,_GetB            ; 0.4mks
+00AA 17B2           00253                 BSF     DataBuf+2,7     ; 00
+00AB 1D06           00254                 BTFSS   Port_B,_GetB
+00AC 1732           00255                 BSF     DataBuf+2,6     ; 00
+00AD 1D06           00256                 BTFSS   Port_B,_GetB
+00AE 16B2           00257                 BSF     DataBuf+2,5     ; 00
+00AF 1D06           00258                 BTFSS   Port_B,_GetB
+00B0 1632           00259                 BSF     DataBuf+2,4     ; 00
+00B1 1D06           00260                 BTFSS   Port_B,_GetB
+00B2 15B2           00261                 BSF     DataBuf+2,3     ; 00
+00B3 1D06           00262                 BTFSS   Port_B,_GetB
+00B4 1532           00263                 BSF     DataBuf+2,2     ; 00
+00B5 1D06           00264                 BTFSS   Port_B,_GetB
+00B6 14B2           00265                 BSF     DataBuf+2,1     ; 00
+00B7 1D06           00266                 BTFSS   Port_B,_GetB
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE  8
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00B8 1432           00267                 BSF     DataBuf+2,0     ; 00
+                    00268 ;3
+00B9 1D06           00269                 BTFSS   Port_B,_GetB            ; 0.4mks
+00BA 17B3           00270                 BSF     DataBuf+3,7     ; 00
+00BB 1D06           00271                 BTFSS   Port_B,_GetB
+00BC 1733           00272                 BSF     DataBuf+3,6     ; 00
+00BD 1D06           00273                 BTFSS   Port_B,_GetB
+00BE 16B3           00274                 BSF     DataBuf+3,5     ; 00
+00BF 1D06           00275                 BTFSS   Port_B,_GetB
+00C0 1633           00276                 BSF     DataBuf+3,4     ; 00
+00C1 1D06           00277                 BTFSS   Port_B,_GetB
+00C2 15B3           00278                 BSF     DataBuf+3,3     ; 00
+00C3 1D06           00279                 BTFSS   Port_B,_GetB
+00C4 1533           00280                 BSF     DataBuf+3,2     ; 00
+00C5 1D06           00281                 BTFSS   Port_B,_GetB
+00C6 14B3           00282                 BSF     DataBuf+3,1     ; 00
+00C7 1D06           00283                 BTFSS   Port_B,_GetB
+00C8 1433           00284                 BSF     DataBuf+3,0     ; 00
+                    00285 ;4
+00C9 1D06           00286                 BTFSS   Port_B,_GetB            ; 0.4mks
+00CA 17B4           00287                 BSF     DataBuf+4,7     ; 00
+00CB 1D06           00288                 BTFSS   Port_B,_GetB
+00CC 1734           00289                 BSF     DataBuf+4,6     ; 00
+00CD 1D06           00290                 BTFSS   Port_B,_GetB
+00CE 16B4           00291                 BSF     DataBuf+4,5     ; 00
+00CF 1D06           00292                 BTFSS   Port_B,_GetB
+00D0 1634           00293                 BSF     DataBuf+4,4     ; 00
+00D1 1D06           00294                 BTFSS   Port_B,_GetB
+00D2 15B4           00295                 BSF     DataBuf+4,3     ; 00
+00D3 1D06           00296                 BTFSS   Port_B,_GetB
+00D4 1534           00297                 BSF     DataBuf+4,2     ; 00
+00D5 1D06           00298                 BTFSS   Port_B,_GetB
+00D6 14B4           00299                 BSF     DataBuf+4,1     ; 00
+00D7 1D06           00300                 BTFSS   Port_B,_GetB
+00D8 1434           00301                 BSF     DataBuf+4,0     ; 00
+                    00302 ;5
+00D9 1D06           00303                 BTFSS   Port_B,_GetB            ; 0.4mks
+00DA 17B5           00304                 BSF     DataBuf+5,7     ; 00
+00DB 1D06           00305                 BTFSS   Port_B,_GetB
+00DC 1735           00306                 BSF     DataBuf+5,6     ; 00
+00DD 1D06           00307                 BTFSS   Port_B,_GetB
+00DE 16B5           00308                 BSF     DataBuf+5,5     ; 00
+00DF 1D06           00309                 BTFSS   Port_B,_GetB
+00E0 1635           00310                 BSF     DataBuf+5,4     ; 00
+00E1 1D06           00311                 BTFSS   Port_B,_GetB
+00E2 15B5           00312                 BSF     DataBuf+5,3     ; 00
+00E3 1D06           00313                 BTFSS   Port_B,_GetB
+00E4 1535           00314                 BSF     DataBuf+5,2     ; 00
+00E5 1D06           00315                 BTFSS   Port_B,_GetB
+00E6 14B5           00316                 BSF     DataBuf+5,1     ; 00
+00E7 1D06           00317                 BTFSS   Port_B,_GetB
+00E8 1435           00318                 BSF     DataBuf+5,0     ; 00
+                    00319 ;6
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE  9
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00E9 1D06           00320                 BTFSS   Port_B,_GetB            ; 0.4mks
+00EA 17B6           00321                 BSF     DataBuf+6,7     ; 00
+00EB 1D06           00322                 BTFSS   Port_B,_GetB
+00EC 1736           00323                 BSF     DataBuf+6,6     ; 00
+00ED 1D06           00324                 BTFSS   Port_B,_GetB
+00EE 16B6           00325                 BSF     DataBuf+6,5     ; 00
+00EF 1D06           00326                 BTFSS   Port_B,_GetB
+00F0 1636           00327                 BSF     DataBuf+6,4     ; 00
+00F1 1D06           00328                 BTFSS   Port_B,_GetB
+00F2 15B6           00329                 BSF     DataBuf+6,3     ; 00
+00F3 1D06           00330                 BTFSS   Port_B,_GetB
+00F4 1536           00331                 BSF     DataBuf+6,2     ; 00
+00F5 1D06           00332                 BTFSS   Port_B,_GetB
+00F6 14B6           00333                 BSF     DataBuf+6,1     ; 00
+00F7 1D06           00334                 BTFSS   Port_B,_GetB
+00F8 1436           00335                 BSF     DataBuf+6,0     ; 00
+                    00336 ;7
+00F9 1D06           00337                 BTFSS   Port_B,_GetB            ; 0.4mks
+00FA 17B7           00338                 BSF     DataBuf+7,7     ; 00
+00FB 1D06           00339                 BTFSS   Port_B,_GetB
+00FC 1737           00340                 BSF     DataBuf+7,6     ; 00
+00FD 1D06           00341                 BTFSS   Port_B,_GetB
+00FE 16B7           00342                 BSF     DataBuf+7,5     ; 00
+00FF 1D06           00343                 BTFSS   Port_B,_GetB
+0100 1637           00344                 BSF     DataBuf+7,4     ; 00
+0101 1D06           00345                 BTFSS   Port_B,_GetB
+0102 15B7           00346                 BSF     DataBuf+7,3     ; 00
+0103 1D06           00347                 BTFSS   Port_B,_GetB
+0104 1537           00348                 BSF     DataBuf+7,2     ; 00
+0105 1D06           00349                 BTFSS   Port_B,_GetB
+0106 14B7           00350                 BSF     DataBuf+7,1     ; 00
+0107 1D06           00351                 BTFSS   Port_B,_GetB
+0108 1437           00352                 BSF     DataBuf+7,0     ; 00
+                    00353 ;8
+0109 1D06           00354                 BTFSS   Port_B,_GetB            ; 0.4mks
+010A 17B8           00355                 BSF     DataBuf+8,7     ; 00
+010B 1D06           00356                 BTFSS   Port_B,_GetB
+010C 1738           00357                 BSF     DataBuf+8,6     ; 00
+010D 1D06           00358                 BTFSS   Port_B,_GetB
+010E 16B8           00359                 BSF     DataBuf+8,5     ; 00
+010F 1D06           00360                 BTFSS   Port_B,_GetB
+0110 1638           00361                 BSF     DataBuf+8,4     ; 00
+0111 1D06           00362                 BTFSS   Port_B,_GetB
+0112 15B8           00363                 BSF     DataBuf+8,3     ; 00
+0113 1D06           00364                 BTFSS   Port_B,_GetB
+0114 1538           00365                 BSF     DataBuf+8,2     ; 00
+0115 1D06           00366                 BTFSS   Port_B,_GetB
+0116 14B8           00367                 BSF     DataBuf+8,1     ; 00
+0117 1D06           00368                 BTFSS   Port_B,_GetB
+0118 1438           00369                 BSF     DataBuf+8,0     ; 00
+                    00370 
+                    00371 ;9
+0119 1D06           00372                 BTFSS   Port_B,_GetB            ; 0.4mks
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE 10
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+011A 17B9           00373                 BSF     DataBuf+9,7     ; 00
+011B 1D06           00374                 BTFSS   Port_B,_GetB
+011C 1739           00375                 BSF     DataBuf+9,6     ; 00
+011D 1D06           00376                 BTFSS   Port_B,_GetB
+011E 16B9           00377                 BSF     DataBuf+9,5     ; 00
+011F 1D06           00378                 BTFSS   Port_B,_GetB
+0120 1639           00379                 BSF     DataBuf+9,4     ; 00
+0121 1D06           00380                 BTFSS   Port_B,_GetB
+0122 15B9           00381                 BSF     DataBuf+9,3     ; 00
+0123 1D06           00382                 BTFSS   Port_B,_GetB
+0124 1539           00383                 BSF     DataBuf+9,2     ; 00
+0125 1D06           00384                 BTFSS   Port_B,_GetB
+0126 14B9           00385                 BSF     DataBuf+9,1     ; 00
+0127 1D06           00386                 BTFSS   Port_B,_GetB
+0128 1439           00387                 BSF     DataBuf+9,0     ; 00
+                    00388 
+                    00389 ;10
+0129 1D06           00390                 BTFSS   Port_B,_GetB            ; 0.4mks
+012A 17BA           00391                 BSF     DataBuf+.10,7   ; 00
+012B 1D06           00392                 BTFSS   Port_B,_GetB
+012C 173A           00393                 BSF     DataBuf+.10,6   ; 00
+012D 1D06           00394                 BTFSS   Port_B,_GetB
+012E 16BA           00395                 BSF     DataBuf+.10,5   ; 00
+012F 1D06           00396                 BTFSS   Port_B,_GetB
+0130 163A           00397                 BSF     DataBuf+.10,4   ; 00
+0131 1D06           00398                 BTFSS   Port_B,_GetB
+0132 15BA           00399                 BSF     DataBuf+.10,3   ; 00
+0133 1D06           00400                 BTFSS   Port_B,_GetB
+0134 153A           00401                 BSF     DataBuf+.10,2   ; 00
+0135 1D06           00402                 BTFSS   Port_B,_GetB
+0136 14BA           00403                 BSF     DataBuf+.10,1   ; 00
+0137 1D06           00404                 BTFSS   Port_B,_GetB
+0138 143A           00405                 BSF     DataBuf+.10,0   ; 00
+                    00406 ;11
+0139 1D06           00407                 BTFSS   Port_B,_GetB            ; 0.4mks
+013A 17BB           00408                 BSF     DataBuf+.11,7   ; 00
+013B 1D06           00409                 BTFSS   Port_B,_GetB
+013C 173B           00410                 BSF     DataBuf+.11,6   ; 00
+013D 1D06           00411                 BTFSS   Port_B,_GetB
+013E 16BB           00412                 BSF     DataBuf+.11,5   ; 00
+013F 1D06           00413                 BTFSS   Port_B,_GetB
+0140 163B           00414                 BSF     DataBuf+.11,4   ; 00
+0141 1D06           00415                 BTFSS   Port_B,_GetB
+0142 15BB           00416                 BSF     DataBuf+.11,3   ; 00
+0143 1D06           00417                 BTFSS   Port_B,_GetB
+0144 153B           00418                 BSF     DataBuf+.11,2   ; 00
+0145 1D06           00419                 BTFSS   Port_B,_GetB
+0146 14BB           00420                 BSF     DataBuf+.11,1   ; 00
+0147 1D06           00421                 BTFSS   Port_B,_GetB
+0148 143B           00422                 BSF     DataBuf+.11,0   ; 00
+                    00423 
+0149 0008           00424                 RETURN
+                    00425 
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE 11
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00426 ;--------------------------------------------------------------------
+014A                00427 GetA:
+014A 1C86           00428                 BTFSS   Port_B,_GetA            ; 0.4mks
+014B 17B0           00429                 BSF     DataBuf+0,7     ; 00
+014C 1C86           00430                 BTFSS   Port_B,_GetA
+014D 1730           00431                 BSF     DataBuf+0,6     ; 00
+014E 1C86           00432                 BTFSS   Port_B,_GetA
+014F 16B0           00433                 BSF     DataBuf+0,5     ; 00
+0150 1C86           00434                 BTFSS   Port_B,_GetA
+0151 1630           00435                 BSF     DataBuf+0,4     ; 00
+0152 1C86           00436                 BTFSS   Port_B,_GetA
+0153 15B0           00437                 BSF     DataBuf+0,3     ; 00
+0154 1C86           00438                 BTFSS   Port_B,_GetA
+0155 1530           00439                 BSF     DataBuf+0,2     ; 00
+0156 1C86           00440                 BTFSS   Port_B,_GetA
+0157 14B0           00441                 BSF     DataBuf+0,1     ; 00
+0158 1C86           00442                 BTFSS   Port_B,_GetA
+0159 1430           00443                 BSF     DataBuf+0,0     ; 00
+                    00444 
+                    00445 ;1
+015A 1C86           00446                 BTFSS   Port_B,_GetA            ; 0.4mks
+015B 17B1           00447                 BSF     DataBuf+1,7     ; 00
+015C 1C86           00448                 BTFSS   Port_B,_GetA
+015D 1731           00449                 BSF     DataBuf+1,6     ; 00
+015E 1C86           00450                 BTFSS   Port_B,_GetA
+015F 16B1           00451                 BSF     DataBuf+1,5     ; 00
+0160 1C86           00452                 BTFSS   Port_B,_GetA
+0161 1631           00453                 BSF     DataBuf+1,4     ; 00
+0162 1C86           00454                 BTFSS   Port_B,_GetA
+0163 15B1           00455                 BSF     DataBuf+1,3     ; 00
+0164 1C86           00456                 BTFSS   Port_B,_GetA
+0165 1531           00457                 BSF     DataBuf+1,2     ; 00
+0166 1C86           00458                 BTFSS   Port_B,_GetA
+0167 14B1           00459                 BSF     DataBuf+1,1     ; 00
+0168 1C86           00460                 BTFSS   Port_B,_GetA
+0169 1431           00461                 BSF     DataBuf+1,0     ; 00
+                    00462 ;2
+016A 1C86           00463                 BTFSS   Port_B,_GetA            ; 0.4mks
+016B 17B2           00464                 BSF     DataBuf+2,7     ; 00
+016C 1C86           00465                 BTFSS   Port_B,_GetA
+016D 1732           00466                 BSF     DataBuf+2,6     ; 00
+016E 1C86           00467                 BTFSS   Port_B,_GetA
+016F 16B2           00468                 BSF     DataBuf+2,5     ; 00
+0170 1C86           00469                 BTFSS   Port_B,_GetA
+0171 1632           00470                 BSF     DataBuf+2,4     ; 00
+0172 1C86           00471                 BTFSS   Port_B,_GetA
+0173 15B2           00472                 BSF     DataBuf+2,3     ; 00
+0174 1C86           00473                 BTFSS   Port_B,_GetA
+0175 1532           00474                 BSF     DataBuf+2,2     ; 00
+0176 1C86           00475                 BTFSS   Port_B,_GetA
+0177 14B2           00476                 BSF     DataBuf+2,1     ; 00
+0178 1C86           00477                 BTFSS   Port_B,_GetA
+0179 1432           00478                 BSF     DataBuf+2,0     ; 00
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE 12
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00479 ;3
+017A 1C86           00480                 BTFSS   Port_B,_GetA            ; 0.4mks
+017B 17B3           00481                 BSF     DataBuf+3,7     ; 00
+017C 1C86           00482                 BTFSS   Port_B,_GetA
+017D 1733           00483                 BSF     DataBuf+3,6     ; 00
+017E 1C86           00484                 BTFSS   Port_B,_GetA
+017F 16B3           00485                 BSF     DataBuf+3,5     ; 00
+0180 1C86           00486                 BTFSS   Port_B,_GetA
+0181 1633           00487                 BSF     DataBuf+3,4     ; 00
+0182 1C86           00488                 BTFSS   Port_B,_GetA
+0183 15B3           00489                 BSF     DataBuf+3,3     ; 00
+0184 1C86           00490                 BTFSS   Port_B,_GetA
+0185 1533           00491                 BSF     DataBuf+3,2     ; 00
+0186 1C86           00492                 BTFSS   Port_B,_GetA
+0187 14B3           00493                 BSF     DataBuf+3,1     ; 00
+0188 1C86           00494                 BTFSS   Port_B,_GetA
+0189 1433           00495                 BSF     DataBuf+3,0     ; 00
+                    00496 ;4
+018A 1C86           00497                 BTFSS   Port_B,_GetA            ; 0.4mks
+018B 17B4           00498                 BSF     DataBuf+4,7     ; 00
+018C 1C86           00499                 BTFSS   Port_B,_GetA
+018D 1734           00500                 BSF     DataBuf+4,6     ; 00
+018E 1C86           00501                 BTFSS   Port_B,_GetA
+018F 16B4           00502                 BSF     DataBuf+4,5     ; 00
+0190 1C86           00503                 BTFSS   Port_B,_GetA
+0191 1634           00504                 BSF     DataBuf+4,4     ; 00
+0192 1C86           00505                 BTFSS   Port_B,_GetA
+0193 15B4           00506                 BSF     DataBuf+4,3     ; 00
+0194 1C86           00507                 BTFSS   Port_B,_GetA
+0195 1534           00508                 BSF     DataBuf+4,2     ; 00
+0196 1C86           00509                 BTFSS   Port_B,_GetA
+0197 14B4           00510                 BSF     DataBuf+4,1     ; 00
+0198 1C86           00511                 BTFSS   Port_B,_GetA
+0199 1434           00512                 BSF     DataBuf+4,0     ; 00
+                    00513 ;5
+019A 1C86           00514                 BTFSS   Port_B,_GetA            ; 0.4mks
+019B 17B5           00515                 BSF     DataBuf+5,7     ; 00
+019C 1C86           00516                 BTFSS   Port_B,_GetA
+019D 1735           00517                 BSF     DataBuf+5,6     ; 00
+019E 1C86           00518                 BTFSS   Port_B,_GetA
+019F 16B5           00519                 BSF     DataBuf+5,5     ; 00
+01A0 1C86           00520                 BTFSS   Port_B,_GetA
+01A1 1635           00521                 BSF     DataBuf+5,4     ; 00
+01A2 1C86           00522                 BTFSS   Port_B,_GetA
+01A3 15B5           00523                 BSF     DataBuf+5,3     ; 00
+01A4 1C86           00524                 BTFSS   Port_B,_GetA
+01A5 1535           00525                 BSF     DataBuf+5,2     ; 00
+01A6 1C86           00526                 BTFSS   Port_B,_GetA
+01A7 14B5           00527                 BSF     DataBuf+5,1     ; 00
+01A8 1C86           00528                 BTFSS   Port_B,_GetA
+01A9 1435           00529                 BSF     DataBuf+5,0     ; 00
+                    00530 ;6
+01AA 1C86           00531                 BTFSS   Port_B,_GetA            ; 0.4mks
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE 13
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01AB 17B6           00532                 BSF     DataBuf+6,7     ; 00
+01AC 1C86           00533                 BTFSS   Port_B,_GetA
+01AD 1736           00534                 BSF     DataBuf+6,6     ; 00
+01AE 1C86           00535                 BTFSS   Port_B,_GetA
+01AF 16B6           00536                 BSF     DataBuf+6,5     ; 00
+01B0 1C86           00537                 BTFSS   Port_B,_GetA
+01B1 1636           00538                 BSF     DataBuf+6,4     ; 00
+01B2 1C86           00539                 BTFSS   Port_B,_GetA
+01B3 15B6           00540                 BSF     DataBuf+6,3     ; 00
+01B4 1C86           00541                 BTFSS   Port_B,_GetA
+01B5 1536           00542                 BSF     DataBuf+6,2     ; 00
+01B6 1C86           00543                 BTFSS   Port_B,_GetA
+01B7 14B6           00544                 BSF     DataBuf+6,1     ; 00
+01B8 1C86           00545                 BTFSS   Port_B,_GetA
+01B9 1436           00546                 BSF     DataBuf+6,0     ; 00
+                    00547 ;7
+01BA 1C86           00548                 BTFSS   Port_B,_GetA            ; 0.4mks
+01BB 17B7           00549                 BSF     DataBuf+7,7     ; 00
+01BC 1C86           00550                 BTFSS   Port_B,_GetA
+01BD 1737           00551                 BSF     DataBuf+7,6     ; 00
+01BE 1C86           00552                 BTFSS   Port_B,_GetA
+01BF 16B7           00553                 BSF     DataBuf+7,5     ; 00
+01C0 1C86           00554                 BTFSS   Port_B,_GetA
+01C1 1637           00555                 BSF     DataBuf+7,4     ; 00
+01C2 1C86           00556                 BTFSS   Port_B,_GetA
+01C3 15B7           00557                 BSF     DataBuf+7,3     ; 00
+01C4 1C86           00558                 BTFSS   Port_B,_GetA
+01C5 1537           00559                 BSF     DataBuf+7,2     ; 00
+01C6 1C86           00560                 BTFSS   Port_B,_GetA
+01C7 14B7           00561                 BSF     DataBuf+7,1     ; 00
+01C8 1C86           00562                 BTFSS   Port_B,_GetA
+01C9 1437           00563                 BSF     DataBuf+7,0     ; 00
+                    00564 ;8
+01CA 1C86           00565                 BTFSS   Port_B,_GetA            ; 0.4mks
+01CB 17B8           00566                 BSF     DataBuf+8,7     ; 00
+01CC 1C86           00567                 BTFSS   Port_B,_GetA
+01CD 1738           00568                 BSF     DataBuf+8,6     ; 00
+01CE 1C86           00569                 BTFSS   Port_B,_GetA
+01CF 16B8           00570                 BSF     DataBuf+8,5     ; 00
+01D0 1C86           00571                 BTFSS   Port_B,_GetA
+01D1 1638           00572                 BSF     DataBuf+8,4     ; 00
+01D2 1C86           00573                 BTFSS   Port_B,_GetA
+01D3 15B8           00574                 BSF     DataBuf+8,3     ; 00
+01D4 1C86           00575                 BTFSS   Port_B,_GetA
+01D5 1538           00576                 BSF     DataBuf+8,2     ; 00
+01D6 1C86           00577                 BTFSS   Port_B,_GetA
+01D7 14B8           00578                 BSF     DataBuf+8,1     ; 00
+01D8 1C86           00579                 BTFSS   Port_B,_GetA
+01D9 1438           00580                 BSF     DataBuf+8,0     ; 00
+                    00581 
+                    00582 ;9
+01DA 1C86           00583                 BTFSS   Port_B,_GetA            ; 0.4mks
+01DB 17B9           00584                 BSF     DataBuf+9,7     ; 00
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE 14
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01DC 1C86           00585                 BTFSS   Port_B,_GetA
+01DD 1739           00586                 BSF     DataBuf+9,6     ; 00
+01DE 1C86           00587                 BTFSS   Port_B,_GetA
+01DF 16B9           00588                 BSF     DataBuf+9,5     ; 00
+01E0 1C86           00589                 BTFSS   Port_B,_GetA
+01E1 1639           00590                 BSF     DataBuf+9,4     ; 00
+01E2 1C86           00591                 BTFSS   Port_B,_GetA
+01E3 15B9           00592                 BSF     DataBuf+9,3     ; 00
+01E4 1C86           00593                 BTFSS   Port_B,_GetA
+01E5 1539           00594                 BSF     DataBuf+9,2     ; 00
+01E6 1C86           00595                 BTFSS   Port_B,_GetA
+01E7 14B9           00596                 BSF     DataBuf+9,1     ; 00
+01E8 1C86           00597                 BTFSS   Port_B,_GetA
+01E9 1439           00598                 BSF     DataBuf+9,0     ; 00
+                    00599 
+01EA 0008           00600                 RETURN
+                    00601 
+                    00602 ;--------------------------------------------------------------------
+01EB                00603 Test:
+01EB 220E           00604                 CALL    RedLEDon
+01EC 3041           00605                 MOVLW   'A'
+01ED 2292           00606                 CALL    RS232_PutChar1
+01EE 3042           00607                 MOVLW   'B'
+01EF 2292           00608                 CALL    RS232_PutChar1
+01F0 3030           00609                 MOVLW   '0'
+01F1 2292           00610                 CALL    RS232_PutChar1
+01F2 3031           00611                 MOVLW   '1'
+01F3 2292           00612                 CALL    RS232_PutChar1
+01F4 3032           00613                 MOVLW   '2'
+01F5 2292           00614                 CALL    RS232_PutChar1
+01F6 3033           00615                 MOVLW   '3'
+01F7 2292           00616                 CALL    RS232_PutChar1
+01F8 3034           00617                 MOVLW   '4'
+01F9 2292           00618                 CALL    RS232_PutChar1
+01FA 3035           00619                 MOVLW   '5'
+01FB 2292           00620                 CALL    RS232_PutChar1
+01FC 3036           00621                 MOVLW   '6'
+01FD 2292           00622                 CALL    RS232_PutChar1
+01FE 3037           00623                 MOVLW   '7'
+01FF 2292           00624                 CALL    RS232_PutChar1
+0200 3038           00625                 MOVLW   '8'
+0201 2292           00626                 CALL    RS232_PutChar1
+0202 3039           00627                 MOVLW   '9'
+0203 2292           00628                 CALL    RS232_PutChar1
+0204 3043           00629                 MOVLW   'C'
+0205 2292           00630                 CALL    RS232_PutChar1
+0206 3044           00631                 MOVLW   'D'
+0207 2292           00632                 CALL    RS232_PutChar1
+0208 3045           00633                 MOVLW   'E'
+0209 2292           00634                 CALL    RS232_PutChar1
+020A 3046           00635                 MOVLW   'F'
+020B 2292           00636                 CALL    RS232_PutChar1
+020C 2210           00637                 CALL    RedLEDoff
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE 15
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+020D 29EB           00638                 GOTO    Test
+                    00639 
+                    00640 ;--------------------------------------------------------------------
+020E                00641 RedLEDon:
+020E 1405           00642                 BSF     Port_A,_RedLED
+020F 0008           00643                 RETURN
+                    00644 
+                    00645 ;--------------------------------------------------------------------
+0210                00646 RedLEDoff:
+0210 1005           00647                 BCF     Port_A,_RedLED
+0211 0008           00648                 RETURN
+                    00649 
+                    00650 ;--------------------------------------------------------------------
+0212                00651 GreenLEDon:
+0212 1485           00652                 BSF     Port_A,_GreenLED
+0213 0008           00653                 RETURN
+                    00654 
+                    00655 ;--------------------------------------------------------------------
+0214                00656 GreenLEDoff:
+0214 1085           00657                 BCF     Port_A,_GreenLED
+0215 0008           00658                 RETURN
+                    00659 
+                    00660 ;--------------------------------------------------------------------
+                    00661 ;------- Update PortA based on memory mirror cell ------------
+0216                00662 UpdatePortA:
+0216 00AD           00663                 MOVWF   RAMportAtemp
+0217 082C           00664                 MOVF    RAMportA,w
+0218 0085           00665                 MOVWF   Port_A
+0219 082D           00666                 MOVF    RAMportAtemp,w
+021A 0008           00667                 RETURN
+                    00668 
+                    00669 ;--------------------------------------------------------------------
+                    00670 ;------- Update PortB based on memory mirror cell ------------
+021B                00671 UpdatePortB:
+021B 00AF           00672                 MOVWF   RAMportBtemp
+021C 082E           00673                 MOVF    RAMportB,w
+021D 0086           00674                 MOVWF   Port_B
+021E 082F           00675                 MOVF    RAMportBtemp,w
+021F 0008           00676                 RETURN
+                    00677 
+                    00678 ;--------------------------------------------------------------------
+0220                00679 PowerOnInit:
+                    00680 ; Set Bank 0 (00h-7fh)
+0220 1303           00681                 BCF     STATUS,RP1
+0221 1283           00682                 BCF     STATUS,RP0
+                    00683 
+                    00684 ; Set Bank 1 (80h -ffh)
+0222 1683           00685                 BSF     STATUS,RP0
+0223 3010           00686                 MOVLW   _Init_A
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0224 0085           00687                 MOVWF   TRISA           ;Set data direction for Port_A
+0225 30FE           00688                 MOVLW   _Init_B
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE 16
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0226 0086           00689                 MOVWF   TRISB           ;Set data direction for Port_B
+0227 1283           00690                 BCF     STATUS,RP0
+0228 0185           00691                 CLRF    Port_A          ; turn off everything
+0229 0186           00692                 CLRF    Port_B          ;
+022A 0008           00693                 RETURN
+                    00694 
+                    00695 ;--------------------------------------------------------------------
+022B                00696 Delay3_2mks:
+022B 0000           00697                 NOP     ; 0.4 mks (F=10MHz)
+022C 0000           00698                 NOP     ; 0.4 mks (F=10MHz)
+022D 0000           00699                 NOP     ; 0.4 mks (F=10MHz)
+022E 0000           00700                 NOP     ; 0.4 mks (F=10MHz)
+022F 0000           00701                 NOP     ; 0.4 mks (F=10MHz)
+                    00702 ; currently 2.0 mks total
+                    00703 
+0230 0000           00704                 NOP     ; 0.4 mks (F=10MHz)
+                    00705 ; currently 2.4 mks total
+                    00706 
+0231 0008           00707                 RETURN  ; 2.4+0.8=3.2 mks
+                    00708 ;--------------------------------------------------------------------
+0232                00709 Delay2_4mks:
+0232 0000           00710                 NOP     ; 0.4 mks (F=10MHz)
+0233 0000           00711                 NOP     ; 0.4 mks (F=10MHz)
+0234 0000           00712                 NOP     ; 0.4 mks (F=10MHz)
+0235 0000           00713                 NOP     ; 0.4 mks (F=10MHz)
+                    00714 ; currently 1.6 mks total
+                    00715 
+0236 0008           00716                 RETURN  ; 1.6+0.8=2.4 mks
+                    00717 
+                    00718 ;--------------------------------------------------------------------
+0237                00719 Delay25_6mks:           ; 25.6=32-6.4
+0237 0000           00720                 NOP     ; 0.4 mks (F=10MHz)
+0238 0000           00721                 NOP     ; 0.4 mks (F=10MHz)
+0239 0000           00722                 NOP     ; 0.4 mks (F=10MHz)
+023A 0000           00723                 NOP     ; 0.4 mks (F=10MHz)
+023B 0000           00724                 NOP     ; 0.4 mks (F=10MHz)
+                    00725 ; currently 2.0 mks total
+023C 0000           00726                 NOP     ; 0.4 mks (F=10MHz)
+023D 0000           00727                 NOP     ; 0.4 mks (F=10MHz)
+023E 0000           00728                 NOP     ; 0.4 mks (F=10MHz)
+023F 0000           00729                 NOP     ; 0.4 mks (F=10MHz)
+0240 0000           00730                 NOP     ; 0.4 mks (F=10MHz)
+                    00731 ; currently 4.0 mks total
+0241 0000           00732                 NOP     ; 0.4 mks (F=10MHz)
+0242 0000           00733                 NOP     ; 0.4 mks (F=10MHz)
+0243 0000           00734                 NOP     ; 0.4 mks (F=10MHz)
+0244 0000           00735                 NOP     ; 0.4 mks (F=10MHz)
+0245 0000           00736                 NOP     ; 0.4 mks (F=10MHz)
+                    00737 ; currently 6.0 mks total
+0246 0000           00738                 NOP     ; 0.4 mks (F=10MHz)
+0247 0000           00739                 NOP     ; 0.4 mks (F=10MHz)
+0248 0000           00740                 NOP     ; 0.4 mks (F=10MHz)
+0249 0000           00741                 NOP     ; 0.4 mks (F=10MHz)
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE 17
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+024A 0000           00742                 NOP     ; 0.4 mks (F=10MHz)
+                    00743 ; currently 8.0 mks total
+024B 0000           00744                 NOP     ; 0.4 mks (F=10MHz)
+024C 0000           00745                 NOP     ; 0.4 mks (F=10MHz)
+024D 0000           00746                 NOP     ; 0.4 mks (F=10MHz)
+024E 0000           00747                 NOP     ; 0.4 mks (F=10MHz)
+024F 0000           00748                 NOP     ; 0.4 mks (F=10MHz)
+                    00749 ; currently 10.0 mks total
+0250 0000           00750                 NOP     ; 0.4 mks (F=10MHz)
+0251 0000           00751                 NOP     ; 0.4 mks (F=10MHz)
+0252 0000           00752                 NOP     ; 0.4 mks (F=10MHz)
+0253 0000           00753                 NOP     ; 0.4 mks (F=10MHz)
+0254 0000           00754                 NOP     ; 0.4 mks (F=10MHz)
+                    00755 ; currently 12.0 mks total
+0255 0000           00756                 NOP     ; 0.4 mks (F=10MHz)
+0256 0000           00757                 NOP     ; 0.4 mks (F=10MHz)
+0257 0000           00758                 NOP     ; 0.4 mks (F=10MHz)
+0258 0000           00759                 NOP     ; 0.4 mks (F=10MHz)
+0259 0000           00760                 NOP     ; 0.4 mks (F=10MHz)
+                    00761 ; currently 14.0 mks total
+025A 0000           00762                 NOP     ; 0.4 mks (F=10MHz)
+025B 0000           00763                 NOP     ; 0.4 mks (F=10MHz)
+025C 0000           00764                 NOP     ; 0.4 mks (F=10MHz)
+025D 0000           00765                 NOP     ; 0.4 mks (F=10MHz)
+025E 0000           00766                 NOP     ; 0.4 mks (F=10MHz)
+                    00767 ; currently 16.0 mks total
+025F 0000           00768                 NOP     ; 0.4 mks (F=10MHz)
+0260 0000           00769                 NOP     ; 0.4 mks (F=10MHz)
+0261 0000           00770                 NOP     ; 0.4 mks (F=10MHz)
+0262 0000           00771                 NOP     ; 0.4 mks (F=10MHz)
+0263 0000           00772                 NOP     ; 0.4 mks (F=10MHz)
+                    00773 ; currently 18.0 mks total
+0264 0000           00774                 NOP     ; 0.4 mks (F=10MHz)
+0265 0000           00775                 NOP     ; 0.4 mks (F=10MHz)
+0266 0000           00776                 NOP     ; 0.4 mks (F=10MHz)
+0267 0000           00777                 NOP     ; 0.4 mks (F=10MHz)
+0268 0000           00778                 NOP     ; 0.4 mks (F=10MHz)
+                    00779 ; currently 20.0 mks total
+0269 0000           00780                 NOP     ; 0.4 mks (F=10MHz)
+026A 0000           00781                 NOP     ; 0.4 mks (F=10MHz)
+026B 0000           00782                 NOP     ; 0.4 mks (F=10MHz)
+026C 0000           00783                 NOP     ; 0.4 mks (F=10MHz)
+026D 0000           00784                 NOP     ; 0.4 mks (F=10MHz)
+                    00785 ; currently 22.0 mks total
+026E 0000           00786                 NOP     ; 0.4 mks (F=10MHz)
+026F 0000           00787                 NOP     ; 0.4 mks (F=10MHz)
+0270 0000           00788                 NOP     ; 0.4 mks (F=10MHz)
+0271 0000           00789                 NOP     ; 0.4 mks (F=10MHz)
+0272 0000           00790                 NOP     ; 0.4 mks (F=10MHz)
+                    00791 ; currently 24.0 mks total
+0273 0000           00792                 NOP     ; 0.4 mks (F=10MHz)
+0274 0000           00793                 NOP     ; 0.4 mks (F=10MHz)
+                    00794 ; currently 24.8 mks total
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE 18
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00795 
+0275 0008           00796                 RETURN  ; 24.8+0.8=25.6 mks
+                    00797 
+                    00798 ;-----------------------------------------------------------------------------
+                    00799 ; Serial data format:
+                    00800 ;  01234567
+                    00801 ; 0xxxxxxxx1
+                    00802 ; 0-Start bit (log 0=+12V)
+                    00803 ; 1-Stop bit (log 1=-12V)
+                    00804 
+                    00805 ;----------------------------- Serial port routines --------------------------
+                    00806 ;- Derived from AN555 
+                    00807 ;       TITLE           "RS232 Communications : Half Duplex : PIC16C8x"
+                    00808 ;       SUBTITLE        "Software Implementation : Interrupt Driven"
+                    00809 ;  Description :
+                    00810 ;               Half Duplex RS-232 Mode Is implemented in Software.
+                    00811 ;               Both Reception & Transmission are Interrupt driven
+                    00812 ;               Only 1 peripheral (RTCC) used for both transmission & reception
+                    00813 ;               RTCC is used for both timing generation (for bit transmission & bit polling)
+                    00814 ;               and Start Bit Detection in reception mode.
+                    00815 ;               This is explained in more detail in the Interrupt Subroutine.
+                    00816 ;               Programmable Baud Rate (speed depnding on Input Clock Freq.), programmable
+                    00817 ;               #of bits, Parity enable/disable, odd/even parity is implemented.
+                    00818 ;                       Parity & Framing errors are detected on Reception
+                    00819 ;
+                    00820 ;                               RS-232 Parameters
+                    00821 ;
+                    00822 ;The RS-232 Parameters are defined as shown below:
+                    00823 ;
+                    00824 ;               _ClkIn          :       Input Clock Frequency of the processor
+                    00825 ;                                       (NOTE : RC Clock Mode Is Not Suggested due to wide variations)
+                    00826 ;               _BaudRate       :       Desired Baud Rate. Any valid value can be used.
+                    00827 ;                                       The highest Baud Rate achievable depends on Input Clock Freq.
+                    00828 ;                                       300 to 4800 Baud was tested using 4 Mhz Input Clock
+                    00829 ;                                       300 to 19200 Baud was tested using 10 Mhz Input Clock
+                    00830 ;                                       Higher rates can be obtained using higher Input Clock Frequencies.
+                    00831 ;                                       Once the _BaudRate & _ClkIn are specified the program
+                    00832 ;                                       automatically selectes all the appropiate timings
+                    00833 ;               _DataBits       :       Can specify 1 to 8 Bits.
+                    00834 ;               _StopBits       :       Limited to 1 Stop Bit. Must set it to 1.
+                    00835 ;               _PARITY_ENABLE  :       Parity Enable Flag. Set it to TRUE or FALSE. If PARITY
+                    00836 ;                                       is used, then set it to TRUE, else FALSE. See "_ODD_PARITY" flag
+                    00837 ;                                       description below
+                    00838 ;               _ODD_PARITY     :       Set it to TRUE or FALSE. If TRUE, then ODD PARITY is used, else
+                    00839 ;                                       EVEN Parity Scheme is used.
+                    00840 ;                                       This Flag is ignored if _PARITY_ENABLE is set to FALSE.
+                    00841 ;                
+                    00842 ;
+                    00843 ;  Usage :
+                    00844 ;               An example is given in the main program on how to Receive & Transmit Data
+                    00845 ;               In the example, the processor waits until a command is received. The command is interprete
+                          d
+                    00846 ;               as the A/D Channel Number of PIC16C71. Upon reception of a command, the desired A/D channe
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE 19
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                          l
+                    00847 ;               is selected and after A/D conversion, the 8 Bit A/D data is transmitted back to the Host.
+                    00848 ;
+                    00849 ;                       The RS-232 Control/Status Reg's bits are explained below :
+                    00850 ;
+                    00851 ;       "SerialStatus"          : RS-232 Status/Control Register
+                    00852 ;
+                    00853 ;       Bit 0   :       _txmtProgress   (1 if transmission in progress, 0 if transmission is complete)
+                    00854 ;                                       After a byte is transmitted by calling "PutChar" function, the
+                    00855 ;                                       user's code can poll this bit to check if transmission is complete
+                          .
+                    00856 ;                                       This bit is reset after the STOP bit has been transmitted
+                    00857 ;       Bit 1   :       _txmtEnable     Set this bit to 1 on initialization to enable transmission.
+                    00858 ;                                       This bit can be used to Abort a transmission while the transmitter
+                    00859 ;                                       is in progress (i.e when _txmtProgress = 1)
+                    00860 ;       Bit 2   :       _rcvProgress    Indicates that the receiver is in middle of reception.It is reset 
+                          when
+                    00861 ;                                       a byte is received.
+                    00862 ;       Bit 3   :       _rcvOver        This bit indicates the completion of Reception of a Byte. The user
+                          's
+                    00863 ;                                       code can poll this bit after calling "GetChar" function. Once "Get
+                          Char"
+                    00864 ;                                       function is called, this bit is 1 and is set to 0 after reception 
+                          of
+                    00865 ;                                       a complete byte (parity bit if enabled & stop bit)
+                    00866 ;       Bit 4   :       _ParityErr      A 1 indicates Parity Error on Reception (for both even & odd parit
+                          y) 
+                    00867 ;       Bit 5   :       _FrameErr       A 1 indicates Framing Error On Reception
+                    00868 ;
+                    00869 ;       Bit 6   :       _unused_        Unimplemented Bit
+                    00870 ;
+                    00871 ;       Bit 7   :       _parityBit      The 9 th bit of transmission or reception (status of PARITY bit
+                    00872 ;                                       if parity is enabled)
+                    00873 ;
+                    00874 ;       To Transmit A Byte Of Data :
+                    00875 ;                       1) Make sure _txmtProgress & _rcvOver bits are cleared
+                    00876 ;                       2) Load TxReg with data to be transmitted
+                    00877 ;                       3) CALL  PutChar function                   
+                    00878 ;
+                    00879 ;       To Receive A Byte Of Data :
+                    00880 ;                       1) Make sure _txmtProgress & _rcvOver bits are cleared
+                    00881 ;                       2) CALL GetChar function
+                    00882 ;                       3) The received Byte is in TxReg after _rcvOver bit is cleared
+                    00883 ;
+                    00884 ;
+                    00885 ;
+                    00886 ;       Program:          RS232.ASM 
+                    00887 ;       Revision Date:   
+                    00888 ;                         May 17,1994 Scott Fink    (Rev 2)
+                    00889 ;                                       Corrected 7 bit and parity operation, corrected stop bit generatio
+                          n, corrected
+                    00890 ;                                       receive prescaler settings.  Protected against inadvertant WDT res
+                          et.
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE 20
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00891 ;                         1-16-97      Compatibility with MPASMWIN 1.40
+                    00892 
+                    00893 ;                       July-26-1998    Deleted RTS/CTS functionality
+                    00894 
+                    00895 ;*********************************************************************************************************
+                    00896 ;                               Setup RS-232 Parameters
+                    00897 ;*********************************************************************************************************
+                    00898 
+  00989680          00899 _ClkIn          equ     .10000000         ; Input Clock Frequency is 4 Mhz
+  00004B00          00900 _BaudRate       set     .19200            ; Baud Rate (bits per second) is
+                    00901 ; .2400 is maximum for .3580000Hz resonator
+                    00902 
+  00000008          00903 _DataBits       set     .8               ; 8 bit data, can be 1 to 8
+  00000001          00904 _StopBits       set     .1               ; 1 Stop Bit, 2 Stop Bits is not implemented
+                    00905 
+                    00906 #define _PARITY_ENABLE  FALSE           ; NO Parity
+                    00907 #define _ODD_PARITY     FALSE           ; EVEN Parity, if Parity enabled
+                    00908 
+                    00909 ;*****************************************************************************************
+                    00910 ;                               RS-232 Header File
+                    00911 ;   PIC16C6X/7X/8X
+                    00912 ;*****************************************************************************************
+                    00913 
+  002625A0          00914 _ClkOut         equ     (_ClkIn >> 2)           ; Instruction Cycle Freq = CLKIN/4 
+                    00915 ;
+                    00916 
+  00000082          00917 _CyclesPerBit   set     (_ClkOut/_BaudRate)
+  00000000          00918 _tempCompute    set     (_CyclesPerBit >> 8)
+                    00919 ;
+                    00920 ;*****************************************************************************************
+                    00921 ;               Auto Generation Of Prescaler & Rtcc Values
+                    00922 ;   Computed during Assembly Time
+                    00923 ;*****************************************************************************************
+                    00924 
+                    00925 ;  At first set Default values for RtccPrescale & RtccPreLoad
+                    00926 ;
+  00000000          00927 RtccPrescale    set     0
+  00000082          00928 RtccPreLoad     set     _CyclesPerBit
+  00000000          00929 UsePrescale     set     FALSE
+                    00930 
+                    00931  if (_tempCompute >= 1)
+                    00932 RtccPrescale    set     0
+                    00933 RtccPreLoad     set     (_CyclesPerBit >> 1)
+                    00934 
+                    00935 UsePrescale     set     TRUE
+                    00936  endif
+                    00937 
+                    00938  if (_tempCompute >= .2)
+                    00939 RtccPrescale    set     1
+                    00940 RtccPreLoad     set     (_CyclesPerBit >> 2)
+                    00941  endif
+                    00942 
+                    00943  if (_tempCompute >= .4)
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE 21
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00944 RtccPrescale    set     2
+                    00945 RtccPreLoad     set     (_CyclesPerBit >> 3)
+                    00946  endif
+                    00947 
+                    00948  if (_tempCompute >= .8)
+                    00949 RtccPrescale    set     3
+                    00950 RtccPreLoad     set     (_CyclesPerBit >> 4)
+                    00951  endif
+                    00952 
+                    00953 
+                    00954  if (_tempCompute >= .16)
+                    00955 RtccPrescale    set     4
+                    00956 RtccPreLoad     set     (_CyclesPerBit >> 5)
+                    00957  endif
+                    00958 
+                    00959 
+                    00960  if (_tempCompute >= .32)
+                    00961 RtccPrescale    set     5
+                    00962 RtccPreLoad     set     (_CyclesPerBit >> 6)
+                    00963  endif
+                    00964 
+                    00965  
+                    00966  if (_tempCompute >= .64)
+                    00967 RtccPrescale    set     6
+                    00968 RtccPreLoad     set     (_CyclesPerBit >> 7)
+                    00969  endif
+                    00970 
+                    00971 
+                    00972  if   (_tempCompute >= .128)
+                    00973 RtccPrescale    set     7
+                    00974 RtccPreLoad     set     (_CyclesPerBit >> 8)
+                    00975  endif
+                    00976 
+                    00977 ;
+                    00978      if( (RtccPrescale == 0) && (RtccPreLoad < .60))
+                    00979                 messg   "Warning : Baud Rate May Be Too High For This Input Clock"
+                    00980      endif
+                    00981 ;
+                    00982 ; Compute RTCC & Presclaer Values For 1.5 Times the Baud Rate for Start Bit Detection
+                    00983 ;
+                    00984 
+  000000C3          00985 _SBitCycles     set     (_ClkOut/_BaudRate) + ((_ClkOut/2)/_BaudRate)
+  00000000          00986 _tempCompute    set     (_SBitCycles >> 8)
+                    00987 
+  00000008          00988 _BIT1_INIT      set     08
+  00000000          00989 SBitPrescale    set     0
+  000000C3          00990 SBitRtccLoad    set     _SBitCycles
+                    00991 
+                    00992 
+                    00993  if (_tempCompute >= 1)
+                    00994 SBitPrescale    set     0
+                    00995 SBitRtccLoad    set     (_SBitCycles >> 1)
+                    00996 _BIT1_INIT      set     0
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE 22
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00997  endif
+                    00998 
+                    00999  if (_tempCompute >= 2)
+                    01000 SBitPrescale    set     1
+                    01001 SBitRtccLoad    set     (_SBitCycles >> 2)
+                    01002  endif
+                    01003 
+                    01004  if (_tempCompute >= 4)
+                    01005 SBitPrescale    set     2
+                    01006 SBitRtccLoad    set     (_SBitCycles >> 3)
+                    01007  endif
+                    01008 
+                    01009  if (_tempCompute >= 8)
+                    01010 SBitPrescale    set     3
+                    01011 SBitRtccLoad    set     (_SBitCycles >> 4)
+                    01012  endif
+                    01013 
+                    01014 
+                    01015  if (_tempCompute >= .16)
+                    01016 SBitPrescale    set     4
+                    01017 SBitRtccLoad    set     (_SBitCycles >> 5)
+                    01018  endif
+                    01019 
+                    01020 
+                    01021  if (_tempCompute >= .32)
+                    01022 SBitPrescale    set     5
+                    01023 SBitRtccLoad    set     (_SBitCycles >> 6)
+                    01024  endif
+                    01025 
+                    01026 
+                    01027  if (_tempCompute >= .64)
+                    01028 SBitPrescale    set     6
+                    01029 SBitRtccLoad    set     (_SBitCycles >> 7)
+                    01030  endif
+                    01031 
+                    01032 
+                    01033  if   (_tempCompute >= .128)
+                    01034 SBitPrescale    set     7
+                    01035 SBitRtccLoad    set     (_SBitCycles >> 8)
+                    01036  endif
+                    01037 
+                    01038     
+                    01039 
+                    01040 ;
+                    01041 ;*****************************************************************************************
+                    01042 ;
+                    01043 #define _Cycle_Offset1  .24                     ;account for interrupt latency, call time
+                    01044 
+                    01045 LOAD_RTCC       MACRO   Mode, K, Prescale
+                    01046 
+                    01047     if(UsePrescale == 0 && Mode == 0)
+                    01048         movlw   -K + _Cycle_Offset1
+                    01049     else
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE 23
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    01050         movlw   -K + (_Cycle_Offset1 >> (Prescale+1))  ; Re Load RTCC init value + INT Latency Offset
+                    01051     endif
+                    01052         movwf   TMR0            ; Note that Prescaler is cleared when RTCC is written
+                    01053 
+                    01054                 ENDM
+                    01055 ;*****************************************************************************************
+                    01056 
+                    01057 ;***************************************************************************************************
+                    01058 
+  00000038          01059 _OPTION_SBIT    set     0x38            ; Increment on Ext Clock (falling edge), for START Bit Detect
+                    01060 
+                    01061   if UsePrescale
+                    01062 _OPTION_INIT    set     0x00            ; Prescaler is used depending on Input Clock & Baud Rate
+                    01063   else
+  0000000F          01064 _OPTION_INIT    set     0x0F
+                    01065   endif
+                    01066 
+                    01067 ;*********************************************************************************************************
+                    01068 ;                               RS-232 Routines
+                    01069 ;;********************************************************************************************************
+                          *
+                    01070 ;                               Interrupt Service Routine
+                    01071 ;
+                    01072 ; Only RTCC Inturrupt Is used. RTCC Inturrupt is used as timing for Serial Port Receive & Transmit
+                    01073 ; Since RS-232 is implemented only as a Half Duplex System, The RTCC is shared by both Receive &
+                    01074 ; Transmit Modules.
+                    01075 ;       Transmission :
+                    01076 ;                       RTCC is setup for Internal Clock increments and interrupt is generated when
+                    01077 ;                       RTCC overflows. Prescaler is assigned, depending on The INPUT CLOCK & the
+                    01078 ;                       desired BAUD RATE.
+                    01079 ;       Reception :
+                    01080 ;                       When put in receive mode, RTCC is setup for external clock mode (FALLING EDGE)
+                    01081 ;                       and preloaded with 0xFF. When a Falling Edge is detected on RTCC Pin, RTCC 
+                    01082 ;                       rolls over and an Interrupt is generated (thus Start Bit Detect). Once the start
+                    01083 ;                       bit is detected, RTCC is changed to INTERNAL CLOCK mode and RTCC is preloaded
+                    01084 ;                       with a certain value for regular timing interrupts to Poll RTCC Pin (i.e RX pin). 
+                    01085 ;
+                    01086 ;*********************************************************************************************************
+                    01087 
+0276                01088 Interrupt:
+0276 1D0B           01089         btfss   INTCON,RTI_Flag
+0277 0009           01090         retfie                          ; other interrupt, simply return & enable GIE
+                    01091 ;
+                    01092 ; Save Status On INT : WREG & STATUS Regs
+                    01093 ;
+0278 00CE           01094         movwf   SaveWReg
+0279 0E03           01095         swapf   STATUS,W               ; affects no STATUS bits : Only way OUT to save STATUS Reg ?????
+027A 00CF           01096         movwf   SaveStatus
+                    01097 ;
+027B 184B           01098         btfsc   _txmtProgress
+027C 2A99           01099         goto    _TxmtNextBit            ; Txmt Next Bit
+027D 194B           01100         btfsc   _rcvProgress
+027E 2B01           01101         goto    _RcvNextBit             ; Receive Next Bit
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE 24
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+027F 2AE9           01102         goto    _SBitDetected           ; Must be start Bit     
+                    01103 ;
+0280                01104 RestoreIntStatus:
+0280 0E4F           01105         swapf   SaveStatus,W
+0281 0083           01106         movwf   STATUS                 ; restore STATUS Reg
+0282 0ECE           01107         swapf   SaveWReg, F             ; save WREG
+0283 0E4E           01108         swapf   SaveWReg,W              ; restore WREG
+0284 110B           01109         bcf     INTCON,RTI_Flag
+0285 0009           01110         retfie
+                    01111 ;
+                    01112 ;*********************************************************************************************************
+                    01113 ;  
+                    01114 ;  
+                    01115 ;
+                    01116 ; Configure TX Pin as output, make sure TX Pin Comes up in high state on Reset
+                    01117 ; Configure, RX_Pin (RTCC pin) as Input, which is used to poll data on reception
+                    01118 ;
+                    01119 ;  Program Memory :     9 locations
+                    01120 ;  Cycles         :     10
+                    01121 ;*********************************************************************************************************
+                    01122                                                 
+0286                01123 InitSerialPort:
+0286 01CB           01124         clrf    SerialStatus
+0287 0008           01125         return
+                    01126 ;
+                    01127 ;*********************************************************************************************************
+                    01128 
+                    01129 ;*********************************************************************************************************
+                    01130 ;                               PutChar Function
+                    01131 ;
+                    01132 ;       Function to transmit A Byte Of Data
+                    01133 ;       Before calling this routine, load the Byte to be transmitted into TxReg
+                    01134 ;       Make sure _txmtProgress & _rcvOver bits (in Status Reg) are cleared before
+                    01135 ;       calling this routine
+                    01136 ;
+                    01137 ;  Program Memory :     6 locations (10 locations if PARITY is Used)
+                    01138 ;  Cycles         :     8 (13 if PARITY is Used)
+                    01139 ;
+                    01140 ;*********************************************************************************************************
+0288                01141 RS232_PutChar:
+0288 14CB           01142         bsf     _txmtEnable                     ; enable transmission
+0289 144B           01143         bsf     _txmtProgress
+                    01144 
+028A 3009           01145         movlw   _DataBits+1
+028B 00CC           01146         movwf   BitCount
+028C 3001           01147         movlw   1
+028D 00CD           01148         movwf   ExtraBitCount   
+                    01149 
+028E 03CC           01150         decf    BitCount,f
+                    01151 
+028F 22B8           01152         call    _TxmtStartBit
+0290 168B           01153         bsf     INTCON,RTI_En                           ; Enable RTCC Overflow INT
+0291 0009           01154         retfie                                  ; return with _GIE Bit Set
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE 25
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    01155 
+0292                01156 RS232_PutChar1:
+0292 00C7           01157         MOVWF   temp12
+0293 00C8           01158         movwf   TxReg
+0294 2288           01159         call    RS232_PutChar
+0295 184B           01160         btfsc   _txmtProgress
+0296 2A95           01161         goto    $-1                     ; Loop Until Transmission Over, User Can Perform Other Jobs
+0297 0847           01162         MOVF    temp12,w
+0298 0008           01163         RETURN
+                    01164 ;
+                    01165 ;*********************************************************************************************************
+                    01166 ;                       Internal Subroutine
+                    01167 ; entered from Interrupt Service Routine when Start Bit Is detected.
+                    01168 ;
+                    01169 ;  Program Memory :   30 locations  (38 locations if PARITY is used)
+                    01170 ;  Cycles         :   15 Worst Case
+                    01171 ;
+                    01172 ;*********************************************************************************************************
+                    01173 
+0299                01174 _TxmtNextBit:
+0299 1283           01175         bcf     STATUS,RP0
+                    01176         LOAD_RTCC  0,RtccPreLoad, RtccPrescale  ; Macro to reload RTCC
+                        M 
+                        M     if(UsePrescale == 0 && 0    == 0)
+029A 3096               M         movlw   -RtccPreLoad + _Cycle_Offset1
+                        M     else
+                        M         movlw   -RtccPreLoad + (_Cycle_Offset1 >> (RtccPrescale+1)) ; Re Load RTCC init value + INT Latenc
+                          y Offset
+                        M     endif
+029B 0081               M         movwf   TMR0            ; Note that Prescaler is cleared when RTCC is written
+                        M 
+                    01177 
+029C 08CC           01178         movf    BitCount, F                     ;done with data xmission?
+029D 1903           01179         btfsc   STATUS,Z
+029E 2AA1           01180         goto    _ParityOrStop                   ;yes, do parity or stop bit
+                    01181 
+029F 03CC           01182         decf    BitCount, F
+02A0 2AA8           01183         goto    _NextTxmtBit                    ;no, send another
+                    01184 
+02A1                01185 _ParityOrStop:
+02A1 08CD           01186         movf    ExtraBitCount,f                 ;check if sending stop bit
+02A2 1903           01187         btfsc   STATUS,Z
+02A3 2AB3           01188         goto    DoneTxmt
+02A4 03CD           01189         decf    ExtraBitCount,f
+                    01190 
+02A5                01191 _StopBit:
+02A5 142E           01192         bsf     RAMportB,_TX                            ; STOP Bit is High
+02A6 221B           01193         CALL    UpdatePortB
+02A7 2A80           01194         goto    RestoreIntStatus
+                    01195 ;       goto    DoneTxmt
+                    01196 
+02A8                01197 _NextTxmtBit:
+02A8 1403           01198         bsf     STATUS,C
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE 26
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+02A9 0CC8           01199         rrf     TxReg, F
+02AA 1C03           01200         btfss   STATUS,C
+02AB 102E           01201         bcf     RAMportB,_TX
+02AC 221B           01202         CALL    UpdatePortB
+02AD 1803           01203         btfsc   STATUS,C
+02AE 142E           01204         bsf     RAMportB,_TX
+02AF 221B           01205         CALL    UpdatePortB
+                    01206 
+02B0 1CCB           01207         btfss   _txmtEnable
+02B1 168B           01208         bsf     INTCON,RTI_En                           ; disable further interrupts, Transmission Aborted
+                    01209 
+02B2 2A80           01210         goto    RestoreIntStatus
+                    01211 
+02B3                01212 DoneTxmt
+02B3 142E           01213         bsf     RAMportB,_TX                            ;STOP Bit is High
+02B4 221B           01214         CALL    UpdatePortB
+02B5 128B           01215         bcf     INTCON,RTI_En                           ;disable further interrupts
+02B6 104B           01216         bcf     _txmtProgress                   ;indicates end of xmission
+02B7 2A80           01217         goto    RestoreIntStatus
+                    01218 ;
+                    01219 ;*********************************************************************************************************
+                    01220 ;                       Internal Subroutine
+                    01221 ; entered from Interrupt Service Routine when Start Bit Is detected.
+                    01222 ;
+                    01223 ;  Program Memory :     9 locations
+                    01224 ;  Cycles         :     10
+                    01225 ;
+                    01226 ;*********************************************************************************************************
+02B8                01227 _TxmtStartBit:
+02B8 1283           01228         bcf     STATUS,RP0
+02B9 0181           01229         clrf    TMR0
+02BA 0064           01230         clrwdt
+02BB 1683           01231         bsf     STATUS,RP0
+02BC 3007           01232         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+02BD 0081           01233         movwf   OPTIONREG
+02BE 1283           01234         bcf     STATUS,RP0
+02BF 0181           01235         clrf    TMR0
+02C0 1683           01236         bsf     STATUS,RP0
+02C1 300F           01237         movlw   0Fh
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+02C2 0081           01238         movwf   OPTIONREG
+02C3 0064           01239         clrwdt
+02C4 300F           01240         movlw   (_OPTION_INIT | RtccPrescale)
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+02C5 0081           01241         movwf   OPTIONREG                               ; Set Option Reg Located In Page 1
+02C6 1283           01242         bcf     STATUS,RP0                              ; make sure to select Page 0
+02C7 102E           01243         bcf     RAMportB,_TX                            ; Send Start Bit
+02C8 221B           01244         CALL    UpdatePortB
+02C9 307E           01245         movlw   -RtccPreLoad                    ; Prepare for Timing Interrupt
+02CA 0081           01246         movwf   TMR0
+02CB 110B           01247         bcf     INTCON,RTI_Flag
+02CC 0008           01248         return
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE 27
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    01249 
+                    01250 ;*****************************************************************************************
+                    01251 ;                       GetChar Function
+                    01252 ;  Receives a Byte Of Data
+                    01253 ;               When reception is complete, _rcvOver Bit is cleared
+                    01254 ;               The received data is in RxReg
+                    01255 ;
+                    01256 ;  Program Memory :     15 locations (17 locations if PARITY is used)
+                    01257 ;  Cycles         :     16 (18 if PARITY is USED)
+                    01258 ;
+                    01259 ;*****************************************************************************************
+02CD                01260 GetChar:
+02CD 1283           01261         bcf     STATUS,RP0
+02CE 15CB           01262         bsf     _rcvOver                ; Enable Reception, this bit gets reset on Byte Rcv Complete
+                    01263 
+02CF 3009           01264         movlw   _DataBits+1
+02D0 00CC           01265         movwf   BitCount
+02D1 3001           01266         movlw   1
+02D2 00CD           01267         movwf   ExtraBitCount   
+                    01268 
+02D3 01C9           01269         clrf    RxReg
+02D4 12CB           01270         bcf     _FrameErr
+02D5 124B           01271         bcf     _ParityErr           ; Init Parity & Framing Errors
+02D6 0181           01272         clrf    TMR0
+02D7 0064           01273         clrwdt
+02D8 1683           01274         bsf     STATUS,RP0
+02D9 3007           01275         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+02DA 0081           01276         movwf   OPTIONREG
+02DB 1283           01277         bcf     STATUS,RP0
+02DC 0181           01278         clrf    TMR0
+02DD 1683           01279         bsf     STATUS,RP0
+02DE 300F           01280         movlw   0Fh
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+02DF 0081           01281         movwf   OPTIONREG
+02E0 0064           01282         clrwdt
+02E1 3038           01283         movlw   _OPTION_SBIT         ; Inc On Ext Clk Falling Edge
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+02E2 0081           01284         movwf   OPTIONREG                    ; Set Option Reg Located In Page 1
+02E3 1283           01285         bcf     STATUS,RP0                   ; make sure to select Page 0
+02E4 30FF           01286         movlw   0xFF
+02E5 0081           01287         movwf   TMR0                 ; A Start Bit will roll over RTCC & Gen INT
+02E6 110B           01288         bcf     INTCON,RTI_Flag
+02E7 168B           01289         bsf     INTCON,RTI_En                ; Enable RTCC Interrupt
+02E8 0009           01290         retfie                       ; Enable Global Interrupt
+                    01291 
+                    01292 ;*****************************************************************************************
+                    01293 ;                       Internal Subroutine
+                    01294 ; entered from Interrupt Service Routine when Start Bit Is detected.
+                    01295 ;
+                    01296 ;  Program Memory :     14 locations
+                    01297 ;  Cycles         :     12 (worst case)
+                    01298 ;
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE 28
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    01299 ;*****************************************************************************************
+02E9                01300 _SBitDetected:
+02E9 1283           01301         bcf     STATUS,RP0
+02EA 1A05           01302         btfsc   RX_Pin                          ; Make sure Start Bit Interrupt is not a Glitch
+02EB 2AFE           01303         goto    _FalseStartBit                  ; False Start Bit       
+02EC 154B           01304         bsf     _rcvProgress
+02ED 0181           01305         clrf    TMR0
+02EE 0064           01306         clrwdt
+02EF 1683           01307         bsf     STATUS,RP0
+02F0 3007           01308         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+02F1 0081           01309         movwf   OPTIONREG
+02F2 1283           01310         bcf     STATUS,RP0
+02F3 0181           01311         clrf    TMR0
+02F4 1683           01312         bsf     STATUS,RP0
+02F5 300F           01313         movlw   0Fh
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+02F6 0081           01314         movwf   OPTIONREG
+02F7 0064           01315         clrwdt
+02F8 3008           01316         movlw   (_BIT1_INIT | SBitPrescale)     ; Switch Back to INT Clock
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+02F9 0081           01317         movwf   OPTIONREG                               ; Set Option Reg Located In Page 1
+02FA 1283           01318         bcf     STATUS,RP0                              ; make sure to select Page 0
+                    01319         LOAD_RTCC  1,(SBitRtccLoad), SBitPrescale
+                        M 
+                        M     if(UsePrescale == 0 && 1    == 0)
+                        M         movlw   -(SBitRtccLoad) + _Cycle_Offset1
+                        M     else
+02FB 3049               M         movlw   -(SBitRtccLoad) + (_Cycle_Offset1 >> (SBitPrescale+1)) ; Re Load RTCC init value + INT Lat
+                          ency Offset
+                        M     endif
+02FC 0081               M         movwf   TMR0            ; Note that Prescaler is cleared when RTCC is written
+                        M 
+02FD 2A80           01320         goto    RestoreIntStatus
+                    01321 
+02FE                01322 _FalseStartBit:
+02FE 30FF           01323         movlw   0xFF
+02FF 0081           01324         movwf   TMR0                            ; reload RTCC with 0xFF for start bit detection
+0300 2A80           01325         goto    RestoreIntStatus
+                    01326 
+                    01327 ;*****************************************************************************************
+                    01328 ;                       Internal Subroutine
+                    01329 ; entered from Interrupt Service Routine when Start Bit Is detected.
+                    01330 ;
+                    01331 ;  Program Memory :     28 locations ( 43 locations with PARITY enabled)
+                    01332 ;  Cycles         :     24 Worst Case 
+                    01333 ;
+                    01334 ;*****************************************************************************************
+0301                01335 _RcvNextBit:
+0301 0064           01336         clrwdt
+0302 1683           01337         bsf     STATUS,RP0
+0303 3007           01338         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE 29
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0304 0081           01339         movwf   OPTIONREG
+0305 1283           01340         bcf     STATUS,RP0
+0306 0181           01341         clrf    TMR0
+0307 0064           01342         clrwdt
+0308 1683           01343         bsf     STATUS,RP0
+0309 3007           01344         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+030A 0081           01345         movwf   OPTIONREG
+030B 1283           01346         bcf     STATUS,RP0
+030C 0181           01347         clrf    TMR0
+030D 1683           01348         bsf     STATUS,RP0
+030E 300F           01349         movlw   0Fh
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+030F 0081           01350         movwf   OPTIONREG
+0310 0064           01351         clrwdt
+0311 300F           01352         movlw   (_OPTION_INIT | RtccPrescale)   ; Switch Back to INT Clock
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0312 0081           01353         movwf   OPTIONREG                               ; Set Option Reg Located In Page 1
+                    01354 
+0313 1283           01355         bcf     STATUS,RP0
+0314 0805           01356         movf    Port_A,W        ; read RX pin immediately into WREG
+0315 00CA           01357         movwf   RxTemp
+                    01358         LOAD_RTCC  0,RtccPreLoad, RtccPrescale  ; Macro to reload RTCC
+                        M 
+                        M     if(UsePrescale == 0 && 0    == 0)
+0316 3096               M         movlw   -RtccPreLoad + _Cycle_Offset1
+                        M     else
+                        M         movlw   -RtccPreLoad + (_Cycle_Offset1 >> (RtccPrescale+1)) ; Re Load RTCC init value + INT Latenc
+                          y Offset
+                        M     endif
+0317 0081               M         movwf   TMR0            ; Note that Prescaler is cleared when RTCC is written
+                        M 
+0318 0805           01359         movf    Port_A,W
+0319 064A           01360         xorwf   RxTemp,W
+031A 3910           01361         andlw   RX_MASK         ; mask for only RX PIN (RA4)
+031B 1903           01362         btfsc   STATUS,Z
+031C 2B1F           01363         goto    _PinSampled     ; both samples are same state
+031D                01364 _SampleAgain:
+031D 0805           01365         movf    Port_A,W
+031E 00CA           01366         movwf   RxTemp          ; 2 out of 3 majority sampling done
+031F                01367 _PinSampled:
+031F 08CC           01368         movf    BitCount,f
+0320 1903           01369         btfsc   STATUS,Z
+0321 2B24           01370         goto    _RcvP_Or_S
+                    01371 
+0322 0BCC           01372         decfsz  BitCount, F
+0323 2B2A           01373         goto    _NextRcvBit
+                    01374 
+0324                01375 _RcvP_Or_S:
+0324                01376 _RcvStopBit:
+0324 1E4A           01377         btfss   RX
+0325 16CB           01378         bsf     _FrameErr               ; may be framing Error or Glitch        
+0326 128B           01379         bcf     INTCON,RTI_En                   ; disable further interrupts
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE 30
+Project 'Panasonic PBX protocol analyzer'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0327 114B           01380         bcf     _rcvProgress
+0328 11CB           01381         bcf     _rcvOver                ; Byte Received, Can RCV/TXMT an other Byte
+                    01382 
+0329 2A80           01383         goto    RestoreIntStatus
+                    01384 
+032A                01385 _NextRcvBit:
+032A 1003           01386         bcf     STATUS,C
+032B 1A4A           01387         btfsc   RX                      ; prepare bit for shift
+032C 1403           01388         bsf     STATUS,C        
+032D 0CC9           01389         rrf     RxReg, F                ; shift in received data        
+032E 2A80           01390         goto    RestoreIntStatus
+                    01391 
+                    01392 
+                    01393                 END
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE 31
+Project 'Panasonic PBX protocol analyzer'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+Begin                             00000007
+BitCount                          0000004C
+BitCounter                        00000046
+BitMask                           00000019
+BufferLength                      00000014
+C                                 00000000
+Carry                             00000000
+ClearBuffer                       00000038
+ClearBufferCycle                  0000003C
+CurrentDigit                      00000020
+Cycle00                           0000006E
+DC                                00000001
+DCarry                            00000001
+DataBuf                           00000030
+DataBufEnd                        0000003F
+Delay                             00000054
+Delay25_6mks                      00000237
+Delay2_4mks                       00000232
+Delay3_2mks                       0000022B
+DelayTemp                         00000022
+DelayValue                        00000021
+Dly                               00000057
+DoneTxmt                          000002B3
+EEADR                             00000009
+EECON1                            00000088
+EECON2                            00000089
+EEDATA                            00000008
+EEIF                              00000004
+EEI_En                            00000006
+ElapsedTimeG                      00000018
+ElapsedTimeH                      00000017
+ElapsedTimeL                      00000016
+ExtraBitCount                     0000004D
+F                                 00000001
+FALSE                             00000000
+FSR                               00000004
+Finish                            00000080
+Flag                              00000029
+GIE                               00000007
+GetA                              0000014A
+GetChar                           000002CD
+GetData                           0000000A
+GreenLEDoff                       00000214
+GreenLEDon                        00000212
+INDF0                             00000000
+INTCON                            0000000B
+INT_En                            00000004
+INT_Flag                          00000001
+IRP                               00000007
+InitSerialPort                    00000286
+IntEdg                            00000006
+Interrupt                         00000276
+KeepSTATUS                        00000024
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE 32
+Project 'Panasonic PBX protocol analyzer'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+KeepW                             00000023
+LED_Byte                          0000001B
+LED_Data                          0000001D
+LED_Digit                         0000001A
+LOAD_RTCC                         
+LSB                               00000000
+MSB                               00000007
+Mode                              00000028
+NO                                00000000
+Next00                            00000078
+Next01                            00000075
+Next02                            0000007D
+OPTIONREG                         00000081
+Offset                            00000012
+PCL                               00000002
+PCLATH                            0000000A
+PD                                00000003
+PS0                               00000000
+PS1                               00000001
+PS2                               00000002
+PSA                               00000003
+P_Down                            00000003
+Port_A                            00000005
+Port_B                            00000006
+PowerOnInit                       00000220
+RAMportA                          0000002C
+RAMportAtemp                      0000002D
+RAMportB                          0000002E
+RAMportBtemp                      0000002F
+RBI_En                            00000003
+RBI_Flag                          00000000
+RBPull                            00000007
+RD                                00000000
+RP0                               00000005
+RP1                               00000006
+RS232_PutChar                     00000288
+RS232_PutChar1                    00000292
+RTI_En                            00000005
+RTI_Flag                          00000002
+RX                                RxTemp,4
+RX_MASK                           0x10
+RX_Pin                            Port_A,4
+RedLEDoff                         00000210
+RedLEDon                          0000020E
+RestoreIntStatus                  00000280
+RtccPreLoad                       00000082
+RtccPrescale                      00000000
+RxReg                             00000049
+RxTemp                            0000004A
+SBitPrescale                      00000000
+SBitRtccLoad                      000000C3
+STATUS                            00000003
+SaveStatus                        0000004F
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE 33
+Project 'Panasonic PBX protocol analyzer'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+SaveWReg                          0000004E
+SendData                          00000042
+SendDataCycle                     00000049
+SerialStatus                      0000004B
+SetCurrentBitToOne                00000085
+SetCurrentBitToZero               00000081
+Start                             00000005
+State                             0000001F
+T0CS                              00000005
+T0SE                              00000004
+TMR0                              00000001
+TO                                00000004
+TRISA                             00000085
+TRISB                             00000086
+TRUE                              00000001
+TWaitForStart                     0000006A
+TWaitForStart1                    0000006C
+T_Out                             00000004
+Test                              000001EB
+TestGetData                       00000063
+TimeCounter                       00000045
+TimeoutG                          00000025
+TimeoutH                          00000026
+TimeoutL                          00000027
+TxReg                             00000048
+UpdatePortA                       00000216
+UpdatePortB                       0000021B
+UsePrescale                       00000000
+W                                 00000000
+WR                                00000001
+WREN                              00000002
+WRERR                             00000003
+Wait                              0000005C
+Wait00                            0000005E
+WaitForStart                      0000000B
+WaitForStart1                     0000000D
+YES                               00000001
+Z                                 00000002
+Z_bit                             00000002
+_BIT1_INIT                        00000008
+_BaudRate                         00004B00
+_ButtonPressed                    00000000
+_ClkIn                            00989680
+_ClkOut                           002625A0
+_Cycle_Offset1                    .24
+_CyclesPerBit                     00000082
+_DataBits                         00000008
+_FalseStartBit                    000002FE
+_FrameErr                         SerialStatus,5
+_GetA                             00000001
+_GetB                             00000002
+_GetKey                           00000007
+_GreenLED                         00000001
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE 34
+Project 'Panasonic PBX protocol analyzer'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+_Init_A                           00000010
+_Init_B                           000000FE
+_NextRcvBit                       0000032A
+_NextTxmtBit                      000002A8
+_ODD_PARITY                       FALSE
+_OPTION_INIT                      0000000F
+_OPTION_SBIT                      00000038
+_PARITY_ENABLE                    FALSE
+_ParityErr                        SerialStatus,4
+_ParityOrStop                     000002A1
+_PinSampled                       0000031F
+_RcvNextBit                       00000301
+_RcvP_Or_S                        00000324
+_RcvStopBit                       00000324
+_RedLED                           00000000
+_SBitCycles                       000000C3
+_SBitDetected                     000002E9
+_SampleAgain                      0000031D
+_SerialPortTX                     00000006
+_StopBit                          000002A5
+_StopBits                         00000001
+_TX                               00000000
+_TimeUpdated                      00000002
+_Timeout                          00000001
+_TxmtNextBit                      00000299
+_TxmtStartBit                     000002B8
+__16F84                           00000001
+_parityBit                        SerialStatus,7
+_rcvOver                          SerialStatus,3
+_rcvProgress                      SerialStatus,2
+_tempCompute                      00000000
+_txmtEnable                       SerialStatus,1
+_txmtProgress                     SerialStatus,0
+f                                 00000001
+fuses                             00000000
+select_temp                       0000002A
+temp                              0000002B
+temp12                            00000047
+w                                 00000000
+
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+0000 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0040 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0080 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+MPASM 02.20.15 Intermediate     PANAS.ASM   6-30-1999  2:40:51         PAGE 35
+Project 'Panasonic PBX protocol analyzer'
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+
+00C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0100 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0140 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0180 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+01C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0200 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0240 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0280 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+02C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0300 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXX- ----------------
+
+All other memory blocks unused.
+
+Program Memory Words Used:   815
+Program Memory Words Free:   209
+
+
+Errors   :     0
+Warnings :     0 reported,     0 suppressed
+Messages :    15 reported,     0 suppressed
+
+

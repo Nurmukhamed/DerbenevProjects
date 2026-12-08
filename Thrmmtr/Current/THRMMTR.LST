@@ -1,0 +1,1187 @@
+MPASM 02.30 Released          THRMMTR.ASM   2-17-2000  1:18:46         PAGE  1
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00001 ; Date: 16-Feb-2000 23:30 Rev. A
+                    00002 ;------------------- Project 'Thermometer' --------------------
+                    00003 ; F=4MHz
+                    00004 ; Thermometer error corrected
+                    00005 ;#define        CLOCK_Freq      .1000000        ; OSC/4
+                    00006 #define COMMON_ANODE 1
+                    00007 #include <p16F84.inc>        ; processor specific variable definitions
+                    00001         LIST
+                    00002 ; P16F84.INC  Standard Header File, Version 2.00    Microchip Technology, Inc.
+                    00136         LIST
+2007 0001           00008          __CONFIG   _CP_ON & _WDT_OFF & _PWRTE_ON & _XT_OSC
+                    00009 
+                    00010 ; (1)Init->(2)Pause1->(3)ShowTemperature->(2)
+                    00011 
+                    00012                 LIST P=16F84
+                    00013 
+                    00014                 INCLUDE "PicReg.equ"
+                    00085                 list
+                    00015                 INCLUDE "Ram.asm"
+                    00001 ;PIC 16F84
+                    00002 ;0C..4F - register file
+                    00003 
+  00000012          00004 Offset                  EQU     12h
+                    00005 
+                    00006 ; used by interrupt routine to count once per second
+                    00007 
+  00000016          00008 ElapsedTimeL            EQU     16h     ; Low byte of Timeout value
+  00000017          00009 ElapsedTimeH            EQU     17h     ; High byte of timeout value
+  00000018          00010 ElapsedTimeG            EQU     18h     ; Third byte of timeout value
+                    00011 
+  00000019          00012 BitMask                 EQU     19h     ;used by LED_OutDigit
+  0000001A          00013 LED_Digit               EQU     1Ah     ;used by LED_OutDigit
+  0000001B          00014 LED_Byte                EQU     1Bh     ;
+                    00015 ;LED_DigitsCounter      EQU     1Ch     ;current digit number (Used by LED_OutDigit)
+  0000001D          00016 LED_Data                EQU     1Dh     ;7-segment code
+  0000001E          00017 int_temp                EQU     1Eh     ; used by IntHandle
+                    00018 
+  0000001F          00019 State                   EQU     1Fh     ;State of the program
+                    00020 
+  00000020          00021 CurrentDigit            EQU     20h
+  00000021          00022 DelayValue              EQU     21h
+  00000022          00023 DelayTemp               EQU     22h
+                    00024 
+  00000023          00025 KeepW                   EQU     23h
+  00000024          00026 KeepSTATUS              EQU     24h
+                    00027 
+  00000025          00028 TimeoutG                EQU     25h
+  00000026          00029 TimeoutH                EQU     26h
+  00000027          00030 TimeoutL                EQU     27h
+                    00031 
+  00000028          00032 Mode                    EQU     28h
+                    00033 
+  00000029          00034 Flag                    EQU     29h
+MPASM 02.30 Released          THRMMTR.ASM   2-17-2000  1:18:46         PAGE  2
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+  00000000          00035 _Timeout                EQU     0
+                    00036 
+  0000002A          00037 select_temp             EQU     2Ah
+                    00038 
+  00000032          00039 DisplayDigit0           EQU     32h
+  00000033          00040 DisplayDigit1           EQU     33h
+  00000034          00041 DisplayDigit2           EQU     34h
+  00000035          00042 DisplayDigit3           EQU     35h
+                    00043 
+                    00044 ; used by Bin2BCD
+  00000036          00045 BCD_temp                EQU     36h
+  00000037          00046 BCD_Result              EQU     37h
+  00000038          00047 temp                    EQU     38h
+                    00048 
+                    00049 ; Variables for interrupt handle procedures
+  00000039          00050 RAMportA                EQU     39h     ; Memory register for PortA
+  0000003A          00051 RAMportAtemp            EQU     3Ah     ; temp for WREG
+  0000003B          00052 RAMportB                EQU     3Bh     ; Memory register for PortB
+  0000003C          00053 RAMportBtemp            EQU     3Ch     ; temp for WREG
+                    00054 
+  00000041          00055 TMP0                    EQU     41h
+  00000042          00056 TMP1                    EQU     42h
+  00000043          00057 TMP2                    EQU     43h
+  00000044          00058 DSSIGN                  EQU     44h
+  00000045          00059 DSMAG                   EQU     45h
+  00000046          00060 int_temp1               EQU     46h
+  00000047          00061 CurrentTemperature      EQU     47h
+                    00062 
+                    00016                 INCLUDE "Pins.asm"
+                    00001 ;----------------- Pins descriptions --------------
+                    00002 
+                    00003 ;Port_A
+                    00004 
+  00000000          00005 _Init_A1                EQU     B'00000000'
+  00000003          00006 _Init_A2                EQU     B'00000011'
+                    00007 
+  00000000          00008 _Button0                EQU     .0      ; set hour
+  00000001          00009 _Button1                EQU     .1      ; set minute
+                    00010 
+                    00011 ;Port_B
+  00000006          00012 _LED_Data       EQU     Port_B  ; out (0..7=A..H)
+                    00013 
+  00000000          00014 _Init_B1                EQU     B'00000000'
+  00000080          00015 _Init_B2                EQU     B'10000000'
+                    00016 
+  00000007          00017 DSBIT                   EQU     .7              ; DS1820
+                    00018 
+                    00019 
+                    00017                 INCLUDE "Const.asm"
+                    00001 ;PIC 16F84
+                    00002 ;--------- Constants -------------------
+                    00003 
+  00000000          00004 _TemperatureTimeoutG    EQU     0
+MPASM 02.30 Released          THRMMTR.ASM   2-17-2000  1:18:46         PAGE  3
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+  00000002          00005 _TemperatureTimeoutH    EQU     .2      ;.20
+  00000000          00006 _TemperatureTimeoutL    EQU     .0
+                    00007 
+  00000000          00008 _PauseTimeoutG  EQU     .0
+  00000000          00009 _PauseTimeoutH  EQU     .0
+  00000001          00010 _PauseTimeoutL  EQU     .1
+                    00011 
+                    00018 
+0000                00019                 ORG     0000h
+                    00020 
+0000 2805           00021                 GOTO    Start           ; 0000
+0001 0000           00022                 NOP                     ; 0001
+0002 0000           00023                 NOP                     ; 0002
+0003 0000           00024                 NOP                     ; 0003
+0004 2805           00025                 GOTO    Start           ; 0004
+                    00026 
+0005                00027 Start:
+0005 20AD           00028                 CALL    PowerOnInit
+0006 3000           00029                 MOVLW   _Init
+0007 202C           00030                 CALL    SetState
+0008                00031 Begin:
+0008 2019           00032                 CALL    Branch
+0009 2808           00033                 GOTO    Begin
+                    00034 
+                    00035 ;--------------------------------------------------------------------
+000A                00036 ShowDelay:
+000A 00A2           00037                 MOVWF   DelayTemp
+000B 3064           00038                 MOVLW   .100
+000C 00A1           00039                 MOVWF   DelayValue
+000D 0BA1           00040 Dly1:           DECFSZ  DelayValue,f
+000E 280D           00041                 GOTO    Dly1
+000F 0822           00042                 MOVF    DelayTemp,w
+0010 0008           00043                 RETURN
+                    00044 
+                    00045 ;--------------------------------------------------------------------
+0011                00046 Delay:
+0011 00A2           00047                 MOVWF   DelayTemp
+0012 30DC           00048                 MOVLW   .220
+0013 00A1           00049                 MOVWF   DelayValue
+0014 03A1           00050 Dly:            DECF    DelayValue,f
+0015 1D03           00051                 BTFSS   STATUS,Z
+0016 2814           00052                 GOTO    Dly
+0017 0822           00053                 MOVF    DelayTemp,w
+0018 0008           00054                 RETURN
+                    00055 
+                    00056 ;-------------- Branch - go to specified state ---------------------
+0019                00057 Branch:
+0019 3004           00058                 MOVLW   _MaxNumberOfStates+1    ;number of states
+001A 021F           00059                 SUBWF   State,w                 ;W:=State-nn
+001B 1803           00060                 BTFSC   STATUS,C
+001C 2827           00061                 GOTO    BranchError             ;C=0 if (-)
+001D 081F           00062                 MOVF    State,w
+001E 0092           00063                 MOVWF   Offset
+MPASM 02.30 Released          THRMMTR.ASM   2-17-2000  1:18:46         PAGE  4
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00064 
+001F 3029           00065                 MOVLW   LOW Branch_Table1       ;
+0020 0792           00066                 ADDWF   Offset,1                ; Offset is [00..10h]
+0021 3000           00067                 MOVLW   HIGH Branch_Table1
+0022 1803           00068                 BTFSC   STATUS,C
+0023 3E01           00069                 ADDLW   1
+0024 008A           00070                 MOVWF   PCLATH
+0025 0812           00071                 MOVF    Offset,w                
+0026 0082           00072                 MOVWF   PCL                     ; load computed offset in PCL
+0027                00073 BranchError:
+                    00074 ;               MOVLW   _StateError
+0027                00075 CriticalError:
+0027 0A86           00076                 INCF    Port_B,f
+0028 2827           00077                 GOTO    CriticalError
+0029                00078 Branch_Table1:
+                    00079 
+  00000000          00080 _Init                   EQU     0
+0029 282E           00081                         GOTO    Init                    ;0
+  00000001          00082 _ShowTemperature        EQU     1
+002A 2856           00083                         GOTO    ShowTemperature
+  00000002          00084 _Pause1                 EQU     2
+002B 2833           00085                         GOTO    Pause1
+  00000003          00086 _MaxNumberOfStates      EQU     3
+                    00087 
+                    00088 ;Set the state specified in W register
+002C                00089 SetState:
+002C 009F           00090                 MOVWF   State
+002D 0008           00091                 RETURN
+                    00092 
+                    00093 ;--------------------------------------------------------------------
+002E                00094 Init:
+002E 2092           00095                 CALL    ClearElapsedTime
+002F 208B           00096                 CALL    SetPauseTimeout
+0030 3002           00097                 MOVLW   _Pause1
+0031 202C           00098                 CALL    SetState
+0032 0008           00099                 RETURN
+                    00100 
+                    00101 ;--------------------------------------------------------------------
+0033                00102 Pause1:
+0033 20BC           00103                 CALL    SelectNone
+0034 2096           00104                 CALL    IncElapsedTime
+0035 209C           00105                 CALL    TimeoutCheck
+0036 1D03           00106                 BTFSS   STATUS,Z
+0037 283D           00107                 GOTO    Pause1Ret
+                    00108 
+                    00109 ; change state to ShowTemperature
+0038 2084           00110                 CALL    SetTemperatureTimeout
+0039 203E           00111                 CALL    MeasureTemperature
+003A 3001           00112                 MOVLW   _ShowTemperature
+003B 202C           00113                 CALL    SetState
+003C 2092           00114                 CALL    ClearElapsedTime
+003D                00115 Pause1Ret:
+003D 0008           00116                 RETURN
+MPASM 02.30 Released          THRMMTR.ASM   2-17-2000  1:18:46         PAGE  5
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00117 
+                    00118 ;--------------------------------------------------------------------
+003E                00119 MeasureTemperature:
+                    00120 ;Convert Result (Low byte) to BCD [00.99]
+003E 20BC           00121                 CALL    SelectNone
+003F 2072           00122                 CALL    GetTemperature
+                    00123 
+0040 1FC4           00124                 BTFSS   DSSIGN,7        ; check the sign
+0041 2846           00125                 GOTO    MeasureTempPlus
+                    00126 ; Negative temperarture
+0042 0C45           00127                 RRF     DSMAG,w
+0043 3AFF           00128                 XORLW   0xFF
+0044 397F           00129                 ANDLW   0x7F
+0045 3E01           00130                 ADDLW   0x01
+0046                00131 MeasureTempPlus:
+0046 20D0           00132                 CALL    Bin2BCD
+                    00133 
+0047 0E37           00134                 SWAPF   BCD_Result,w
+0048 390F           00135                 ANDLW   0Fh
+0049 20F4           00136                 CALL    LED_DisplayDigit
+004A 00B5           00137                 MOVWF   DisplayDigit3
+004B 0837           00138                 MOVF    BCD_Result,w
+004C 390F           00139                 ANDLW   0Fh
+004D 20F4           00140                 CALL    LED_DisplayDigit
+004E 00B4           00141                 MOVWF   DisplayDigit2
+                    00142 
+004F 3012           00143                 MOVLW   12h                     ; 'o' sign
+0050 20F4           00144                 CALL    LED_DisplayDigit
+0051 00B3           00145                 MOVWF   DisplayDigit1
+                    00146 
+0052 300C           00147                 MOVLW   0Ch                     ; 'C' sign
+0053 20F4           00148                 CALL    LED_DisplayDigit
+0054 00B2           00149                 MOVWF   DisplayDigit0
+0055 0008           00150                 RETURN
+                    00151 
+                    00152 ;--------------------------------------------------------------------
+0056                00153 ShowTemperature:
+0056 20BC           00154                 CALL    SelectNone
+0057 3001           00155                 MOVLW   B'000000001'    ; '-' sign
+0058 1FC4           00156                 BTFSS   DSSIGN,7        ; check the sign
+0059 3802           00157                 IORLW   B'000000010'    ; '+' sign
+005A 3804           00158                 IORLW   B'000000100'    ; 'Degrees C' sign
+005B 0086           00159                 MOVWF   _LED_Data
+005C 20CC           00160                 CALL    Select4
+005D 200A           00161                 CALL    ShowDelay
+                    00162 
+                    00163 ;--------------------------------------------
+005E 20BC           00164                 CALL    SelectNone
+                    00165 ;;              MOVF    DisplayDigit0,w
+                    00166 ;
+                    00167 ;;              MOVWF   _LED_Data
+                    00168 ;;              CALL    Select3
+                    00169 ;;              CALL    SelectNone
+MPASM 02.30 Released          THRMMTR.ASM   2-17-2000  1:18:46         PAGE  6
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00170 ;;              MOVF    DisplayDigit1,w
+                    00171 ;
+                    00172 ;;              MOVWF   _LED_Data
+                    00173 ;;              CALL    Select2
+                    00174 ;;              CALL    SelectNone
+005F 0834           00175                 MOVF    DisplayDigit2,w
+                    00176 ;
+0060 0086           00177                 MOVWF   _LED_Data
+0061 20C4           00178                 CALL    Select1
+0062 200A           00179                 CALL    ShowDelay
+0063 20BC           00180                 CALL    SelectNone
+0064 0835           00181                 MOVF    DisplayDigit3,w
+                    00182 ;
+0065 0086           00183                 MOVWF   _LED_Data
+0066 20C0           00184                 CALL    Select0
+0067 200A           00185                 CALL    ShowDelay
+0068 20BC           00186                 CALL    SelectNone
+                    00187 
+                    00188 ;
+0069 2096           00189                 CALL    IncElapsedTime
+006A 209C           00190                 CALL    TimeoutCheck
+006B 1D03           00191                 BTFSS   STATUS,Z
+006C 2871           00192                 GOTO    ShowTemperatureRet
+                    00193 ; change state
+006D 3002           00194                 MOVLW   _Pause1
+006E 202C           00195                 CALL    SetState
+                    00196 
+006F 208B           00197                 CALL    SetPauseTimeout
+0070 2092           00198                 CALL    ClearElapsedTime
+                    00199 
+0071                00200 ShowTemperatureRet:
+0071 0008           00201                 RETURN
+                    00202 
+                    00203 ;--------------------------------------------------------------------
+0072                00204 GetTemperature:
+0072 211A           00205         CALL    NEWTEMP
+0073 3E00           00206         ADDLW   0
+0074 1903           00207         BTFSC   STATUS,Z
+0075 2872           00208         GOTO    GetTemperature  ; NotReady
+0076 0C45           00209         RRF     DSMAG,w
+0077 397F           00210         ANDLW   7fh     
+0078 00C7           00211         MOVWF   CurrentTemperature
+0079 0008           00212         RETURN
+                    00213 
+                    00214 ;--------------------------------------------------------------------
+                    00215 ;------- Update PortA based on memory mirror cell ------------
+007A                00216 UpdatePortA:
+007A 00BA           00217                 MOVWF   RAMportAtemp
+007B 0839           00218                 MOVF    RAMportA,w
+007C 0085           00219                 MOVWF   Port_A
+007D 083A           00220                 MOVF    RAMportAtemp,w
+007E 0008           00221                 RETURN
+                    00222 ;--------------------------------------------------------------------
+MPASM 02.30 Released          THRMMTR.ASM   2-17-2000  1:18:46         PAGE  7
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00223 ;------- Update PortB based on memory mirror cell ------------
+007F                00224 UpdatePortB:
+007F 00BC           00225                 MOVWF   RAMportBtemp
+0080 083B           00226                 MOVF    RAMportB,w
+0081 0086           00227                 MOVWF   Port_B
+0082 083C           00228                 MOVF    RAMportBtemp,w
+0083 0008           00229                 RETURN
+                    00230 
+                    00231 ;--------------------------------------------------------------------
+0084                00232 SetTemperatureTimeout:
+0084 3000           00233                 MOVLW   _TemperatureTimeoutG
+0085 00A5           00234                 MOVWF   TimeoutG
+0086 3002           00235                 MOVLW   _TemperatureTimeoutH
+0087 00A6           00236                 MOVWF   TimeoutH
+0088 3000           00237                 MOVLW   _TemperatureTimeoutL
+0089 00A7           00238                 MOVWF   TimeoutL
+008A 0008           00239                 RETURN
+                    00240 
+                    00241 ;--------------------------------------------------------------------
+008B                00242 SetPauseTimeout:
+008B 3000           00243                 MOVLW   _PauseTimeoutG
+008C 00A5           00244                 MOVWF   TimeoutG
+008D 3000           00245                 MOVLW   _PauseTimeoutH
+008E 00A6           00246                 MOVWF   TimeoutH
+008F 3001           00247                 MOVLW   _PauseTimeoutL
+0090 00A7           00248                 MOVWF   TimeoutL
+0091 0008           00249                 RETURN
+                    00250 
+                    00251 ;------------------ Clear Elapsed Time --------------------------
+0092                00252 ClearElapsedTime:
+0092 0196           00253                 CLRF    ElapsedTimeL
+0093 0197           00254                 CLRF    ElapsedTimeH
+0094 0198           00255                 CLRF    ElapsedTimeG
+0095 0008           00256                 RETURN
+                    00257 
+                    00258 ;------------------ Increment Elapsed Time --------------------------
+0096                00259 IncElapsedTime:
+0096 0F96           00260                 INCFSZ  ElapsedTimeL,f
+0097 289B           00261                 GOTO    IE0
+0098 0F97           00262                 INCFSZ  ElapsedTimeH,f
+0099 289B           00263                 GOTO    IE0
+009A 0A98           00264                 INCF    ElapsedTimeG,f
+009B                00265 IE0:
+009B 0008           00266                 RETURN
+                    00267 
+                    00268 ;--------------------- Timeout Check --------------------------
+009C                00269 TimeoutCheck:
+                    00270 ;Compare ElapsedTime And specified Time
+                    00271 ;Compare highest bytes
+009C 0825           00272                 MOVF    TimeoutG,W              ;
+009D 0218           00273                 SUBWF   ElapsedTimeG,w          ;W:=ElapsedTimeG-nn
+009E 1D03           00274                 BTFSS   STATUS,Z
+009F 28A6           00275                 GOTO    Cmpr_notz
+MPASM 02.30 Released          THRMMTR.ASM   2-17-2000  1:18:46         PAGE  8
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00276 ;Compare higher bytes
+00A0 0826           00277                 MOVF    TimeoutH,W              ;
+00A1 0217           00278                 SUBWF   ElapsedTimeH,w          ;W:=ElapsedTimeH-nn
+00A2 1D03           00279                 BTFSS   STATUS,Z
+00A3 28A6           00280                 GOTO    Cmpr_notz
+                    00281 ;Compare lower bytes
+00A4 0827           00282                 MOVF    TimeoutL,W              ;
+00A5 0216           00283                 SUBWF   ElapsedTimeL,w          ;W:=ElapsedTimeL-nn
+00A6                00284 Cmpr_notz:
+00A6 1C03           00285                 BTFSS   STATUS,C                ;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+00A7 28AA           00286                 GOTO    TE_Exit
+                    00287 ;If ElapsedTime>Timeout Value then we're here
+00A8                00288 Timeout:
+00A8 3900           00289                 ANDLW   0
+00A9 0008           00290                 RETURN                  ; Timeout has been reached
+00AA                00291 TE_Exit:
+00AA 3001           00292                 MOVLW   1
+00AB 3800           00293                 IORLW   0                       ; Timeout hasn't been reached
+00AC 0008           00294                 RETURN
+                    00295 
+00AD                00296 PowerOnInit:
+                    00297 ; Set Bank 0 (00h-7fh)
+00AD 1303           00298                 BCF     STATUS,RP1
+00AE 1283           00299                 BCF     STATUS,RP0
+                    00300 
+                    00301 ; Set Bank 1 (80h -ffh)
+00AF 1683           00302                 BSF     STATUS,RP0
+00B0 3000           00303                 MOVLW   _Init_A1
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+00B1 0085           00304                 MOVWF   TRISA           ;Set data direction for Port_A
+00B2 3000           00305                 MOVLW   _Init_B1
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+00B3 0086           00306                 MOVWF   TRISB           ;Set data direction for Port_B
+00B4 1283           00307                 BCF     STATUS,RP0
+00B5 0185           00308                 CLRF    Port_A          ; turn off everything
+00B6 0186           00309                 CLRF    Port_B          ;
+                    00310 
+00B7 0196           00311                 CLRF    ElapsedTimeL
+00B8 0197           00312                 CLRF    ElapsedTimeH
+00B9 0198           00313                 CLRF    ElapsedTimeG
+                    00314 
+00BA 1029           00315                 BCF     Flag,_Timeout
+00BB 0008           00316                 RETURN
+                    00317 
+                    00318 ;--------------------------------------------------------------------
+00BC                00319 SelectNone:
+                    00320 #if COMMON_ANODE
+00BC 3000           00321                 MOVLW   0x00
+                    00322 #else
+                    00323                 MOVLW   0FFh
+                    00324 #endif
+00BD 00B9           00325                 MOVWF   RAMportA
+00BE 207A           00326                 CALL    UpdatePortA
+MPASM 02.30 Released          THRMMTR.ASM   2-17-2000  1:18:46         PAGE  9
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00BF 0008           00327                 RETURN
+00C0                00328 Select0:
+                    00329 #if COMMON_ANODE
+00C0 3001           00330                 MOVLW   0x01
+                    00331 #else
+                    00332                 MOVLW   0xFE
+                    00333 #endif
+00C1 00B9           00334                 MOVWF   RAMportA
+00C2 207A           00335                 CALL    UpdatePortA
+00C3 0008           00336                 RETURN
+00C4                00337 Select1:
+                    00338 #if COMMON_ANODE
+00C4 3002           00339                 MOVLW   0x02
+                    00340 #else
+                    00341                 MOVLW   0xFD
+                    00342 #endif
+00C5 00B9           00343                 MOVWF   RAMportA
+00C6 207A           00344                 CALL    UpdatePortA
+00C7 0008           00345                 RETURN
+00C8                00346 Select2:
+                    00347 #if COMMON_ANODE
+00C8 3004           00348                 MOVLW   0x04
+                    00349 #else
+                    00350                 MOVLW   0xFB
+                    00351 #endif
+00C9 00B9           00352                 MOVWF   RAMportA
+00CA 207A           00353                 CALL    UpdatePortA
+00CB 0008           00354                 RETURN
+                    00355 #if 0
+                    00356 Select3:
+                    00357 #if COMMON_ANODE
+                    00358                 MOVLW   0x08
+                    00359 #else
+                    00360                 MOVLW   0F7h
+                    00361 #endif
+                    00362                 MOVWF   RAMportA
+                    00363                 CALL    UpdatePortA
+                    00364                 RETURN
+                    00365 
+                    00366 #endif
+                    00367 
+00CC                00368 Select4:
+                    00369 #if COMMON_ANODE
+00CC 3010           00370                 MOVLW   0x10
+                    00371 #else
+                    00372                 MOVLW   0EFh
+                    00373 #endif
+00CD 00B9           00374                 MOVWF   RAMportA
+00CE 207A           00375                 CALL    UpdatePortA
+00CF 0008           00376                 RETURN
+                    00377 
+                    00378 ;----------------- Bin to BCD Conversion ------------------
+00D0                00379 Bin2BCD:
+MPASM 02.30 Released          THRMMTR.ASM   2-17-2000  1:18:46         PAGE 10
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00D0 01B6           00380                 clrf    BCD_temp        ;
+00D1 20D3           00381                 call    Display_100
+00D2 0008           00382                 return
+00D3                00383 Display_100
+00D3 0AB6           00384                 incf    BCD_temp,f
+00D4 3E9C           00385                 addlw   .156            ; == -100
+00D5 1803           00386                 BTFSC   STATUS,C
+00D6 28D3           00387                 GOTO    Display_100     
+00D7 03B6           00388                 decf    BCD_temp,f
+00D8 3E64           00389                 addlw   .100
+                    00390 ; error if WREG is not zero (overflow condition)
+                    00391 
+00D9 01B6           00392                 clrf    BCD_temp
+00DA                00393 Display_10
+00DA 0AB6           00394                 incf    BCD_temp,f
+00DB 3EF6           00395                 addlw   .246            ; == -10
+00DC 1803           00396                 BTFSC   STATUS,C
+00DD 28DA           00397                 GOTO    Display_10
+00DE 03B6           00398                 decf    BCD_temp,f
+00DF 3E0A           00399                 addlw   .10
+00E0 20E5           00400                 call    OutHighNibble           
+00E1 00B6           00401                 MOVWF   BCD_temp
+00E2 20EF           00402                 call    OutLowNibble            
+00E3 0837           00403                 MOVF    BCD_Result,w
+00E4 0008           00404                 return
+00E5                00405 OutHighNibble:  
+00E5 00B8           00406                 MOVWF   temp
+00E6 0836           00407                 MOVF    BCD_temp,w
+00E7 00B7           00408                 MOVWF   BCD_Result
+00E8 3E00           00409                 ADDLW   0       ; clear carry
+00E9 0DB7           00410                 RLF     BCD_Result,f
+00EA 0DB7           00411                 RLF     BCD_Result,f
+00EB 0DB7           00412                 RLF     BCD_Result,f
+00EC 0DB7           00413                 RLF     BCD_Result,f
+00ED 0838           00414                 MOVF    temp,w
+00EE 0008           00415                 RETURN
+00EF                00416 OutLowNibble:   
+00EF 00B8           00417                 MOVWF   temp
+00F0 0836           00418                 MOVF    BCD_temp,w
+00F1 04B7           00419                 IORWF   BCD_Result,f
+00F2 0838           00420                 MOVF    temp,w
+00F3 0008           00421                 RETURN
+                    00422 
+                    00423 ;--------------------------------------------------------------------
+00F4                00424 LED_DisplayDigit:
+00F4 009A           00425                 MOVWF   LED_Digit
+                    00426 ;               MOVF    LED_Digit,w             ; check for range
+00F5 3C13           00427                 SUBLW   LED_Table1_end-LED_Table1-1
+00F6 1C03           00428                 BTFSS   STATUS,C
+00F7 28FC           00429                 GOTO    LEDerror                ;C=0 if (-)
+00F8 081A           00430                 MOVF    LED_Digit,w
+00F9                00431 LEDok1:
+00F9 0092           00432                 MOVWF   Offset
+MPASM 02.30 Released          THRMMTR.ASM   2-17-2000  1:18:46         PAGE 11
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00FA 20FE           00433                 CALL    LED1
+                    00434 ;#if COMMON_ANODE
+                    00435 ;               XORLW   0FFh
+                    00436 ;#endif
+00FB 0008           00437                 RETURN  
+                    00438 
+00FC 3013           00439 LEDerror:       MOVLW   LED_Table1_end-LED_Table1-1 ;last value from table
+00FD 28F9           00440                 GOTO    LEDok1
+                    00441 
+00FE                00442 LED1:
+00FE 3006           00443                 MOVLW   LOW LED_Table1          ;
+00FF 0792           00444                 ADDWF   Offset,f                ; Offset is [00..10h]
+0100 3001           00445                 MOVLW   HIGH LED_Table1
+0101 1803           00446                 BTFSC   STATUS,C
+0102 3E01           00447                 ADDLW   1
+0103 008A           00448                 MOVWF   PCLATH
+0104 0812           00449                 MOVF    Offset,w                
+0105 0082           00450                 MOVWF   PCL                     ; load computed offset in PCL
+0106                00451 LED_Table1:
+0106 343F           00452                 RETLW   B'00111111'             ; 0     00
+0107 3406           00453                 RETLW   B'00000110'             ; 1     01
+0108 345B           00454                 RETLW   B'01011011'             ; 2     02
+0109 344F           00455                 RETLW   B'01001111'             ; 3     03
+010A 3466           00456                 RETLW   B'01100110'             ; 4     04
+010B 346D           00457                 RETLW   B'01101101'             ; 5     05
+010C 347D           00458                 RETLW   B'01111101'             ; 6     06
+010D 3427           00459                 RETLW   B'00100111'             ; 7     07
+010E 347F           00460                 RETLW   B'01111111'             ; 8     08
+010F 346F           00461                 RETLW   B'01101111'             ; 9     09
+0110 3477           00462                 RETLW   B'01110111'             ; A     0A
+0111 347C           00463                 RETLW   B'01111100'             ; b     0B
+0112 3439           00464                 RETLW   B'00111001'             ; c     0C
+0113 345E           00465                 RETLW   B'01011110'             ; d     0D
+0114 3479           00466                 RETLW   B'01111001'             ; e     0E
+0115 3471           00467                 RETLW   B'01110001'             ; f     0F
+0116 3400           00468                 RETLW   B'00000000'             ; ' '   10
+0117 3440           00469                 RETLW   B'01000000'             ; '-'   11
+0118 3463           00470                 RETLW   B'01100011'             ; 'o' (upper)   12
+0119 343E           00471                 RETLW   B'00111110'             ; 'U'   13 Out of Range
+011A                00472 LED_Table1_end:
+  00000010          00473 _SpaceSign      EQU     10h                     ; ' '
+  00000011          00474 _MinusSign      EQU     11h                     ; '-'
+  00000012          00475 _O_Sign         EQU     12h                     ; 'o'
+  00000013          00476 _U_Sign         EQU     13h                     ; 'U'
+                    00477 
+                    00478 
+                    00479 ;++++++++++++++++++++++++++++++++++++++++++++++++++++++
+                    00480 ; The following code was modified a little from the original
+                    00481 ; (see below)
+                    00482 
+                    00483 ;http://www.thepicarchive.cwc.net/ds1820.asm
+                    00484 ; --------------------------------------------------------
+                    00485 ;
+MPASM 02.30 Released          THRMMTR.ASM   2-17-2000  1:18:46         PAGE 12
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00486 ; The Dallas Semi DS1820 digital Thermometer
+                    00487 ;
+                    00488 ; This part is *the* answer for 90% of all temperature
+                    00489 ; measurement problems.  It comes in a 3 pin transistor
+                    00490 ; style package (that's Vcc, Gnd & DataI/O), it's very low
+                    00491 ; power, accurate, has half a degree C resolution, is easy
+                    00492 ; to use, reads out directly in 9 bit binary degrees C
+                    00493 ; and is extendable to any number of sensors on a
+                    00494 ; 2 or 3-wire bus.  Its not a cheap part but then it isn't
+                    00495 ; expensive either and if you talk nicely to Dallas they'll
+                    00496 ; give you a sample.
+                    00497 ;
+                    00498 ; The interface is half-duplex serial and uses only *one*
+                    00499 ; of your PIC's valuable IO pins.  The code that follows
+                    00500 ; is a minimal implementation for just reading the temp-
+                    00501 ; erature from a single DS1820 device.  More complex code
+                    00502 ; would be required to read from multiple devices on a
+                    00503 ; 2/3 wire bus, but this will get you started.
+                    00504 ;
+                    00505 ; BTW the chip also includes a little dollup of EEPROM.
+                    00506 ;
+                    00507 ; The part's data sheet is available from the Dallas web
+                    00508 ; page: http://www.dalsemi.com
+                    00509 ;
+                    00510 ; Enjoy.  (As they say)
+                    00511 ;
+                    00512 ; Steve.Marchant@Nottingham.ac.uk
+                    00513 ;
+                    00514 ; --------------------------------------------------------
+                    00515 
+                    00516         ;       DS1820 support for PIC16C84
+                    00517 
+                    00518         ;       Requires DS1820 DQ pin connected to PORTB
+                    00519         ;       on pin DSBIT (DSBIT may be in the range 0..4)
+                    00520         ;       My hardware runs with DSBIT EQU 3
+                    00521         ;       Requires TMP0,1 & 2 temporary working files.
+                    00522         ;       Results are stored in DSSIGN and DSMAG files.
+                    00523         ;       DSSIGN is 0 if temp is +ve, FF if temp -ve.
+                    00524         ;       DSMAG contains the 8 bit temperature reading
+                    00525         ;       LSB = .5 degrees C, see Dallas Data Sheet.
+                    00526         ;       Just call NEWTEMP every time round in your
+                    00527         ;       main loop and test the W reg to see if
+                    00528         ;       new data is available.
+                    00529         ;       NOTE parts of this code are timing critical
+                    00530         ;       and must be run with INTERRUPTS turned OFF!
+                    00531         ;       see the INTSON and INTSOFF macros below.
+                    00532 
+011A                00533 NEWTEMP:
+                    00534 
+                    00535         ;       Returns W<>0 if no new data ready yet
+                    00536         ;       or W=0 if a new measurement has been made
+                    00537         ;       Data will be saved to DSSIGN & DSMAG
+                    00538         ;       TMP0..2 will be destroyed
+MPASM 02.30 Released          THRMMTR.ASM   2-17-2000  1:18:46         PAGE 13
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00539         ;       Return W=0 if reading is OK
+                    00540         ;       or W=1 if an error is encountered.
+                    00541         ;       NOTE in this case DSMAG and DSSIGN will
+                    00542         ;            be in an undefined state
+                    00543         ;
+011A 216B           00544         CALL    DSRX8           ; CHECK DS1820 STATUS
+011B 3E01           00545         ADDLW   .1              ; 255=READY => 0=READY
+011C 1D03           00546         BTFSS   STATUS,Z        ; Z set = READY
+011D 0008           00547         RETURN                  ; W non zero = not ready
+                    00548 
+                    00549         ;       Get current temperature reading
+                    00550         ;       and start the next conversion
+                    00551 
+011E 213D           00552 GETEMP: CALL    DSRESET
+011F 1D03           00553         BTFSS   STATUS,Z        ; Z BIT SET MEANS RESP. OK
+0120 2936           00554         GOTO    BADTMP
+0121 30CC           00555         MOVLW   H'CC'           ; SKIP PROM
+0122 2154           00556         CALL    DSTX8
+0123 30BE           00557         MOVLW   H'BE'           ; READ SCRATCH PAD
+0124 2154           00558         CALL    DSTX8
+0125 216B           00559         CALL    DSRX8           ; MAGNITUDE
+0126 00C5           00560         MOVWF   DSMAG
+0127 216B           00561         CALL    DSRX8           ; SIGN (FF=-VE, 00=+VE)
+0128 00C4           00562         MOVWF   DSSIGN
+0129 213D           00563         CALL    DSRESET         ; SEEN ENOUGH, RESTART
+012A 30CC           00564         MOVLW   H'CC'           ; SKIP PROM
+012B 2154           00565         CALL    DSTX8
+012C 3044           00566         MOVLW   H'44'           ; START CONVERT
+012D 2154           00567         CALL    DSTX8
+                    00568 
+                    00569         ;
+                    00570         ;       IF DSSIGN NOT 255 OR 0 THEN ERROR
+                    00571         ;
+                    00572 
+012E 0844           00573         MOVF    DSSIGN,W
+012F 1903           00574         BTFSC   STATUS,Z
+0130 2934           00575         GOTO    OKTMP
+0131 3E01           00576         ADDLW   .1
+0132 1D03           00577         BTFSS   STATUS,Z
+0133 2936           00578         GOTO    BADTMP
+0134                00579 OKTMP:
+0134 0103           00580         CLRW                    ; W = 0 : DATA READY
+0135 0008           00581         RETURN
+0136                00582 BADTMP:
+0136 3001           00583         MOVLW   .1              ; W <> 0 : ERROR
+0137 0008           00584         RETURN
+                    00585         
+                    00586 
+                    00587 ; ---------------------------------------------------------
+                    00588 
+                    00589         ;       DS1820 MACROS
+                    00590 
+                    00591 DQLOW:  MACRO
+MPASM 02.30 Released          THRMMTR.ASM   2-17-2000  1:18:46         PAGE 14
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00592         BCF     Port_B,DSBIT    ; DQ BIT READY LO
+                    00593         BSF     STATUS,RP0
+                    00594         BCF     TRISB,DSBIT     ; DQ BIT NOW O/P
+                    00595         BCF     STATUS,RP0
+                    00596         ENDM
+                    00597 
+                    00598 
+                    00599 DQHIZ:  MACRO
+                    00600         BSF     STATUS,RP0
+                    00601         BSF     TRISB,DSBIT     ; DQ BIT NOW I/P
+                    00602         BCF     STATUS,RP0
+                    00603         ENDM
+                    00604 
+                    00605 
+                    00606 PAUSE:  MACRO   DLYF
+                    00607         MOVLW   (DLYF / .5) - .1
+                    00608         MOVWF   TMP0
+                    00609         CALL    DLY5N
+                    00610         ENDM
+                    00611 
+                    00612 
+                    00613 ; ------------------------------------------------------------
+                    00614 
+                    00615         ;       DS1820 SUBROUTINES
+                    00616 
+                    00617 
+0138 0000           00618 DLY5N:          NOP
+0139 0000           00619                 NOP
+013A 0BC1           00620                 DECFSZ  TMP0,f
+013B 2938           00621                 GOTO    DLY5N
+013C 0008           00622                 RETURN
+                    00623 
+                    00624 
+                    00625 
+013D                00626 DSRESET:
+                    00627 ;       DESTROYS TMP0,1
+                    00628 ;       RETURNS 0 IN W IF VALID RESPONSE
+                    00629 ;
+                    00630                 DQLOW
+013D 1386               M         BCF     Port_B,DSBIT    ; DQ BIT READY LO
+013E 1683               M         BSF     STATUS,RP0
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+013F 1386               M         BCF     TRISB,DSBIT     ; DQ BIT NOW O/P
+0140 1283               M         BCF     STATUS,RP0
+                    00631                 PAUSE   .600
+0141 3077               M         MOVLW   (.600 / .5) - .1
+0142 00C1               M         MOVWF   TMP0
+0143 2138               M         CALL    DLY5N
+                    00632 ;               CALL    DisableInterrupts
+                    00633                 DQHIZ
+0144 1683               M         BSF     STATUS,RP0
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0145 1786               M         BSF     TRISB,DSBIT     ; DQ BIT NOW I/P
+MPASM 02.30 Released          THRMMTR.ASM   2-17-2000  1:18:46         PAGE 15
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0146 1283               M         BCF     STATUS,RP0
+                    00634                 PAUSE   .65             ; WAIT 67us FOR RESP BIT
+0147 300C               M         MOVLW   (.65  / .5) - .1
+0148 00C1               M         MOVWF   TMP0
+0149 2138               M         CALL    DLY5N
+014A 0000           00635                 NOP
+014B 0000           00636                 NOP
+014C 0806           00637                 MOVF    Port_B,W
+                    00638 ;               CALL    EnableInterrupts
+014D 3980           00639                 ANDLW   1 << DSBIT
+014E 00C2           00640                 MOVWF   TMP1
+                    00641                 PAUSE   .300
+014F 303B               M         MOVLW   (.300 / .5) - .1
+0150 00C1               M         MOVWF   TMP0
+0151 2138               M         CALL    DLY5N
+0152 0842           00642                 MOVF    TMP1,W          ; RESPONSE IN W
+0153 0008           00643                 RETURN
+                    00644 
+                    00645 
+                    00646 
+0154                00647 DSTX8:
+0154 00C3           00648                 MOVWF   TMP2            ; DATA TO TX
+0155 3008           00649                 MOVLW   .8
+0156 00C2           00650                 MOVWF   TMP1            ; LOOP COUNTER
+0157                00651 DSTXLP: 
+                    00652                 DQLOW
+0157 1386               M         BCF     Port_B,DSBIT    ; DQ BIT READY LO
+0158 1683               M         BSF     STATUS,RP0
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0159 1386               M         BCF     TRISB,DSBIT     ; DQ BIT NOW O/P
+015A 1283               M         BCF     STATUS,RP0
+                    00653                 PAUSE   .10
+015B 3001               M         MOVLW   (.10  / .5) - .1
+015C 00C1               M         MOVWF   TMP0
+015D 2138               M         CALL    DLY5N
+015E 0CC3           00654                 RRF     TMP2,f
+015F 1803           00655                 BTFSC   STATUS,C
+0160 1786           00656                 BSF     Port_B,DSBIT    ; DQ HI IF BIT WAS 1
+                    00657                 PAUSE   .70
+0161 300D               M         MOVLW   (.70  / .5) - .1
+0162 00C1               M         MOVWF   TMP0
+0163 2138               M         CALL    DLY5N
+                    00658                 DQHIZ
+0164 1683               M         BSF     STATUS,RP0
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0165 1786               M         BSF     TRISB,DSBIT     ; DQ BIT NOW I/P
+0166 1283               M         BCF     STATUS,RP0
+0167 0000           00659                 NOP
+0168 0BC2           00660                 DECFSZ  TMP1,f
+0169 2957           00661                 GOTO    DSTXLP
+016A 0008           00662                 RETURN
+                    00663 
+                    00664 
+MPASM 02.30 Released          THRMMTR.ASM   2-17-2000  1:18:46         PAGE 16
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+016B 3008           00665 DSRX8:          MOVLW   .8
+016C 00C2           00666                 MOVWF   TMP1
+016D                00667 DSRXLP: 
+                    00668 ;               CALL    DisableInterrupts
+                    00669                 DQLOW
+016D 1386               M         BCF     Port_B,DSBIT    ; DQ BIT READY LO
+016E 1683               M         BSF     STATUS,RP0
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+016F 1386               M         BCF     TRISB,DSBIT     ; DQ BIT NOW O/P
+0170 1283               M         BCF     STATUS,RP0
+                    00670                 PAUSE   .10
+0171 3001               M         MOVLW   (.10  / .5) - .1
+0172 00C1               M         MOVWF   TMP0
+0173 2138               M         CALL    DLY5N
+                    00671                 DQHIZ
+0174 1683               M         BSF     STATUS,RP0
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0175 1786               M         BSF     TRISB,DSBIT     ; DQ BIT NOW I/P
+0176 1283               M         BCF     STATUS,RP0
+0177 0000           00672                 NOP
+0178 0000           00673                 NOP
+0179 0806           00674                 MOVF    Port_B,W
+                    00675 ;               CALL    EnableInterrupts
+017A 3980           00676                 ANDLW   1 << DSBIT      ; ->0 IF DATA BIT LOW
+017B 3EFF           00677                 ADDLW   .255            ; C IF W > 0
+017C 0CC3           00678                 RRF     TMP2,f
+                    00679                 PAUSE   .60
+017D 300B               M         MOVLW   (.60  / .5) - .1
+017E 00C1               M         MOVWF   TMP0
+017F 2138               M         CALL    DLY5N
+0180 0BC2           00680                 DECFSZ  TMP1,f
+0181 296D           00681                 GOTO    DSRXLP
+0182 0843           00682                 MOVF    TMP2,W
+0183 0008           00683                 RETURN
+                    00684 
+                    00685 
+                    00686 ;---------------------------------------------------------
+                    00687 
+                    00688                 END
+MPASM 02.30 Released          THRMMTR.ASM   2-17-2000  1:18:46         PAGE 17
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+BADTMP                            00000136
+BCD_Result                        00000037
+BCD_temp                          00000036
+Begin                             00000008
+Bin2BCD                           000000D0
+BitMask                           00000019
+Branch                            00000019
+BranchError                       00000027
+Branch_Table1                     00000029
+C                                 00000000
+COMMON_ANODE                      1
+Carry                             00000000
+ClearElapsedTime                  00000092
+Cmpr_notz                         000000A6
+CriticalError                     00000027
+CurrentDigit                      00000020
+CurrentTemperature                00000047
+DC                                00000001
+DCarry                            00000001
+DLY5N                             00000138
+DQHIZ                             
+DQLOW                             
+DSBIT                             00000007
+DSMAG                             00000045
+DSRESET                           0000013D
+DSRX8                             0000016B
+DSRXLP                            0000016D
+DSSIGN                            00000044
+DSTX8                             00000154
+DSTXLP                            00000157
+Delay                             00000011
+DelayTemp                         00000022
+DelayValue                        00000021
+DisplayDigit0                     00000032
+DisplayDigit1                     00000033
+DisplayDigit2                     00000034
+DisplayDigit3                     00000035
+Display_10                        000000DA
+Display_100                       000000D3
+Dly                               00000014
+Dly1                              0000000D
+EEADR                             00000009
+EECON1                            00000088
+EECON2                            00000089
+EEDATA                            00000008
+EEIE                              00000006
+EEIF                              00000004
+EEI_En                            00000006
+ElapsedTimeG                      00000018
+ElapsedTimeH                      00000017
+ElapsedTimeL                      00000016
+F                                 00000001
+FSR                               00000004
+MPASM 02.30 Released          THRMMTR.ASM   2-17-2000  1:18:46         PAGE 18
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+Flag                              00000029
+GETEMP                            0000011E
+GIE                               00000007
+GetTemperature                    00000072
+IE0                               0000009B
+INDF                              00000000
+INDF0                             00000000
+INTCON                            0000000B
+INTE                              00000004
+INTEDG                            00000006
+INTF                              00000001
+INT_En                            00000004
+INT_Flag                          00000001
+IRP                               00000007
+IncElapsedTime                    00000096
+Init                              0000002E
+IntEdg                            00000006
+KeepSTATUS                        00000024
+KeepW                             00000023
+LED1                              000000FE
+LED_Byte                          0000001B
+LED_Data                          0000001D
+LED_Digit                         0000001A
+LED_DisplayDigit                  000000F4
+LED_Table1                        00000106
+LED_Table1_end                    0000011A
+LEDerror                          000000FC
+LEDok1                            000000F9
+LSB                               00000000
+MSB                               00000007
+MeasureTempPlus                   00000046
+MeasureTemperature                0000003E
+Mode                              00000028
+NEWTEMP                           0000011A
+NO                                00000000
+NOT_PD                            00000003
+NOT_RBPU                          00000007
+NOT_TO                            00000004
+OKTMP                             00000134
+OPTIONREG                         00000081
+OPTION_REG                        00000081
+Offset                            00000012
+OutHighNibble                     000000E5
+OutLowNibble                      000000EF
+PAUSE                             
+PCL                               00000002
+PCLATH                            0000000A
+PD                                00000003
+PORTA                             00000005
+PORTB                             00000006
+PS0                               00000000
+PS1                               00000001
+PS2                               00000002
+MPASM 02.30 Released          THRMMTR.ASM   2-17-2000  1:18:46         PAGE 19
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+PSA                               00000003
+P_Down                            00000003
+Pause1                            00000033
+Pause1Ret                         0000003D
+Port_A                            00000005
+Port_B                            00000006
+PowerOnInit                       000000AD
+RAMportA                          00000039
+RAMportAtemp                      0000003A
+RAMportB                          0000003B
+RAMportBtemp                      0000003C
+RBIE                              00000003
+RBIF                              00000000
+RBI_En                            00000003
+RBI_Flag                          00000000
+RBPull                            00000007
+RD                                00000000
+RP0                               00000005
+RP1                               00000006
+RTI_En                            00000005
+RTI_Flag                          00000002
+STATUS                            00000003
+Select0                           000000C0
+Select1                           000000C4
+Select2                           000000C8
+Select4                           000000CC
+SelectNone                        000000BC
+SetPauseTimeout                   0000008B
+SetState                          0000002C
+SetTemperatureTimeout             00000084
+ShowDelay                         0000000A
+ShowTemperature                   00000056
+ShowTemperatureRet                00000071
+Start                             00000005
+State                             0000001F
+T0CS                              00000005
+T0IE                              00000005
+T0IF                              00000002
+T0SE                              00000004
+TE_Exit                           000000AA
+TMP0                              00000041
+TMP1                              00000042
+TMP2                              00000043
+TMR0                              00000001
+TO                                00000004
+TRISA                             00000085
+TRISB                             00000086
+T_Out                             00000004
+Timeout                           000000A8
+TimeoutCheck                      0000009C
+TimeoutG                          00000025
+TimeoutH                          00000026
+TimeoutL                          00000027
+MPASM 02.30 Released          THRMMTR.ASM   2-17-2000  1:18:46         PAGE 20
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+UpdatePortA                       0000007A
+UpdatePortB                       0000007F
+W                                 00000000
+WR                                00000001
+WREN                              00000002
+WRERR                             00000003
+YES                               00000001
+Z                                 00000002
+Z_bit                             00000002
+_Button0                          00000000
+_Button1                          00000001
+_CP_OFF                           00003FFF
+_CP_ON                            0000000F
+_HS_OSC                           00003FFE
+_Init                             00000000
+_Init_A1                          00000000
+_Init_A2                          00000003
+_Init_B1                          00000000
+_Init_B2                          00000080
+_LED_Data                         00000006
+_LP_OSC                           00003FFC
+_MaxNumberOfStates                00000003
+_MinusSign                        00000011
+_O_Sign                           00000012
+_PWRTE_OFF                        00003FFF
+_PWRTE_ON                         00003FF7
+_Pause1                           00000002
+_PauseTimeoutG                    00000000
+_PauseTimeoutH                    00000000
+_PauseTimeoutL                    00000001
+_RC_OSC                           00003FFF
+_ShowTemperature                  00000001
+_SpaceSign                        00000010
+_TemperatureTimeoutG              00000000
+_TemperatureTimeoutH              00000002
+_TemperatureTimeoutL              00000000
+_Timeout                          00000000
+_U_Sign                           00000013
+_WDT_OFF                          00003FFB
+_WDT_ON                           00003FFF
+_XT_OSC                           00003FFD
+__16F84                           00000001
+f                                 00000001
+int_temp                          0000001E
+int_temp1                         00000046
+select_temp                       0000002A
+temp                              00000038
+w                                 00000000
+MPASM 02.30 Released          THRMMTR.ASM   2-17-2000  1:18:46         PAGE 21
+
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+
+0000 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0040 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0080 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+00C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0100 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0140 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0180 : XXXX------------ ---------------- ---------------- ----------------
+2000 : -------X-------- ---------------- ---------------- ----------------
+
+All other memory blocks unused.
+
+Program Memory Words Used:   388
+Program Memory Words Free:   636
+
+
+Errors   :     0
+Warnings :     0 reported,     0 suppressed
+Messages :     8 reported,     0 suppressed
+
+

@@ -1,0 +1,1884 @@
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE  1
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00001 ; Date: 2004-0901
+                      00002 ;------- Project 'FantAsia AIR CONDITIONER IR Remote decoder' -------
+                      00003 ; Status: initial
+                      00004 
+                      00005 #define CLOCK   D'4000000'
+                      00006 #define PIC12F629       1
+                      00007 #define DEBUG           0
+                      00008 #define DISPLAY_RAW_CODES       0
+                      00009 
+                      00010 #define _CodeLengthInBits       D'48'   ;
+                      00011 
+                      00012 #define LED_DEBUG       1
+                      00013 
+                      00014                         TITLE   "PROJECT"
+                      00015                         LIST P=12F629
+                      00016                         RADIX   DEC
+                      00017 ; bandgap bits
+                      00018 #define BG1     D'13'
+                      00019 #define BG0     D'12'
+  0000D1FF            00020 BANDGAP SET     ((1<<BG1)^0xFFFF) & ((1<<D'11')^0xFFFF) & ((1<<D'10')^0xFFFF) & ((1<<D'9')^0xFFFF)
+                      00021 
+                      00022 #include <p12f629.inc>        ; processor specific variable definitions
+                      00001         LIST
+                      00002 ; P12F629.INC  Standard Header File, Version 1.04    Microchip Technology, Inc.
+                      00222         LIST
+2007   11C9           00023         __CONFIG   BANDGAP & _CP_OFF & _WDT_ON & _BODEN_ON & _PWRTE_ON & _XT_OSC & _MCLRE_OFF
+                      00024 
+                      00025 #include                "ram.asm"
+                      00001 #if PIC12F629
+                      00002 ; PIC 12F629
+                      00003 ; 20..5F - register file
+  00000020            00004 BASERAM                 EQU     0x20
+                      00005 
+  00000020            00006 RAM_GPIO                EQU     BASERAM+0x00
+  00000021            00007 TempChar                EQU     BASERAM+0x01
+  00000022            00008 RX_TempChar             EQU     BASERAM+0x02
+  00000023            00009 temp                    EQU     BASERAM+0x03
+  00000024            00010 TimeoutG                EQU     BASERAM+0x04
+  00000025            00011 TimeoutH                EQU     BASERAM+0x05
+  00000026            00012 TimeoutL                EQU     BASERAM+0x06
+                      00013 
+  00000027            00014 Flag                    EQU     BASERAM+0x07
+  00000000            00015 _LowLevel               EQU     0x0
+  00000028            00016 IR_LengthCounterH       EQU     BASERAM+0x08
+  00000029            00017 IR_LengthCounterL       EQU     BASERAM+0x09
+                      00018 
+  0000002A            00019 ElapsedTimeG            EQU     BASERAM+0x0A
+  0000002B            00020 ElapsedTimeH            EQU     BASERAM+0x0B
+  0000002C            00021 ElapsedTimeL            EQU     BASERAM+0x0C
+                      00022 
+  0000002D            00023 IR_KeyCode              EQU     BASERAM+0x0D
+  0000002E            00024 RX_CharsCount           EQU     BASERAM+0x0E
+                      00025 
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE  2
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+  0000002F            00026 ProcessState            EQU     BASERAM+0x0F
+  00000030            00027 Offset                  EQU     BASERAM+0x10
+                      00028 
+  00000031            00029 DelayVal01              EQU     BASERAM+0x11
+  00000032            00030 DelayVal02              EQU     BASERAM+0x12
+                      00031 
+                      00032 
+  00000033            00033 BitMask                 EQU     BASERAM+0x13
+  00000034            00034 BitCounter              EQU     BASERAM+0x14
+  00000035            00035 CodeBuffer              EQU     BASERAM+0x15    ; 
+  0000003A            00036 CodeBufferEnd           EQU     BASERAM+0x1A    ; 
+                      00037 
+  0000003B            00038 ReturnCode              EQU     BASERAM+0x1B    ; 
+                      00039 
+  0000003B            00040 SkipCounter             EQU     ReturnCode
+                      00041 
+  0000003C            00042 IR_DataBuffer           EQU     BASERAM+0x1C
+                      00043 
+  0000005F            00044 IR_DataBufferEnd        EQU     BASERAM+0x3F
+  00000023            00045 _IR_DataBufferLength    EQU     IR_DataBufferEnd-IR_DataBuffer
+                      00046 
+                      00047 #endif
+                      00048 
+                      00026 #include                "pins.asm"
+                      00001 ;----------------- Pins descriptions -----------------
+                      00002 
+                      00003 ; GPIO
+  00000000            00004 _TTX            EQU     0x0     ; _GP0
+  00000001            00005 _AmberLED       EQU     0x1
+  00000002            00006 _TRX            EQU     0x2     ; _GP2
+  00000003            00007 _IR_Data        EQU     0x3     ; input only /NotMCLR   - active LOW
+  00000004            00008 _GP4            EQU     0x4     ; OSC2/CLKOUT
+  00000005            00009 _GP5            EQU     0x5     ; OSC1/CLKIN
+                      00010 
+  0000000C            00011 _Init_GPIO      EQU     (1<<_IR_Data)|(1<<_TRX) ; for input
+                      00027 #include                 "const.asm"
+                      00001 ;--------------------------------------------------------------------
+  0000001E            00002 _CycleTime              EQU     D'30'   ; Software time unit for Detection
+                      00003 ;--------------------------------------------------------------------
+                      00004 ; For IR recognition
+  00008000            00005 _HighCountValue EQU     0x8000  ;;0x02B9*D'70'/D'100'   ; D'10000'/_CycleTime ; timeout
+                      00006 
+  00000000            00007 _ProcessIR_DataError    EQU     0x00
+                      00008 
+                      00009 ; Start pulse parameters:
+                      00010 ; FANTASIA AIR CONDITIONER Remote control
+                      00011 
+                      00012 #define PERCENT_TOLERANCE       D'35'
+                      00013 
+                      00014 ; 0x00CD +/- nn%
+  00000085            00015 _StartPulseLengthMin    EQU     0x00CD*(D'100'-PERCENT_TOLERANCE)/D'100'
+  00000114            00016 _StartPulseLengthMax    EQU     0x00CD*(D'100'+PERCENT_TOLERANCE)/D'100'
+                      00017 
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE  3
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00018 ; 0x00EF +/- nn%
+  0000009B            00019 _StartPauseLengthMin    EQU     0x00EF*(D'100'-PERCENT_TOLERANCE)/D'100'
+  00000142            00020 _StartPauseLengthMax    EQU     0x00EF*(D'100'+PERCENT_TOLERANCE)/D'100'
+                      00021 
+                      00022 ; Data pulse parameters:
+                      00023 
+                      00024 ; 0x20 +/- nn%
+  00000014            00025 _SyncPulseLengthMin     EQU     0x20*(D'100'-PERCENT_TOLERANCE)/D'100'
+  0000002B            00026 _SyncPulseLengthMax     EQU     0x20*(D'100'+PERCENT_TOLERANCE)/D'100'
+                      00027 
+                      00028 ; 0x28 +/- nn%
+  0000001A            00029 _ZeroBitPauseLengthMin  EQU     0x28*(D'100'-PERCENT_TOLERANCE)/D'100'
+  00000036            00030 _ZeroBitPauseLengthMax  EQU     0x28*(D'100'+PERCENT_TOLERANCE)/D'100'
+                      00031 
+                      00032 ; 0x6C +/- nn%
+  00000046            00033 _OneBitPauseLengthMin   EQU     0x6C*(D'100'-PERCENT_TOLERANCE)/D'100'
+  00000091            00034 _OneBitPauseLengthMax   EQU     0x6C*(D'100'+PERCENT_TOLERANCE)/D'100'
+                      00035 
+                      00036 
+                      00028 
+0000                  00029                         ORG     0000h
+                      00030 
+0000   2805           00031                         GOTO    Start           ; 0000
+0001   0000           00032                         NOP                     ; 0001
+0002   0000           00033                         NOP                     ; 0002
+0003   0000           00034                         NOP                     ; 0003
+0004   297F           00035                         GOTO    IntHandle       ; 0004
+                      00036 
+                      00037 ;--------------------------------------------------------------------
+0005                  00038 Start:
+0005   223F           00039                         CALL    PowerOnInit
+0006   223B           00040                         CALL    InitSerial
+                      00041 ;--------------------------------------------------------------------
+0007                  00042 MainCycle:
+0007   0064           00043                         CLRWDT
+0008   2120           00044                         CALL    SaveIR_DataToBufferInit
+0009   201F           00045                         CALL    GetRawIR_Data
+000A   00BB           00046                 MOVWF   ReturnCode
+                      00047 
+000B   083B           00048                 MOVF    ReturnCode,w
+000C   3C01           00049                 SUBLW   0x01
+000D   1D03           00050                 BTFSS   STATUS,Z
+000E   281E           00051                 GOTO    MainCycle01
+                      00052 #if DISPLAY_RAW_CODES
+                      00053 ; nothing
+                      00054 #else
+000F   3023           00055                 MOVLW   '#'
+0010   2211           00056                 CALL    T_SendChar
+0011   0835           00057                 MOVF    CodeBuffer+0x00,w
+0012   2211           00058                 CALL    T_SendChar
+0013   0836           00059                 MOVF    CodeBuffer+0x01,w
+0014   2211           00060                 CALL    T_SendChar
+0015   0837           00061                 MOVF    CodeBuffer+0x02,w
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE  4
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0016   2211           00062                 CALL    T_SendChar
+0017   0838           00063                 MOVF    CodeBuffer+0x03,w
+0018   2211           00064                 CALL    T_SendChar
+0019   0839           00065                 MOVF    CodeBuffer+0x04,w
+001A   2211           00066                 CALL    T_SendChar
+001B   083A           00067                 MOVF    CodeBuffer+0x05,w
+001C   2211           00068                 CALL    T_SendChar
+001D   281E           00069                 GOTO    MainCycle02
+                      00070 #endif
+001E                  00071 MainCycle01:
+                      00072 ; error
+                      00073 ;               MOVLW   'E'
+                      00074 ;               CALL    T_SendChar
+001E                  00075 MainCycle02:
+001E   2807           00076                         GOTO    MainCycle
+                      00077 
+                      00078 ;--------------------------------------------------------------------
+                      00079 ; out:  W=0x00  - no data (timeout)
+                      00080 ;       W=0xFF  - error
+                      00081 ;       W=0x01  - valid 'raw code' detected
+001F                  00082 GetRawIR_Data:
+001F   2071           00083                         CALL    InitState
+0020   2146           00084                         CALL    SetWaitIR_Timeout
+0021   214D           00085                         CALL    ClearElapsedTime
+                      00086 #if LED_DEBUG
+                      00087 ; LED initially off
+0022   10A0           00088                 BCF     RAM_GPIO,_AmberLED
+0023   0820           00089                 MOVF    RAM_GPIO,w
+0024   0085           00090                 MOVWF   GPIO
+                      00091 #endif
+                      00092 
+                      00093 ; waiting for the first IR pulse
+0025                  00094 WaitFirstPulse:
+0025   0064           00095                         CLRWDT
+                      00096 
+0026   2151           00097                         CALL    IncElapsedTime  ; 9
+0027   2157           00098                         CALL    TimeoutCheck    ; 18
+0028   1903           00099                         BTFSC   STATUS,Z
+0029   2910           00100                         GOTO    GetIR_DataRetNoData     ; if timeout
+                      00101 
+002A   1985           00102                         BTFSC   GPIO,_IR_Data
+002B   2825           00103                         GOTO    WaitFirstPulse
+                      00104 
+002C   1427           00105                         BSF     Flag,_LowLevel
+002D   284C           00106                         GOTO    CountLowLevel
+                      00107 ;--------------------------------------------------------------------
+                      00108 ; Check results
+002E                  00109 GetRawIR_DataFin:
+                      00110 #if DISPLAY_RAW_CODES
+                      00111         CALL    PrintIR_DataBuffer
+                      00112 #endif
+002E   3004           00113                         MOVLW   _FinishedState
+002F   022F           00114                         SUBWF   ProcessState,w
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE  5
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0030   1903           00115                         BTFSC   STATUS,Z
+0031   3401           00116                         RETLW   0x01            ; valid code
+0032   34FF           00117                         RETLW   0xFF
+                      00118 
+                      00119 ;--------------------------------------------------------------------
+                      00120 ; This is level 1
+                      00121 ;----------------- HIGH LEVEL ---------------
+0033                  00122 CountHighLevel0a:
+0033   0064           00123                         CLRWDT
+                      00124 #if LED_DEBUG
+0034   14A0           00125                         BSF     RAM_GPIO,_AmberLED
+0035   0820           00126                         MOVF    RAM_GPIO,w
+0036   0085           00127                         MOVWF   GPIO
+                      00128 #else
+                      00129                         GOTO    $+1
+                      00130                         GOTO    $+1
+                      00131 #endif
+0037   283B           00132                         GOTO    CountHighLevel0
+0038                  00133 CountHighLevel:
+                      00134 ; $$$
+                      00135 ; initialize counter
+0038   3001           00136                         MOVLW   .1      ; initial value
+0039   00A9           00137                         MOVWF   IR_LengthCounterL
+003A   01A8           00138                         CLRF    IR_LengthCounterH
+003B                  00139 CountHighLevel0:
+                      00140 ; one internal cycle is 30
+                      00141 ; increment counter
+003B   0FA9           00142                         INCFSZ  IR_LengthCounterL,f
+003C   283E           00143                         GOTO    CountHighLevel1
+003D   0AA8           00144                         INCF    IR_LengthCounterH,f
+003E                  00145 CountHighLevel1:
+                      00146 ; check data for maximum allowable value
+003E   2170           00147                         CALL    CounterCheck    ; 14 CLK
+003F   1D03           00148                         BTFSS   STATUS,Z        ; overflow if Z
+0040   2842           00149                         GOTO    CountHighLevel2
+                      00150 ; Too long high-level pulse, it means the end of IR packet
+0041   282E           00151                         GOTO    GetRawIR_DataFin
+                      00152 
+0042                  00153 CountHighLevel2:
+                      00154 ; check if pulse is finished
+0042   1985           00155                         BTFSC   GPIO,_IR_Data
+0043   2833           00156                         GOTO    CountHighLevel0a
+                      00157 ; got low level - high-level pulse is finished
+                      00158 #if DISPLAY_RAW_CODES
+                      00159                 CALL    SaveIR_DataToBuffer
+                      00160 #else
+0044   205E           00161                 CALL    ProcessIR_Data
+                      00162 #endif
+0045   1427           00163                         BSF     Flag,_LowLevel
+0046   284C           00164                         GOTO    CountLowLevel
+                      00165 
+0047                  00166 CountLowLevel0a:
+0047   0064           00167                         CLRWDT
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE  6
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00168 #if LED_DEBUG
+0048   10A0           00169                         BCF     RAM_GPIO,_AmberLED
+0049   0820           00170                         MOVF    RAM_GPIO,w
+004A   0085           00171                         MOVWF   GPIO
+                      00172 #else
+                      00173                         GOTO    $+1
+                      00174                         GOTO    $+1
+                      00175 #endif
+004B   284F           00176                         GOTO    CountLowLevel0
+                      00177 
+                      00178 ;----------------- LOWER LEVEL ---------------
+004C                  00179 CountLowLevel:
+                      00180 ; $$$
+                      00181 ; initialize counter
+004C   3001           00182                         MOVLW   .1      ; initial value
+004D   00A9           00183                         MOVWF   IR_LengthCounterL
+004E   01A8           00184                         CLRF    IR_LengthCounterH
+004F                  00185 CountLowLevel0:
+004F   0FA9           00186                         INCFSZ  IR_LengthCounterL,f
+0050   2852           00187                         GOTO    CountLowLevel1
+0051   0AA8           00188                         INCF    IR_LengthCounterH,f
+0052                  00189 CountLowLevel1:
+                      00190 ; check for maximum allowable value
+0052   2170           00191                         CALL    CounterCheck    ; 14 CLK
+0053   1D03           00192                         BTFSS   STATUS,Z        ; overflow if Z
+0054   2859           00193                         GOTO    CountLowLevel2
+                      00194 ; Too long low-level pulse, wait until it ends
+0055                  00195 WaitEndOfLowPulse:
+0055   0064           00196                         CLRWDT
+0056   1D85           00197                         BTFSS   GPIO,_IR_Data
+0057   2855           00198                         GOTO    WaitEndOfLowPulse
+                      00199 
+                      00200 ; overflow condition
+0058   282E           00201                         GOTO    GetRawIR_DataFin
+                      00202 ; try from the beginning
+                      00203 ;                       GOTO    GetRawIR_Data
+0059                  00204 CountLowLevel2:
+                      00205 ; check if low level is finished
+0059   1D85           00206                         BTFSS   GPIO,_IR_Data
+005A   2847           00207                         GOTO    CountLowLevel0a
+                      00208 ; got high level - low-level pulse is finished
+                      00209 #if DISPLAY_RAW_CODES
+                      00210                 CALL    SaveIR_DataToBuffer
+                      00211 #else
+005B   205E           00212                 CALL    ProcessIR_Data
+                      00213 #endif
+                      00214 
+005C   1027           00215                         BCF     Flag,_LowLevel
+005D   2838           00216                         GOTO    CountHighLevel
+                      00217 
+                      00218 ;--------------------------------------------------------------------
+005E                  00219 ProcessIR_Data:
+005E   082F           00220                         MOVF    ProcessState,w
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE  7
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+005F   00B0           00221                         MOVWF   Offset                  ; check for range
+0060   3C05           00222                         SUBLW   ProcessTableEnd-ProcessTable-1
+0061   1C03           00223                         BTFSS   STATUS,C
+0062   290E           00224                         GOTO    ProcessIR_DataError             ;C=0 if (-)
+                      00225         
+0063   306B           00226                         MOVLW   LOW ProcessTable                ;
+0064   07B0           00227                         ADDWF   Offset,f                ; Offset is [00..10h]
+0065   3000           00228                         MOVLW   HIGH ProcessTable
+0066   1803           00229                         BTFSC   STATUS,C
+0067   3E01           00230                         ADDLW   1
+0068   008A           00231                         MOVWF   PCLATH
+                      00232 
+0069   0830           00233                         MOVF    Offset,w
+006A   0082           00234                         MOVWF   PCL                     ; load computed offset in PCL
+                      00235 ;--------------------------------------------------------------------
+006B                  00236 ProcessTable:
+  00000000            00237 _InitState              EQU     ($-ProcessTable)
+006B   2871           00238                         GOTO    InitState
+  00000001            00239 _WaitStartState         EQU     ($-ProcessTable)
+006C   287C           00240                         GOTO    WaitStartState
+  00000002            00241 _WaitStartPauseState    EQU     ($-ProcessTable)
+006D   2892           00242                         GOTO    WaitStartPauseState
+  00000003            00243 _ProcessCurrentBitState EQU     ($-ProcessTable)
+006E   28AE           00244                         GOTO    ProcessCurrentBitState
+  00000004            00245 _FinishedState          EQU     ($-ProcessTable)
+006F   290A           00246                         GOTO    FinishedState
+  00000005            00247 _FinishedErrorState     EQU     ($-ProcessTable)
+0070   290B           00248                         GOTO    FinishedErrorState
+0071                  00249 ProcessTableEnd:
+                      00250 ;--------------------------------------------------------------------
+0071                  00251 InitState:
+                      00252 #if 1
+                      00253 ; clear result buffer
+0071   3035           00254                         MOVLW   CodeBuffer
+0072   0084           00255                         MOVWF   FSR
+0073                  00256 InitState01:
+0073   0180           00257                         CLRF    INDF
+0074   0A84           00258                         INCF    FSR,f
+0075   303B           00259                         MOVLW   CodeBufferEnd+1
+0076   0204           00260                         SUBWF   FSR,w
+0077   1D03           00261                         BTFSS   STATUS,Z
+0078   2873           00262                         GOTO    InitState01
+                      00263 #endif
+                      00264 ; change state
+0079   3001           00265                         MOVLW   _WaitStartState
+007A   00AF           00266                         MOVWF   ProcessState
+007B   0008           00267                         RETURN
+                      00268 ;--------------------------------------------------------------------
+007C                  00269 WaitStartState:
+                      00270 ; check if it is a pulse interval
+007C   1C27           00271                         BTFSS   Flag,_LowLevel
+007D   2891           00272                         GOTO    WaitStartStateRet
+                      00273 ; verify start pulse length (Min)
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE  8
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+007E   3000           00274                 MOVLW   HIGH    _StartPulseLengthMin
+007F   0228           00275                 SUBWF   IR_LengthCounterH,w     ; W:=ElapsedTimeH-nn
+0080   1D03           00276                 BTFSS   STATUS,Z
+0081   2884           00277                 GOTO    WaitStartState01nz
+                      00278 ; Compare lower bytes
+0082   3085           00279                 MOVLW   LOW     _StartPulseLengthMin
+0083   0229           00280                 SUBWF   IR_LengthCounterL,w     ; W:=ElapsedTimeL-nn
+0084                  00281 WaitStartState01nz:
+0084   1C03           00282                 BTFSS   STATUS,C                ; C=0 of (-)
+0085   2891           00283                 GOTO    WaitStartStateNotDet
+                      00284 ; If IR_LengthCounter>=_StartPulseLengthMin Value then we're here
+                      00285 
+                      00286 ; verify start pulse length (Max)
+0086   3001           00287                 MOVLW   HIGH    _StartPulseLengthMax
+0087   0228           00288                 SUBWF   IR_LengthCounterH,w     ; W:=ElapsedTimeH-nn
+0088   1D03           00289                 BTFSS   STATUS,Z
+0089   288C           00290                 GOTO    WaitStartState02nz
+                      00291 ; Compare lower bytes
+008A   3014           00292                 MOVLW   LOW     _StartPulseLengthMax
+008B   0229           00293                 SUBWF   IR_LengthCounterL,w     ; W:=ElapsedTimeL-nn
+008C                  00294 WaitStartState02nz:
+008C   1803           00295                 BTFSC   STATUS,C                ; C=0 of (-)
+008D   2891           00296                 GOTO    WaitStartStateNotDet
+                      00297 ; If IR_LengthCounter<_StartPulseLengthMax Value then we're here
+                      00298 ; Start pulse detected
+                      00299 
+                      00300 ; change state
+008E   3002           00301                         MOVLW   _WaitStartPauseState
+008F   00AF           00302                         MOVWF   ProcessState
+0090   2891           00303                         GOTO    WaitStartStateRet
+0091                  00304 WaitStartStateNotDet:
+                      00305 
+0091                  00306 WaitStartStateRet:
+0091   0008           00307                         RETURN
+                      00308 ;--------------------------------------------------------------------
+0092                  00309 WaitStartPauseState:
+                      00310 ; check if it is a silence interval
+0092   1827           00311                         BTFSC   Flag,_LowLevel
+0093   28AD           00312                         GOTO    WaitStartPauseStateRet
+                      00313 ; verify start pulse length (Min)
+0094   3000           00314                 MOVLW   HIGH    _StartPauseLengthMin
+0095   0228           00315                 SUBWF   IR_LengthCounterH,w     ; W:=ElapsedTimeH-nn
+0096   1D03           00316                 BTFSS   STATUS,Z
+0097   289A           00317                 GOTO    WaitStartPauseState01nz
+                      00318 ; Compare lower bytes
+0098   309B           00319                 MOVLW   LOW     _StartPauseLengthMin
+0099   0229           00320                 SUBWF   IR_LengthCounterL,w     ; W:=ElapsedTimeL-nn
+009A                  00321 WaitStartPauseState01nz:
+009A   1C03           00322                 BTFSS   STATUS,C                ; C=0 of (-)
+009B   28AD           00323                 GOTO    WaitStartPauseStateNotDet
+                      00324 ; If IR_LengthCounter>=_StartPauseLengthMin Value then we're here
+                      00325 
+                      00326 ; verify start pulse length (Max)
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE  9
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+009C   3001           00327                 MOVLW   HIGH    _StartPauseLengthMax
+009D   0228           00328                 SUBWF   IR_LengthCounterH,w     ; W:=ElapsedTimeH-nn
+009E   1D03           00329                 BTFSS   STATUS,Z
+009F   28A2           00330                 GOTO    WaitStartPauseState02nz
+                      00331 ; Compare lower bytes
+00A0   3042           00332                 MOVLW   LOW     _StartPauseLengthMax
+00A1   0229           00333                 SUBWF   IR_LengthCounterL,w     ; W:=ElapsedTimeL-nn
+00A2                  00334 WaitStartPauseState02nz:
+00A2   1803           00335                 BTFSC   STATUS,C                ; C=0 of (-)
+00A3   28AD           00336                 GOTO    WaitStartPauseStateNotDet
+                      00337 ; If IR_LengthCounter<_StartPauseLengthMax Value then we're here
+                      00338 ; Start pause detected
+                      00339 
+00A4   3035           00340                         MOVLW   CodeBuffer
+00A5   0084           00341                         MOVWF   FSR
+00A6   3030           00342                         MOVLW   _CodeLengthInBits
+00A7   00B4           00343                         MOVWF   BitCounter
+00A8   3080           00344                         MOVLW   0x80
+00A9   00B3           00345                         MOVWF   BitMask
+                      00346 ; change state
+                      00347 ;               MOVLW   '*'
+                      00348 ;               CALL    T_SendChar
+                      00349 
+00AA   3003           00350                         MOVLW   _ProcessCurrentBitState
+00AB   00AF           00351                         MOVWF   ProcessState
+00AC   28AD           00352                         GOTO    WaitStartPauseStateRet
+00AD                  00353 WaitStartPauseStateNotDet:
+                      00354 
+00AD                  00355 WaitStartPauseStateRet:
+00AD   0008           00356                         RETURN
+                      00357 ;--------------------------------------------------------------------
+00AE                  00358 ProcessCurrentBitState:
+                      00359 ; check if it is a pause interval
+00AE   1827           00360                         BTFSC   Flag,_LowLevel
+00AF   28F5           00361                         GOTO    ProcessCurrentBitState99
+                      00362 ; verify pause length for '0'
+                      00363 ; veryfy pause length (Min)
+00B0   3000           00364                 MOVLW   HIGH    _ZeroBitPauseLengthMin
+00B1   0228           00365                 SUBWF   IR_LengthCounterH,w     ; W:=ElapsedTimeH-nn
+00B2   1D03           00366                 BTFSS   STATUS,Z
+00B3   28B6           00367                 GOTO    ProcessCurrentBitState01nz
+                      00368 ; Compare lower bytes
+00B4   301A           00369                 MOVLW   LOW     _ZeroBitPauseLengthMin
+00B5   0229           00370                 SUBWF   IR_LengthCounterL,w     ; W:=ElapsedTimeL-nn
+00B6                  00371 ProcessCurrentBitState01nz:
+00B6   1C03           00372                 BTFSS   STATUS,C                ; C=0 of (-)
+00B7   28DF           00373                 GOTO    ProcessCurrentBitStateNot0
+                      00374 ; If IR_LengthCounter>=_ZeroBitPauseLengthMin Value then we're here
+                      00375 
+                      00376 ; verify pulse length (Max)
+00B8   3000           00377                 MOVLW   HIGH    _ZeroBitPauseLengthMax
+00B9   0228           00378                 SUBWF   IR_LengthCounterH,w     ; W:=ElapsedTimeH-nn
+00BA   1D03           00379                 BTFSS   STATUS,Z
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE 10
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00BB   28BE           00380                 GOTO    ProcessCurrentBitState02nz
+                      00381 ; Compare lower bytes
+00BC   3036           00382                 MOVLW   LOW     _ZeroBitPauseLengthMax
+00BD   0229           00383                 SUBWF   IR_LengthCounterL,w     ; W:=ElapsedTimeL-nn
+00BE                  00384 ProcessCurrentBitState02nz:
+00BE   1803           00385                 BTFSC   STATUS,C                ; C=0 of (-)
+00BF   28DF           00386                 GOTO    ProcessCurrentBitStateNot0
+                      00387 ; If IR_LengthCounter<_ZeroBitPauseLengthMax Value then we're here
+                      00388 ; '0' bit detected successfully
+00C0   30FF           00389                 MOVLW   0xFF
+00C1   0633           00390                 XORWF   BitMask,w
+00C2   0580           00391                 ANDWF   INDF,f
+00C3                  00392 PrepareForNextBit:
+00C3   03B4           00393                 DECF    BitCounter,f
+00C4   1D03           00394                 BTFSS   STATUS,Z
+00C5   28D1           00395                 GOTO    Skip00
+                      00396 ; all bits placed to memory
+                      00397 ; clear remaining bits
+00C6                  00398 ProcessCurrentBit03s:
+00C6   1003           00399                 BCF     STATUS,C
+00C7   0CB3           00400                 RRF     BitMask,f
+00C8   1C03           00401                 BTFSS   STATUS,C
+00C9   28CE           00402                 GOTO    ProcessCurrentBit03f
+00CA   30FF           00403                 MOVLW   0xFF
+00CB   0633           00404                 XORWF   BitMask,w
+00CC   0580           00405                 ANDWF   INDF,f
+00CD   28C6           00406                 GOTO    ProcessCurrentBit03s
+00CE                  00407 ProcessCurrentBit03f:
+                      00408 ; change state
+00CE   3004           00409                 MOVLW   _FinishedState
+00CF   00AF           00410                 MOVWF   ProcessState
+00D0   2909           00411                 GOTO    ProcessCurrentBitStateRet
+00D1                  00412 Skip00:
+00D1   0CB3           00413                 RRF     BitMask,f
+00D2   1C03           00414                 BTFSS   STATUS,C
+00D3   28DE           00415                 GOTO    Skip01
+00D4   3080           00416                 MOVLW   0x80
+00D5   00B3           00417                 MOVWF   BitMask
+00D6   0A84           00418                 INCF    FSR,f
+                      00419 ; check FSR range
+00D7   303B           00420                 MOVLW   CodeBufferEnd+1
+00D8   0204           00421                 SUBWF   FSR,w
+00D9   1D03           00422                 BTFSS   STATUS,Z
+00DA   28DE           00423                 GOTO    Skip01
+                      00424 ; data buffer overflow error
+00DB   3005           00425                 MOVLW   _FinishedErrorState
+00DC   00AF           00426                 MOVWF   ProcessState
+00DD   2909           00427                 GOTO    ProcessCurrentBitStateRet
+00DE                  00428 Skip01:
+00DE   2909           00429                 GOTO    ProcessCurrentBitStateRet
+00DF                  00430 ProcessCurrentBitStateNot0:
+                      00431 ; try to detect '1'
+                      00432 ; verify pulse length (Min)
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE 11
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00DF   3000           00433                 MOVLW   HIGH    _OneBitPauseLengthMin
+00E0   0228           00434                 SUBWF   IR_LengthCounterH,w     ; W:=ElapsedTimeH-nn
+00E1   1D03           00435                 BTFSS   STATUS,Z
+00E2   28E5           00436                 GOTO    ProcessCurrentBitState03nz
+                      00437 ; Compare lower bytes
+00E3   3046           00438                 MOVLW   LOW     _OneBitPauseLengthMin
+00E4   0229           00439                 SUBWF   IR_LengthCounterL,w     ; W:=ElapsedTimeL-nn
+00E5                  00440 ProcessCurrentBitState03nz:
+00E5   1C03           00441                 BTFSS   STATUS,C                ; C=0 of (-)
+00E6   28F2           00442                 GOTO    ProcessCurrentBitStateNot1
+                      00443 ; If IR_LengthCounter>=_ZeroBitPauseLengthMin Value then we're here
+                      00444 
+                      00445 ; verify pulse length (Max)
+00E7   3000           00446                 MOVLW   HIGH    _OneBitPauseLengthMax
+00E8   0228           00447                 SUBWF   IR_LengthCounterH,w     ; W:=ElapsedTimeH-nn
+00E9   1D03           00448                 BTFSS   STATUS,Z
+00EA   28ED           00449                 GOTO    ProcessCurrentBitState04nz
+                      00450 ; Compare lower bytes
+00EB   3091           00451                 MOVLW   LOW     _OneBitPauseLengthMax
+00EC   0229           00452                 SUBWF   IR_LengthCounterL,w     ; W:=ElapsedTimeL-nn
+00ED                  00453 ProcessCurrentBitState04nz:
+00ED   1803           00454                 BTFSC   STATUS,C                ; C=0 of (-)
+00EE   28F2           00455                 GOTO    ProcessCurrentBitStateNot1
+                      00456 ; If IR_LengthCounter<_ZeroBitPulseLengthMax Value then we're here
+                      00457 ; '1' bit detected successfully
+00EF   0833           00458                 MOVF    BitMask,w
+00F0   0480           00459                 IORWF   INDF,f
+00F1   28C3           00460                 GOTO    PrepareForNextBit
+00F2                  00461 ProcessCurrentBitStateNot1:
+                      00462 ; not '0' nor '1'
+00F2   3005           00463                         MOVLW   _FinishedErrorState
+00F3   00AF           00464                         MOVWF   ProcessState
+00F4   2909           00465                         GOTO    ProcessCurrentBitStateRet
+                      00466 ; This is pulse interval (verify sync pulse)
+00F5                  00467 ProcessCurrentBitState99:
+                      00468 ;               GOTO    ProcessCurrentBitStateRet       ; $$$
+                      00469 ; verify allowed pause interval
+                      00470 ; verify pause length (Min)
+00F5   3000           00471                 MOVLW   HIGH    _SyncPulseLengthMin
+00F6   0228           00472                 SUBWF   IR_LengthCounterH,w     ; W:=ElapsedTimeH-nn
+00F7   1D03           00473                 BTFSS   STATUS,Z
+00F8   28FB           00474                 GOTO    ProcessCurrentBitState99nz
+                      00475 ; Compare lower bytes
+00F9   3014           00476                 MOVLW   LOW     _SyncPulseLengthMin
+00FA   0229           00477                 SUBWF   IR_LengthCounterL,w     ; W:=ElapsedTimeL-nn
+00FB                  00478 ProcessCurrentBitState99nz:
+00FB   1C03           00479                 BTFSS   STATUS,C                ; C=0 of (-)
+00FC   2906           00480                 GOTO    ProcessCurrentBitStateNotP
+                      00481 ; If IR_LengthCounter>=_SyncPulseLengthMin Value then we're here
+                      00482 
+                      00483 ; verify pulse length (Max)
+00FD   3000           00484                 MOVLW   HIGH    _SyncPulseLengthMax
+00FE   0228           00485                 SUBWF   IR_LengthCounterH,w     ; W:=ElapsedTimeH-nn
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE 12
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00FF   1D03           00486                 BTFSS   STATUS,Z
+0100   2903           00487                 GOTO    ProcessCurrentBitState99nz1
+                      00488 ; Compare lower bytes
+0101   302B           00489                 MOVLW   LOW     _SyncPulseLengthMax
+0102   0229           00490                 SUBWF   IR_LengthCounterL,w     ; W:=ElapsedTimeL-nn
+0103                  00491 ProcessCurrentBitState99nz1:
+0103   1803           00492                 BTFSC   STATUS,C                ; C=0 of (-)
+0104   2906           00493                 GOTO    ProcessCurrentBitStateNotP
+                      00494 ; If IR_LengthCounter<_SyncPulseLengthMax Value then we're here
+                      00495 ; sync pulse interval detected successfully
+                      00496 ;
+                      00497 ; do nothing here
+0105   2909           00498                 GOTO    ProcessCurrentBitStateRet
+0106                  00499 ProcessCurrentBitStateNotP:
+                      00500 ; pause interval not verified
+0106   3005           00501                         MOVLW   _FinishedErrorState
+0107   00AF           00502                         MOVWF   ProcessState
+0108   2909           00503                         GOTO    ProcessCurrentBitStateRet
+0109                  00504 ProcessCurrentBitStateNoDet:
+                      00505 
+0109                  00506 ProcessCurrentBitStateRet:
+0109   0008           00507                         RETURN
+                      00508 ;--------------------------------------------------------------------
+010A                  00509 FinishedState:
+                      00510 ; verify CodeBuffer
+                      00511 
+                      00512 ; should not go further (no extra data allowed)
+                      00513 ;                       MOVLW   _FinishedErrorState
+                      00514 ;                       MOVWF   ProcessState
+010A   0008           00515                         RETURN
+                      00516 
+                      00517 ;--------------------------------------------------------------------
+010B                  00518 FinishedErrorState:
+                      00519 ; do nothing
+                      00520 
+                      00521 ; change state
+010B   3000           00522                         MOVLW   _InitState
+010C   00AF           00523                         MOVWF   ProcessState
+010D   0008           00524                         RETURN
+                      00525 
+                      00526 ;--------------------------------------------------------------------
+010E                  00527 ProcessIR_DataError:
+010E   3000           00528                         MOVLW   _ProcessIR_DataError
+010F   2981           00529                         GOTO    CriticalError
+                      00530 ;--------------------------------------------------------------------
+0110                  00531 GetIR_DataRetNoData:
+0110   1503           00532                         BSF     STATUS,Z
+0111   3400           00533                         RETLW   0x00
+                      00534 ;--------------------------------------------------------------------
+                      00535 #if 0
+                      00536 ; process final data
+                      00537                         MOVLW   0x1                     ; expected characters in RX buffer
+                      00538                         SUBWF   RX_CharsCount,w
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE 13
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00539                         BTFSS   STATUS,Z
+                      00540                         GOTO    GetIR_DataRet01
+                      00541                         MOVF    IR_KeyCode,w
+                      00542                         GOTO    GetIR_DataRetFin
+                      00543 GetIR_DataRet01:
+                      00544                         ANDLW   0x00    ; no data detected
+                      00545 GetIR_DataRetFin:
+                      00546 #endif
+0112   2114           00547         CALL    PrintIR_DataBuffer
+0113   3400           00548         RETLW   0x00
+                      00549 
+                      00550 ;--------------------------------------------------------------------
+0114                  00551 PrintIR_DataBuffer:
+0114   3055           00552                         MOVLW   0x55
+0115   2211           00553                         CALL    T_SendChar
+                      00554 
+0116   303C           00555                         MOVLW   IR_DataBuffer
+0117   0084           00556                         MOVWF   FSR
+0118                  00557 PrintIR_DataBuffer01:
+0118   0800           00558                         MOVF    INDF,w
+0119   2211           00559                         CALL    T_SendChar
+                      00560 
+011A   0A84           00561                         INCF    FSR,f
+011B   305F           00562                         MOVLW   IR_DataBuffer+_IR_DataBufferLength
+011C   0204           00563                         SUBWF   FSR,w
+011D   1D03           00564                         BTFSS   STATUS,Z
+011E   2918           00565                         GOTO    PrintIR_DataBuffer01
+011F   0008           00566                         RETURN
+                      00567 
+                      00568 ;--------------------------------------------------------------------
+                      00569 ; initialize IR_DataBuffer
+0120                  00570 SaveIR_DataToBufferInit:
+0120   303C           00571                         MOVLW   IR_DataBuffer
+0121   0084           00572                         MOVWF   FSR
+0122                  00573 SaveIR_DataToBufferInit01:
+0122   0180           00574                         CLRF    INDF
+0123   0A84           00575                         INCF    FSR,f
+0124   305F           00576                         MOVLW   IR_DataBuffer+_IR_DataBufferLength
+0125   0204           00577                         SUBWF   FSR,w
+0126   1D03           00578                         BTFSS   STATUS,Z
+0127   2922           00579                         GOTO    SaveIR_DataToBufferInit01
+                      00580 
+0128   303C           00581                         MOVLW   IR_DataBuffer
+0129   0084           00582                         MOVWF   FSR
+                      00583 ; 
+012A   3001           00584                         MOVLW   _WaitStartState
+012B   00AF           00585                         MOVWF   ProcessState
+012C   3000           00586         MOVLW   D'00'
+012D   00BB           00587         MOVWF   SkipCounter
+012E   0008           00588                         RETURN
+                      00589 
+                      00590 ;--------------------------------------------------------------------
+                      00591 ; in: IR_LengthCounterH, IR_LengthCounterL
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE 14
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00592 ; in: Flag,_LowLevel
+                      00593 ; out: Z=1 if buffer overflow
+012F                  00594 SaveIR_DataToBuffer:
+012F   08BB           00595         MOVF    SkipCounter,f
+0130   1903           00596         BTFSC   STATUS,Z
+0131   2934           00597         GOTO    SaveIR_DataToBuffer01
+0132   03BB           00598         DECF    SkipCounter,f
+0133   0008           00599         RETURN
+0134                  00600 SaveIR_DataToBuffer01:
+                      00601 ; set bit 15 to 1 if HIGH level
+0134   1C27           00602                 BTFSS   Flag,_LowLevel
+                      00603 ;               GOTO    SaveIR_DataToBufferRet
+0135   17A8           00604                 BSF     IR_LengthCounterH,7
+0136   305F           00605                         MOVLW   IR_DataBuffer+_IR_DataBufferLength
+0137   0204           00606                         SUBWF   FSR,w
+0138   1803           00607                         BTFSC   STATUS,C
+0139   2945           00608                         GOTO    SaveIR_DataToBufferFin
+013A   0828           00609                         MOVF    IR_LengthCounterH,w
+013B   0080           00610                         MOVWF   INDF
+013C   0A84           00611                         INCF    FSR,f
+                      00612 
+013D   305F           00613                         MOVLW   IR_DataBuffer+_IR_DataBufferLength
+013E   0204           00614                         SUBWF   FSR,w
+013F   1803           00615                         BTFSC   STATUS,C
+0140   2945           00616                         GOTO    SaveIR_DataToBufferFin
+0141   0829           00617                         MOVF    IR_LengthCounterL,w
+0142   0080           00618                         MOVWF   INDF
+0143   0A84           00619                         INCF    FSR,f
+                      00620 
+0144   2945           00621                         GOTO    SaveIR_DataToBufferRet
+0145                  00622 SaveIR_DataToBufferFin:
+                      00623 #if 0
+                      00624 ; send data 
+                      00625                         MOVLW   0xFF
+                      00626                         CALL    T_SendChar
+                      00627                         MOVLW   IR_DataBuffer
+                      00628                         MOVWF   FSR
+                      00629 SendIR_Data01:
+                      00630                         MOVF    INDF,w
+                      00631                         CALL    T_SendChar
+                      00632                         INCF    FSR,f
+                      00633                         MOVLW   IR_DataBuffer+_IR_DataBufferLength
+                      00634                         SUBWF   FSR,w
+                      00635                         BTFSS   STATUS,Z
+                      00636                         GOTO    SendIR_Data01
+                      00637 ; $$$
+                      00638 #endif
+0145                  00639 SaveIR_DataToBufferRet:
+0145   0008           00640                         RETURN
+                      00641 ;--------------------------------------------------------------------
+  000007D0            00642 _WaitIR_Timeout         EQU     D'2000'         ;
+  00000000            00643 _WaitIR_TimeoutG        EQU     D'0'            ; about 3 seconds
+0146                  00644 SetWaitIR_Timeout:
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE 15
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0146   3000           00645                         MOVLW   _WaitIR_TimeoutG
+0147   00A4           00646                         MOVWF   TimeoutG
+0148   3007           00647                         MOVLW   HIGH    _WaitIR_Timeout
+0149   00A5           00648                         MOVWF   TimeoutH
+014A   30D0           00649                         MOVLW   LOW     _WaitIR_Timeout
+014B   00A6           00650                         MOVWF   TimeoutL
+014C   0008           00651                         RETURN
+                      00652 ;--------------------------------------------------------------------
+                      00653 ; Timing: 7 (including CALL)
+014D                  00654 ClearElapsedTime:
+014D   01AA           00655                         CLRF    ElapsedTimeG
+014E   01AB           00656                         CLRF    ElapsedTimeH
+014F   01AC           00657                         CLRF    ElapsedTimeL
+0150   0008           00658                         RETURN
+                      00659 
+                      00660 ;--------------------------------------------------------------------
+                      00661 ; Timing: 9 commands (incl. CALL)
+0151                  00662 IncElapsedTime:
+0151   0FAC           00663                         INCFSZ  ElapsedTimeL,f
+0152   2954           00664                         GOTO    IE0
+0153   0FAB           00665                         INCFSZ  ElapsedTimeH,f
+0154   2956           00666 IE0:                    GOTO    IncElapsedTimeRet
+0155   0AAA           00667                         INCF    ElapsedTimeG,f
+0156                  00668 IncElapsedTimeRet:
+0156   0008           00669                         RETURN
+                      00670 
+                      00671 ;--------------------------------------------------------------------
+                      00672 ; Fixed timing: 18 cycles (incl. CALL)
+                      00673 ; out: zero flag is set if ElapsedTime>Timeout
+0157                  00674 TimeoutCheck:
+                      00675 ; Compare ElapsedTime And specified Time
+                      00676 ; Compare highest bytes
+0157   0824           00677                         MOVF    TimeoutG,w              ;
+0158   022A           00678                         SUBWF   ElapsedTimeG,w          ; W:=ElapsedTimeG-nn
+0159   1D03           00679                         BTFSS   STATUS,Z
+015A   2966           00680                         GOTO    TimeoutCheckNZ_G        ; ElapsedTimeH>SpecifiedTimeH
+                      00681 ; Compare higher bytes
+                      00682 ; 18 cycles (incl. CALL)
+                      00683 ;TimeoutCheck:
+015B   0825           00684                         MOVF    TimeoutH,w              ;
+015C   022B           00685                         SUBWF   ElapsedTimeH,w          ; W:=ElapsedTimeH-nn
+015D   1D03           00686                         BTFSS   STATUS,Z
+015E   2968           00687                         GOTO    TimeoutCheckNZ_H        ; C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+                      00688 
+                      00689 ; Compare lower bytes
+015F   0826           00690                         MOVF    TimeoutL,W              ;
+0160   022C           00691                         SUBWF   ElapsedTimeL,w          ;W:=ElapsedTimeL-nn
+0161   1C03           00692                         BTFSS   STATUS,C                ;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+0162   296E           00693                         GOTO    TE_Exit
+0163   0000           00694                         NOP
+0164   1503           00695                         BSF     STATUS,Z
+0165   3400           00696                         RETLW   0x00
+0166                  00697 TimeoutCheckNZ_G:
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE 16
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0166   2967           00698                         GOTO    $+1
+0167   2968           00699                         GOTO    $+1
+0168                  00700 TimeoutCheckNZ_H:
+0168   0000           00701                         NOP
+0169   1C03           00702                         BTFSS   STATUS,C                ;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+016A   296E           00703                         GOTO    TE_Exit
+016B   0000           00704                         NOP
+                      00705 ; If ElapsedTime>Timeout Value then we're here
+016C                  00706 Timeout:
+016C   1503           00707                         BSF     STATUS,Z
+016D   3400           00708                         RETLW   0x00
+016E                  00709 TE_Exit:
+016E   1103           00710                         BCF     STATUS,Z        ; Timeout hasn't been reached
+016F   3401           00711                         RETLW   0x01
+                      00712 
+                      00713 ;--------------------------------------------------------------------
+                      00714 ; 14 clocks (including call)
+                      00715 ; 
+0170                  00716 CounterCheck:
+                      00717 ; Compare higher bytes
+0170   3080           00718                         MOVLW   HIGH _HighCountValue
+0171   0228           00719                         SUBWF   IR_LengthCounterH,w             ;
+0172   1D03           00720                         BTFSS   STATUS,Z
+0173   297E           00721                         GOTO    Cmpr_notz1
+                      00722 ; Compare lower bytes
+0174   0000           00723                         NOP
+0175   3000           00724                         MOVLW   LOW _HighCountValue
+0176   0229           00725                         SUBWF   IR_LengthCounterL,w             ;
+0177                  00726 Cmpr_notz:
+0177   1C03           00727                         BTFSS   STATUS,C                ;
+0178   297C           00728                         GOTO    CC_Exit
+0179   0000           00729                         NOP
+                      00730 ; Counter is more or equal than max. value
+017A   1503           00731                         BSF     STATUS,Z
+017B   3400           00732                         RETLW   0                       ;
+017C                  00733 CC_Exit:
+017C   1103           00734                         BCF     STATUS,Z
+017D   3401           00735                         RETLW   1                       ;
+017E                  00736 Cmpr_notz1:
+017E   2977           00737                         GOTO    Cmpr_notz
+                      00738 
+                      00739 ;--------------------------------------------------------------------
+017F                  00740 IntHandle:
+017F   018B           00741                         CLRF    INTCON
+0180   0009           00742                         RETFIE
+                      00743 
+                      00744 ;--------------------------------------------------------------------
+0181                  00745 CriticalError:
+0181   0064           00746                         CLRWDT
+0182   2187           00747                         CALL    AmberLED_On
+0183   218F           00748                         CALL    Delay100ms
+0184   218B           00749                         CALL    AmberLED_Off
+0185   218F           00750                         CALL    Delay100ms
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE 17
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0186   2981           00751                         GOTO    CriticalError
+                      00752 
+                      00753 ;--------------------------------------------------------------------
+0187                  00754 AmberLED_On:
+0187   14A0           00755                         BSF     RAM_GPIO,_AmberLED
+0188   0820           00756                         MOVF    RAM_GPIO,w
+0189   0085           00757                         MOVWF   GPIO
+018A   0008           00758                         RETURN
+                      00759 ;--------------------------------------------------------------------
+018B                  00760 AmberLED_Off:
+018B   10A0           00761                         BCF     RAM_GPIO,_AmberLED
+018C   0820           00762                         MOVF    RAM_GPIO,w
+018D   0085           00763                         MOVWF   GPIO
+018E   0008           00764                         RETURN
+                      00765 
+                      00766 ;--------------------------------------------------------------------
+018F                  00767 Delay100ms:
+018F   2199           00768                         CALL    Delay10ms
+0190   2199           00769                         CALL    Delay10ms
+0191   2199           00770                         CALL    Delay10ms
+0192   2199           00771                         CALL    Delay10ms
+0193   2199           00772                         CALL    Delay10ms
+                      00773 
+0194   2199           00774                         CALL    Delay10ms
+0195   2199           00775                         CALL    Delay10ms
+0196   2199           00776                         CALL    Delay10ms
+0197   2199           00777                         CALL    Delay10ms
+0198   2999           00778                         GOTO    Delay10ms
+                      00779 #if CLOCK==D'4000000'
+                      00780 ; 10000 =83*120+36+2+2
+0199                  00781 Delay10ms:
+0199   3053           00782                         MOVLW   D'83'
+019A   00B1           00783                         MOVWF   DelayVal01
+019B                  00784 Delay10ms01:
+019B   300B           00785                         MOVLW   D'11'
+019C   00B2           00786                         MOVWF   DelayVal02
+019D                  00787 Delay10ms02:
+019D   299E           00788                         GOTO    $+1
+019E   299F           00789                         GOTO    $+1
+019F   29A0           00790                         GOTO    $+1
+01A0   0064           00791                         CLRWDT
+01A1   0BB2           00792                         DECFSZ  DelayVal02,f
+01A2   299D           00793                         GOTO    Delay10ms02
+01A3   0000           00794                         NOP
+01A4   29A5           00795                         GOTO    $+1
+01A5   29A6           00796                         GOTO    $+1
+01A6   0BB1           00797                         DECFSZ  DelayVal01,f
+01A7   299B           00798                         GOTO    Delay10ms01
+                      00799 ; 36
+01A8   3008           00800                         MOVLW   D'8'
+01A9   00B2           00801                         MOVWF   DelayVal02
+01AA                  00802 Delay10ms03:
+01AA   0064           00803                         CLRWDT
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE 18
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01AB   0BB2           00804                         DECFSZ  DelayVal02,f
+01AC   29AA           00805                         GOTO    Delay10ms03
+01AD   0000           00806                         NOP
+01AE   29AF           00807                         GOTO    $+1
+01AF   0008           00808                         RETURN
+                      00809 #else
+                      00810         ERROR   "Unsupported clock value
+                      00811 #endif
+                      00812 
+                      00813 ;--------------------------------------------------------------------
+                      00814 #include                "rs232sw.asm"
+                      00001 ; SAMPLE
+                      00002 ; Software communication Routines:
+                      00003 ; 2003-0513
+                      00004 
+                      00005 ; InitSerial
+                      00006 ; T_GetByteFromTerm
+                      00007 ; T_GetChar
+                      00008 ; T_SendChar
+                      00009 
+                      00010 ; used RAM locations
+                      00011 #if 0
+                      00012 TempChar                EQU     BASERAM+0x01
+                      00013 RX_TempChar             EQU     BASERAM+0x02
+                      00014 temp                    EQU     BASERAM+0x03
+                      00015 TimeoutG                EQU     BASERAM+0x04
+                      00016 TimeoutH                EQU     BASERAM+0x05
+                      00017 TimeoutL                EQU     BASERAM+0x06
+                      00018 #endif
+                      00019 ;--------------------------------------------------------------------
+                      00020 ; For communication routines
+                      00021 
+                      00022 #define                 PARITY  0
+                      00023 
+                      00024 #define                 RX_PORT         GPIO
+                      00025 #define                 _RX_BIT         _TRX
+                      00026 #define                 TX_PORT         GPIO
+                      00027 #define                 TX_PORT_MEM     RAM_GPIO
+                      00028 #define                 _TX_BIT         _TTX
+                      00029 
+                      00030 ; 0 is for MAX232
+                      00031 #define                 T_TX_INVERTED   0
+                      00032 #define                 T_RX_INVERTED   0
+                      00033 
+                      00034 ;--------------------------------------------------------------------
+                      00035 ; Get current byte from terminal
+                      00036 ; Z=1 if timeout
+  0000CC80            00037 _Timeout                EQU     0xCC80  ; about 20sec @ 4MHz resonator
+  00000012            00038 _TimeoutG               EQU     0x12    ;
+01B0                  00039 GetByteFromTerm:
+                      00040 ; Set timeout value
+01B0   3012           00041                         MOVLW   _TimeoutG
+01B1   00A4           00042                         MOVWF   TimeoutG
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE 19
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01B2   30CC           00043                         MOVLW   HIGH    _Timeout
+01B3   00A5           00044                         MOVWF   TimeoutH
+01B4   3080           00045                         MOVLW   LOW     _Timeout
+01B5   00A6           00046                         MOVWF   TimeoutL
+01B6                  00047 GetByteFromME01:
+01B6   21CF           00048                         CALL    CheckRX_Status
+01B7   1903           00049                         BTFSC   STATUS,Z
+01B8   29BA           00050                         GOTO    GetByteFromME02 ; still no data from the phone
+01B9   29CC           00051                         GOTO    GetByteFromME03
+01BA                  00052 GetByteFromME02:
+                      00053 ; Check timeout
+01BA   03A6           00054                         DECF    TimeoutL,f
+01BB   30FF           00055                         MOVLW   0xFF
+01BC   0226           00056                         SUBWF   TimeoutL,w
+01BD   1D03           00057                         BTFSS   STATUS,Z
+01BE   29B6           00058                         GOTO    GetByteFromME01 ; continue waiting
+01BF   03A5           00059                         DECF    TimeoutH,f
+01C0   30FF           00060                         MOVLW   0xFF
+01C1   0225           00061                         SUBWF   TimeoutH,w
+01C2   1D03           00062                         BTFSS   STATUS,Z
+01C3   29B6           00063                         GOTO    GetByteFromME01 ; continue waiting
+01C4   03A4           00064                         DECF    TimeoutG,f
+01C5   30FF           00065                         MOVLW   0xFF
+01C6   0224           00066                         SUBWF   TimeoutG,w
+01C7   1D03           00067                         BTFSS   STATUS,Z
+01C8   29B6           00068                         GOTO    GetByteFromME01 ; continue waiting
+                      00069 ; timeout expired
+01C9   3000           00070                         MOVLW   0x00
+01CA   1503           00071                         BSF     STATUS,Z
+01CB   29CE           00072                         GOTO    GetByteFromMEFin
+01CC                  00073 GetByteFromME03:
+                      00074 ; get phone data
+01CC   29D5           00075                         GOTO    T_GetChar_
+01CD                  00076 GetChar_Ret:
+01CD   1103           00077                         BCF     STATUS,Z
+                      00078 ;                       GOTO    GetByteFromMEFin
+01CE                  00079 GetByteFromMEFin:
+01CE   0008           00080                         RETURN
+                      00081 
+                      00082 ;--------------------------------------------------------------------
+01CF                  00083 CheckRX_Status:
+                      00084 ; Zero flag is SET when data is NOT ready
+                      00085 ; software implementation
+                      00086 ; checks presense of START pulse in this case
+01CF   1503           00087                         BSF     STATUS,Z
+01D0   1D05           00088                         BTFSS   RX_PORT,_RX_BIT
+01D1   1103           00089                         BCF     STATUS,Z
+01D2   0008           00090                         RETURN
+                      00091 
+                      00092 ;--------------------------------------------------------------------
+                      00093 ; Controller to PC terminal communications
+                      00094 ; get character from serial port
+                      00095 ; 
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE 20
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01D3                  00096 T_GetChar:
+                      00097 ; software implemented communication routines
+                      00098 ; Wait for start pulse
+                      00099 ; check RX line
+01D3                  00100 T_SW_GetCharW_:
+                      00101 #if T_RX_INVERTED
+                      00102                         BTFSS   RX_PORT,_RX_BIT
+                      00103 #else
+01D3   1905           00104                         BTFSC   RX_PORT,_RX_BIT
+                      00105 #endif
+01D4   29D3           00106                         GOTO    T_SW_GetCharW_
+01D5                  00107 T_GetChar_:
+                      00108 #if PARITY
+                      00109                         BSF     Flag,_Parity
+                      00110 #endif
+01D5   01A2           00111                         CLRF    RX_TempChar
+01D6   21F6           00112                         CALL    RS232_Delay
+                      00113 ; check RX line
+                      00114 #if T_RX_INVERTED
+                      00115                         BTFSS   RX_PORT,_RX_BIT
+                      00116 #else
+01D7   1905           00117                         BTFSC   RX_PORT,_RX_BIT
+                      00118 #endif
+01D8   29F4           00119                         GOTO    T_RX_Error_
+01D9   2200           00120                         CALL    RS232_Delay2R
+                      00121 ; Get 8 bits
+                      00122 ; 0
+                      00123 #if T_RX_INVERTED
+                      00124                         BTFSS   RX_PORT,_RX_BIT
+                      00125 #else
+01DA   1905           00126                         BTFSC   RX_PORT,_RX_BIT
+                      00127 #endif
+01DB   1422           00128                         BSF     RX_TempChar,0
+01DC   2200           00129                         CALL    RS232_Delay2R
+                      00130 ; 1
+                      00131 #if T_RX_INVERTED
+                      00132                         BTFSS   RX_PORT,_RX_BIT
+                      00133 #else
+01DD   1905           00134                         BTFSC   RX_PORT,_RX_BIT
+                      00135 #endif
+01DE   14A2           00136                         BSF     RX_TempChar,1
+01DF   2200           00137                         CALL    RS232_Delay2R
+                      00138 ; 2
+                      00139 #if T_RX_INVERTED
+                      00140                         BTFSS   RX_PORT,_RX_BIT
+                      00141 #else
+01E0   1905           00142                         BTFSC   RX_PORT,_RX_BIT
+                      00143 #endif
+01E1   1522           00144                         BSF     RX_TempChar,2
+01E2   2200           00145                         CALL    RS232_Delay2R
+                      00146 ; 3
+                      00147 #if T_RX_INVERTED
+                      00148                         BTFSS   RX_PORT,_RX_BIT
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE 21
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00149 #else
+01E3   1905           00150                         BTFSC   RX_PORT,_RX_BIT
+                      00151 #endif
+01E4   15A2           00152                         BSF     RX_TempChar,3
+01E5   2200           00153                         CALL    RS232_Delay2R
+                      00154 ; 4
+                      00155 #if T_RX_INVERTED
+                      00156                         BTFSS   RX_PORT,_RX_BIT
+                      00157 #else
+01E6   1905           00158                         BTFSC   RX_PORT,_RX_BIT
+                      00159 #endif
+01E7   1622           00160                         BSF     RX_TempChar,4
+01E8   2200           00161                         CALL    RS232_Delay2R
+                      00162 ; 5
+                      00163 #if T_RX_INVERTED
+                      00164                         BTFSS   RX_PORT,_RX_BIT
+                      00165 #else
+01E9   1905           00166                         BTFSC   RX_PORT,_RX_BIT
+                      00167 #endif
+01EA   16A2           00168                         BSF     RX_TempChar,5
+01EB   2200           00169                         CALL    RS232_Delay2R
+                      00170 ; 6
+                      00171 #if T_RX_INVERTED
+                      00172                         BTFSS   RX_PORT,_RX_BIT
+                      00173 #else
+01EC   1905           00174                         BTFSC   RX_PORT,_RX_BIT
+                      00175 #endif
+01ED   1722           00176                         BSF     RX_TempChar,6
+01EE   2200           00177                         CALL    RS232_Delay2R
+                      00178 ; 7
+                      00179 #if T_RX_INVERTED
+                      00180                         BTFSS   RX_PORT,_RX_BIT
+                      00181 #else
+01EF   1905           00182                         BTFSC   RX_PORT,_RX_BIT
+                      00183 #endif
+01F0   17A2           00184                         BSF     RX_TempChar,7
+01F1   2200           00185                         CALL    RS232_Delay2R
+                      00186 
+                      00187 #if PARITY
+                      00188 #if T_RX_INVERTED
+                      00189                         BTFSS   RX_PORT,_RX_BIT
+                      00190 #else
+                      00191                         BTFSC   RX_PORT,_RX_BIT
+                      00192 #endif
+                      00193                         BCF     Flag,_Parity
+                      00194                         CALL    RS232_Delay2R
+                      00195 #endif
+                      00196 ; Check Stop bit - should be always 1
+                      00197 #if T_RX_INVERTED
+                      00198                         BTFSC   RX_PORT,_RX_BIT
+                      00199 #else
+01F2   1D05           00200                         BTFSS   RX_PORT,_RX_BIT
+                      00201 #endif
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE 22
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01F3   29F4           00202                         GOTO    T_RX_Error_
+                      00203 
+                      00204 #if PARITY
+                      00205 ; calculate parity bit
+                      00206                         MOVF    RX_TempChar,w
+                      00207                         MOVWF   temp
+                      00208                         SWAPF   temp,w
+                      00209                         XORWF   temp,f
+                      00210 
+                      00211                         MOVF    temp,w
+                      00212                         RRF     temp,f
+                      00213                         RRF     temp,f
+                      00214                         XORWF   temp,f
+                      00215 
+                      00216                         MOVF    temp,w
+                      00217                         RRF     temp,f
+                      00218                         XORWF   temp,f
+                      00219 
+                      00220 ; check parity validity
+                      00221                         MOVF    temp,w
+                      00222                         XORWF   Flag,w
+                      00223                         ANDLW   0x01
+                      00224                         BTFSS   STATUS,Z
+                      00225                         GOTO    T_RX_Error_
+                      00226 ; do nothing
+                      00227 #endif
+01F4                  00228 T_RX_Error_:
+01F4   0822           00229                         MOVF    RX_TempChar,w
+01F5   0008           00230                         RETURN
+                      00231 
+                      00232 ;--------------------------------------------------------------------
+01F6                  00233 RS232_Delay:    ; h-6 commands here (incl. CALL)
+                      00234 #if CLOCK==D'9216000'
+                      00235 ; half period == 120 commands
+                      00236                         MOVLW   .10
+                      00237                         MOVWF   temp
+                      00238 RS232_Delay01:
+                      00239                         GOTO    $+1     ; 2
+                      00240                         GOTO    $+1     ; 2
+                      00241                         GOTO    $+1     ; 2
+                      00242                         NOP             ; 1
+                      00243                         DECFSZ  temp,f  ; 3
+                      00244                         GOTO    RS232_Delay01   ;
+                      00245                         NOP             ;
+                      00246 
+                      00247                         GOTO    $+1
+                      00248                         GOTO    $+1
+                      00249 
+                      00250                         GOTO    $+1
+                      00251                         GOTO    $+1
+                      00252 #else
+                      00253 #if CLOCK==D'4000000'
+                      00254 ; half period ~= 52 commands
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE 23
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01F6   3004           00255                         MOVLW   .4
+01F7   00A3           00256                         MOVWF   temp
+01F8                  00257 RS232_Delay01:
+01F8   29F9           00258                         GOTO    $+1     ; 2
+01F9   29FA           00259                         GOTO    $+1     ; 2
+01FA   29FB           00260                         GOTO    $+1     ; 2
+01FB   0000           00261                         NOP             ; 1
+01FC   0BA3           00262                         DECFSZ  temp,f  ; 3
+01FD   29F8           00263                         GOTO    RS232_Delay01   ;
+01FE   0000           00264                         NOP             ;
+                      00265 #else
+                      00266         Error "Different Clock Speed"
+                      00267 #endif
+                      00268 #endif
+01FF   0008           00269                         RETURN
+                      00270 
+                      00271 ;--------------------------------------------------------------------
+0200                  00272 RS232_Delay2R:
+0200   2A01           00273                         GOTO    $+1
+0201   2A02           00274                         GOTO    $+1
+0202   2A03           00275                         GOTO    $+1
+0203   2A04           00276                         GOTO    RS232_Delay2
+                      00277 ;--------------------------------------------------------------------
+0204                  00278 RS232_Delay2T:
+0204                  00279 RS232_Delay2:           ; p-10 commands here
+                      00280 ; delay full period of required frequency
+                      00281 ; for 9.216MHz resonator and 9600 bits/sec
+                      00282 ; 1 command=.434027778 mks
+                      00283 ; Period T=1000000/9600=104.166mks or 240 commands
+                      00284 #if CLOCK==D'9216000'
+                      00285 ; period == 240 commands
+                      00286                         MOVLW   .22
+                      00287                         MOVWF   temp
+                      00288 RS232_Delay2_01:
+                      00289                         GOTO    $+1     ; 2
+                      00290                         GOTO    $+1     ; 2
+                      00291                         GOTO    $+1     ; 2
+                      00292                         NOP             ; 1
+                      00293                         DECFSZ  temp,f  ; 3
+                      00294                         GOTO    RS232_Delay2_01 ;
+                      00295                         NOP             ;
+                      00296 
+                      00297                         GOTO    $+1
+                      00298                         GOTO    $+1
+                      00299 #else
+                      00300 #if CLOCK==D'4000000'
+                      00301 ; period == 102 commands
+0204   3008           00302                         MOVLW   .8
+0205   00A3           00303                         MOVWF   temp
+0206                  00304 RS232_Delay2_01:
+0206   2A07           00305                         GOTO    $+1     ; 2
+0207   2A08           00306                         GOTO    $+1     ; 2
+0208   2A09           00307                         GOTO    $+1     ; 2
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE 24
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0209   0000           00308                         NOP             ; 1
+020A   0BA3           00309                         DECFSZ  temp,f  ; 3
+020B   2A06           00310                         GOTO    RS232_Delay2_01 ;
+020C   0000           00311                         NOP             ;
+                      00312 
+020D   2A0E           00313                         GOTO    $+1
+020E   2A0F           00314                         GOTO    $+1
+020F   2A10           00315                         GOTO    $+1
+                      00316 #else
+                      00317         Error "Different Clock Speed"
+                      00318 #endif
+                      00319 #endif
+0210   0008           00320                         RETURN
+                      00321 
+                      00322 
+                      00323 ; Controller to PC terminal communications
+                      00324 ; _TTX pin on PORTB
+                      00325 ;--------------------------------------------------------------------
+                      00326 ; send char to serial port
+0211                  00327 T_SendChar:
+                      00328 ; software implemented serial communications
+                      00329 
+0211   00A1           00330                         MOVWF   TempChar        ; remember value
+                      00331 ; assume that TX is 1 initially
+                      00332 
+                      00333 #if PARITY
+                      00334 ; Calculate parity bit (if needed)
+                      00335                         BCF     Flag,_Parity
+                      00336                         MOVWF   temp
+                      00337                         SWAPF   temp,w
+                      00338                         XORWF   temp,f
+                      00339 
+                      00340                         MOVF    temp,w
+                      00341                         RRF     temp,f
+                      00342                         RRF     temp,f
+                      00343                         XORWF   temp,f
+                      00344 
+                      00345                         MOVF    temp,w
+                      00346                         RRF     temp,f
+                      00347                         XORWF   temp,f
+                      00348                         BTFSS   temp,0
+                      00349                         BSF     Flag,_Parity    ; set parity bit
+                      00350 #endif
+                      00351 ; Send 'Start' bit
+0212   3900           00352                         ANDLW   0x00
+0213   2234           00353                         CALL    T_TX_Out_
+                      00354 
+0214   3001           00355                         MOVLW   0x01
+0215   0521           00356                         ANDWF   TempChar,w
+0216   2234           00357                         CALL    T_TX_Out_
+0217   3002           00358                         MOVLW   0x02
+0218   0521           00359                         ANDWF   TempChar,w
+0219   2234           00360                         CALL    T_TX_Out_
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE 25
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+021A   3004           00361                         MOVLW   0x04
+021B   0521           00362                         ANDWF   TempChar,w
+021C   2234           00363                         CALL    T_TX_Out_
+021D   3008           00364                         MOVLW   0x08
+021E   0521           00365                         ANDWF   TempChar,w
+021F   2234           00366                         CALL    T_TX_Out_
+0220   3010           00367                         MOVLW   0x10
+0221   0521           00368                         ANDWF   TempChar,w
+0222   2234           00369                         CALL    T_TX_Out_
+0223   3020           00370                         MOVLW   0x20
+0224   0521           00371                         ANDWF   TempChar,w
+0225   2234           00372                         CALL    T_TX_Out_
+0226   3040           00373                         MOVLW   0x40
+0227   0521           00374                         ANDWF   TempChar,w
+0228   2234           00375                         CALL    T_TX_Out_
+0229   3080           00376                         MOVLW   0x80
+022A   0521           00377                         ANDWF   TempChar,w
+022B   2234           00378                         CALL    T_TX_Out_
+                      00379 #if PARITY
+                      00380 ; send PARITY bit
+                      00381                         MOVLW   (1<<_Parity)    ; just test bit
+                      00382                         ANDWF   Flag,w
+                      00383                         CALL    T_TX_Out_
+                      00384 #endif
+                      00385 ; Send 'Stop' bit
+022C   3001           00386                         MOVLW   0x01
+022D   1103           00387                         BCF     STATUS,Z
+022E   2234           00388                         CALL    T_TX_Out_
+                      00389 ; to avoid false alarms when send several chars in sequence
+022F   3001           00390                         MOVLW   0x01
+0230   1103           00391                         BCF     STATUS,Z
+0231   2234           00392                         CALL    T_TX_Out_
+                      00393 ; set TX back to 1
+0232   0821           00394                         MOVF    TempChar,w
+0233   0008           00395                         RETURN
+                      00396 
+                      00397 ;--------------------------------------------------------------------
+0234                  00398 T_TX_Out_:
+0234   1020           00399                         BCF     TX_PORT_MEM,_TX_BIT
+                      00400 #if T_TX_INVERTED
+                      00401                         BTFSC   STATUS,Z                ; *
+                      00402 #else
+0235   1D03           00403                         BTFSS   STATUS,Z                ; *
+                      00404 #endif
+0236   1420           00405                         BSF     TX_PORT_MEM,_TX_BIT
+0237   0820           00406                         MOVF    TX_PORT_MEM,w
+0238   0085           00407                         MOVWF   TX_PORT
+0239   0000           00408                         NOP
+023A   2A04           00409                         GOTO    RS232_Delay2T
+                      00410 
+                      00411 ;--------------------------------------------------------------------
+023B                  00412 InitSerial:
+                      00413 #if T_TX_INVERTED
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE 26
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00414                         MOVLW   (1<<_TX1)^0xFF
+                      00415                         ANDWF   TX_PORT_MEM,f
+                      00416 #else
+023B   3001           00417                         MOVLW   1<<_TTX
+023C   04A0           00418                         IORWF   TX_PORT_MEM,f
+                      00419 #endif
+023D   0085           00420                         MOVWF   TX_PORT
+023E   0008           00421                         RETURN
+                      00422 
+                      00815 
+                      00816 ;--------------------------------------------------------------------
+023F                  00817 PowerOnInit:
+                      00818 #if PIC12F629
+023F   3000           00819                         MOVLW   0x00
+0240   00A0           00820                         MOVWF   RAM_GPIO
+0241   0085           00821                         MOVWF   GPIO
+                      00822 
+                      00823 ; Set Bank 1 (80h -ffh)
+0242   1683           00824                         BSF     STATUS,RP0
+                      00825 
+0243   300C           00826                         MOVLW   _Init_GPIO
+0244   0085           00827                         MOVWF   GPIO    ;TRISIO         ; Set data direction for GPIO
+0245   1283           00828                         BCF     STATUS,RP0
+                      00829 ; set interrupt values
+0246   138B           00830                         BCF     INTCON,GIE
+0247   0064           00831                         CLRWDT
+0248   1683           00832                         BSF     STATUS,RP0
+0249   309F           00833                         MOVLW   (1<<NOT_GPPU)|(1<<PSA)|(1<<PS2)|(1<<PS1)|(1<<PS0)|(1<<T0SE)
+024A   0081           00834                         MOVWF   OPTION_REG & 0x7F       ; OPTION_REG
+024B   1283           00835                         BCF     STATUS,RP0
+024C   0008           00836                         RETURN
+                      00837 #endif
+                      00838 
+                      00839 ;--------------------------------------------------------------------
+                      00840                         END
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE 27
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+ADIE                              00000006
+ADIF                              00000006
+AmberLED_Off                      0000018B
+AmberLED_On                       00000187
+BANDGAP                           0000D1FF
+BASERAM                           00000020
+BG0                               D'12'
+BG1                               D'13'
+BitCounter                        00000034
+BitMask                           00000033
+C                                 00000000
+CAL0                              00000002
+CAL1                              00000003
+CAL2                              00000004
+CAL3                              00000005
+CAL4                              00000006
+CAL5                              00000007
+CC_Exit                           0000017C
+CINV                              00000004
+CIS                               00000003
+CLOCK                             D'4000000'
+CM0                               00000000
+CM1                               00000001
+CM2                               00000002
+CMCON                             00000019
+CMIE                              00000003
+CMIF                              00000003
+COUT                              00000006
+CheckRX_Status                    000001CF
+ClearElapsedTime                  0000014D
+Cmpr_notz                         00000177
+Cmpr_notz1                        0000017E
+CodeBuffer                        00000035
+CodeBufferEnd                     0000003A
+CountHighLevel                    00000038
+CountHighLevel0                   0000003B
+CountHighLevel0a                  00000033
+CountHighLevel1                   0000003E
+CountHighLevel2                   00000042
+CountLowLevel                     0000004C
+CountLowLevel0                    0000004F
+CountLowLevel0a                   00000047
+CountLowLevel1                    00000052
+CountLowLevel2                    00000059
+CounterCheck                      00000170
+CriticalError                     00000181
+DC                                00000001
+DEBUG                             0
+DISPLAY_RAW_CODES                 0
+Delay100ms                        0000018F
+Delay10ms                         00000199
+Delay10ms01                       0000019B
+Delay10ms02                       0000019D
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE 28
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+Delay10ms03                       000001AA
+DelayVal01                        00000031
+DelayVal02                        00000032
+EEADR                             0000009B
+EECON1                            0000009C
+EECON2                            0000009D
+EEDATA                            0000009A
+EEIE                              00000007
+EEIF                              00000007
+ElapsedTimeG                      0000002A
+ElapsedTimeH                      0000002B
+ElapsedTimeL                      0000002C
+F                                 00000001
+FSR                               00000004
+FinishedErrorState                0000010B
+FinishedState                     0000010A
+Flag                              00000027
+GIE                               00000007
+GPIE                              00000003
+GPIF                              00000000
+GPIO                              00000005
+GetByteFromME01                   000001B6
+GetByteFromME02                   000001BA
+GetByteFromME03                   000001CC
+GetByteFromMEFin                  000001CE
+GetByteFromTerm                   000001B0
+GetChar_Ret                       000001CD
+GetIR_DataRetNoData               00000110
+GetRawIR_Data                     0000001F
+GetRawIR_DataFin                  0000002E
+IE0                               00000154
+INDF                              00000000
+INTCON                            0000000B
+INTE                              00000004
+INTEDG                            00000006
+INTF                              00000001
+IOC                               00000096
+IOCB                              00000096
+IRP                               00000007
+IR_DataBuffer                     0000003C
+IR_DataBufferEnd                  0000005F
+IR_KeyCode                        0000002D
+IR_LengthCounterH                 00000028
+IR_LengthCounterL                 00000029
+IncElapsedTime                    00000151
+IncElapsedTimeRet                 00000156
+InitSerial                        0000023B
+InitState                         00000071
+InitState01                       00000073
+IntHandle                         0000017F
+LED_DEBUG                         1
+MainCycle                         00000007
+MainCycle01                       0000001E
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE 29
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+MainCycle02                       0000001E
+NOT_BOD                           00000000
+NOT_GPPU                          00000007
+NOT_PD                            00000003
+NOT_POR                           00000001
+NOT_T1SYNC                        00000002
+NOT_TO                            00000004
+OPTION_REG                        00000081
+OSCCAL                            00000090
+Offset                            00000030
+PARITY                            0
+PCL                               00000002
+PCLATH                            0000000A
+PCON                              0000008E
+PEIE                              00000006
+PERCENT_TOLERANCE                 D'35'
+PIC12F629                         1
+PIE1                              0000008C
+PIR1                              0000000C
+PS0                               00000000
+PS1                               00000001
+PS2                               00000002
+PSA                               00000003
+PowerOnInit                       0000023F
+PrepareForNextBit                 000000C3
+PrintIR_DataBuffer                00000114
+PrintIR_DataBuffer01              00000118
+ProcessCurrentBit03f              000000CE
+ProcessCurrentBit03s              000000C6
+ProcessCurrentBitState            000000AE
+ProcessCurrentBitState01nz        000000B6
+ProcessCurrentBitState02nz        000000BE
+ProcessCurrentBitState03nz        000000E5
+ProcessCurrentBitState04nz        000000ED
+ProcessCurrentBitState99          000000F5
+ProcessCurrentBitState99nz        000000FB
+ProcessCurrentBitState99nz1       00000103
+ProcessCurrentBitStateNoDet       00000109
+ProcessCurrentBitStateNot0        000000DF
+ProcessCurrentBitStateNot1        000000F2
+ProcessCurrentBitStateNotP        00000106
+ProcessCurrentBitStateRet         00000109
+ProcessIR_Data                    0000005E
+ProcessIR_DataError               0000010E
+ProcessState                      0000002F
+ProcessTable                      0000006B
+ProcessTableEnd                   00000071
+RAM_GPIO                          00000020
+RD                                00000000
+RP0                               00000005
+RP1                               00000006
+RS232_Delay                       000001F6
+RS232_Delay01                     000001F8
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE 30
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+RS232_Delay2                      00000204
+RS232_Delay2R                     00000200
+RS232_Delay2T                     00000204
+RS232_Delay2_01                   00000206
+RX_CharsCount                     0000002E
+RX_PORT                           GPIO
+RX_TempChar                       00000022
+ReturnCode                        0000003B
+STATUS                            00000003
+SaveIR_DataToBuffer               0000012F
+SaveIR_DataToBuffer01             00000134
+SaveIR_DataToBufferFin            00000145
+SaveIR_DataToBufferInit           00000120
+SaveIR_DataToBufferInit01         00000122
+SaveIR_DataToBufferRet            00000145
+SetWaitIR_Timeout                 00000146
+Skip00                            000000D1
+Skip01                            000000DE
+SkipCounter                       0000003B
+Start                             00000005
+T0CS                              00000005
+T0IE                              00000005
+T0IF                              00000002
+T0SE                              00000004
+T1CKPS0                           00000004
+T1CKPS1                           00000005
+T1CON                             00000010
+T1IE                              00000000
+T1IF                              00000000
+T1OSCEN                           00000003
+TE_Exit                           0000016E
+TMR0                              00000001
+TMR1CS                            00000001
+TMR1GE                            00000006
+TMR1H                             0000000F
+TMR1IE                            00000000
+TMR1IF                            00000000
+TMR1L                             0000000E
+TMR1ON                            00000000
+TRISIO                            00000085
+TX_PORT                           GPIO
+TX_PORT_MEM                       RAM_GPIO
+T_GetChar                         000001D3
+T_GetChar_                        000001D5
+T_RX_Error_                       000001F4
+T_RX_INVERTED                     0
+T_SW_GetCharW_                    000001D3
+T_SendChar                        00000211
+T_TX_INVERTED                     0
+T_TX_Out_                         00000234
+TempChar                          00000021
+Timeout                           0000016C
+TimeoutCheck                      00000157
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE 31
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+TimeoutCheckNZ_G                  00000166
+TimeoutCheckNZ_H                  00000168
+TimeoutG                          00000024
+TimeoutH                          00000025
+TimeoutL                          00000026
+VR0                               00000000
+VR1                               00000001
+VR2                               00000002
+VR3                               00000003
+VRCON                             00000099
+VREN                              00000007
+VRR                               00000005
+W                                 00000000
+WPU                               00000095
+WR                                00000001
+WREN                              00000002
+WRERR                             00000003
+WaitEndOfLowPulse                 00000055
+WaitFirstPulse                    00000025
+WaitStartPauseState               00000092
+WaitStartPauseState01nz           0000009A
+WaitStartPauseState02nz           000000A2
+WaitStartPauseStateNotDet         000000AD
+WaitStartPauseStateRet            000000AD
+WaitStartState                    0000007C
+WaitStartState01nz                00000084
+WaitStartState02nz                0000008C
+WaitStartStateNotDet              00000091
+WaitStartStateRet                 00000091
+Z                                 00000002
+_AmberLED                         00000001
+_BODEN_OFF                        00003FBF
+_BODEN_ON                         00003FFF
+_CPD_OFF                          00003FFF
+_CPD_ON                           00003EFF
+_CP_OFF                           00003FFF
+_CP_ON                            00003F7F
+_CodeLengthInBits                 D'48'
+_CycleTime                        0000001E
+_EC_OSC                           00003FFB
+_EXTRC_OSC_CLKOUT                 00003FFF
+_EXTRC_OSC_NOCLKOUT               00003FFE
+_FinishedErrorState               00000005
+_FinishedState                    00000004
+_GP4                              00000004
+_GP5                              00000005
+_HS_OSC                           00003FFA
+_HighCountValue                   00008000
+_INTRC_OSC_CLKOUT                 00003FFD
+_INTRC_OSC_NOCLKOUT               00003FFC
+_IR_Data                          00000003
+_IR_DataBufferLength              00000023
+_InitState                        00000000
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE 32
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+_Init_GPIO                        0000000C
+_LP_OSC                           00003FF8
+_LowLevel                         00000000
+_MCLRE_OFF                        00003FDF
+_MCLRE_ON                         00003FFF
+_OneBitPauseLengthMax             00000091
+_OneBitPauseLengthMin             00000046
+_PWRTE_OFF                        00003FFF
+_PWRTE_ON                         00003FEF
+_ProcessCurrentBitState           00000003
+_ProcessIR_DataError              00000000
+_RX_BIT                           _TRX
+_StartPauseLengthMax              00000142
+_StartPauseLengthMin              0000009B
+_StartPulseLengthMax              00000114
+_StartPulseLengthMin              00000085
+_SyncPulseLengthMax               0000002B
+_SyncPulseLengthMin               00000014
+_TRX                              00000002
+_TTX                              00000000
+_TX_BIT                           _TTX
+_Timeout                          0000CC80
+_TimeoutG                         00000012
+_WDT_OFF                          00003FF7
+_WDT_ON                           00003FFF
+_WaitIR_Timeout                   000007D0
+_WaitIR_TimeoutG                  00000000
+_WaitStartPauseState              00000002
+_WaitStartState                   00000001
+_XT_OSC                           00003FF9
+_ZeroBitPauseLengthMax            00000036
+_ZeroBitPauseLengthMin            0000001A
+__12F629                          00000001
+temp                              00000023
+
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+0000 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0040 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0080 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+00C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0100 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0140 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0180 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+01C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+MPASM 03.20.02 Released      FANTASIA.ASM   9-3-2004  23:44:49         PAGE 33
+PROJECT
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+
+0200 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0240 : XXXXXXXXXXXXX--- ---------------- ---------------- ----------------
+2000 : -------X-------- ---------------- ---------------- ----------------
+
+All other memory blocks unused.
+
+Program Memory Words Used:   589
+Program Memory Words Free:   435
+
+
+Errors   :     0
+Warnings :     0 reported,     0 suppressed
+Messages :     0 reported,     0 suppressed
+
+

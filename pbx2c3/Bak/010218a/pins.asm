@@ -1,0 +1,21 @@
+;----------------- Pins descriptions --------------
+
+; PORTA
+
+_LS3		EQU	0x0		; in
+_TN3		EQU	0x1		; out
+_TX3		EQU	0x2		; out
+_RX3		EQU	0x3		; in
+_RedLED		EQU	0x4		; out
+_Init_A		EQU	(1<<_LS3)|(1<<_RX3)
+
+_LS2		EQU	0x0		; in
+_TN2		EQU	0x1		; out
+_TX2		EQU	0x2		; out
+_RX2		EQU	0x3		; in
+_LS1		EQU	0x0		; in
+_TN1		EQU	0x1		; out
+_TX1		EQU	0x2		; out
+_RX1		EQU	0x3		; in
+_Init_B		EQU	(1<<_LS1)|(1<<_RX1)|(1<<_LS2)|(1<<_RX2)
+

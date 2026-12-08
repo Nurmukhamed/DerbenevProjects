@@ -1,0 +1,647 @@
+;--------------------------------------------------------------------
+; Command parser
+CommandParser:
+#if 1
+; Display string
+			LFSR	FSR1,TerminalTextBuffer
+CommandParser01:
+			MOVF	POSTINC1,w
+			BZ		CommandParser01f
+			CALL	T_SendChar
+			BRA	CommandParser01
+CommandParser01f:
+#endif
+;$$$$$$
+		CALL	T_DisplayCRLF
+
+			LFSR	FSR2,TerminalTextBuffer
+			MOVF	INDF2,f
+			BTFSC	STATUS,Z
+			GOTO	CommandParserRet	; empty buffer, nothing to do
+
+			CALL	GetCommandNumber
+			MOVWF	temp
+			MOVLW	0xFF
+			SUBWF	temp,w
+			BNZ		CP_001
+; unrecognized command
+			MOVLW	HIGH	UnrecognizedCommandMessage
+			MOVWF	TBLPTRH
+			MOVLW	LOW	UnrecognizedCommandMessage
+			MOVWF	TBLPTRL
+			CALL	T_DisplayMessage
+			BRA		CommandParserRet
+; valid command detected
+CP_001:
+			MOVLW	_HelpNum
+			SUBWF	temp,w
+			BNZ		CP_002
+; show help
+			BRA		CP_003a
+CP_002:
+			MOVLW	_QuestionNum
+			SUBWF	temp,w
+			BNZ		CP_003
+; show help
+CP_003a:
+			MOVLW	HIGH	HelpCommandMessage
+			MOVWF	TBLPTRH
+			MOVLW	LOW	HelpCommandMessage
+			MOVWF	TBLPTRL
+			CALL	T_DisplayMessage
+			BRA		CommandParserRet
+CP_003:
+			MOVLW	_VerNum
+			SUBWF	temp,w
+			BNZ		CP_004
+; show version
+			CALL	T_ShowVersion
+			BRA		CommandParserRet
+CP_004:
+			MOVLW	_TestNum
+			SUBWF	temp,w
+			BNZ	    CP_004a
+			CALL	IO_LoopbackTest
+			BRA		CommandParserRet
+CP_004a:
+			MOVLW	_SetNum
+			SUBWF	temp,w
+			BNZ		CP_005
+; 'set' command
+;	update pointer to beginning address of the parameter
+		MOVFF	StringAddressH,FSR2H
+		MOVFF	StringAddressL,FSR2L
+; check if we have valid delimeter (' ')
+		MOVF	POSTDEC2,w
+		MOVF	POSTINC2,w
+		SUBLW	' '
+		BNZ		CP004a
+			CALL	GetParameterProperties
+			MOVWF	temp
+			MOVLW	0xFF
+			SUBWF	temp,w
+			BZ	CP004b
+; parameter name successfully recognized
+; 'set' command
+#if 1
+;	update pointer to beginning address of the parameter
+		MOVFF	StringAddressH,FSR2H
+		MOVFF	StringAddressL,FSR2L
+; check if we have valid delimeter ('=')
+		MOVF	POSTDEC2,w
+		MOVF	POSTINC2,w
+		SUBLW	'='
+		BNZ		CP004c
+; parse parameter value and write to EEPROM if success
+	MOVF	temp,w
+	CALL	S1_DisplayHexValue
+		CALL	ParseTermParam
+		BNZ		CP004d			; error
+#endif
+	MOVFF	iEE_AddressH,WREG
+	CALL	S1_DisplayHexValue
+	MOVFF	iEE_AddressL,WREG
+	CALL	S1_DisplayHexValue
+	MOVFF	ParameterType,WREG
+	CALL	S1_DisplayHexValue
+			CALL	PrintOkMessage
+			BRA		CommandParserRet
+CP004d:	; error parsing command parameter name
+			CALL	ErrorParsingCmdParamNameMessage
+			GOTO	CommandParserRet
+CP004c:	; '=' symbol expected
+			CALL	EqualSignExpectedErrorMessage
+			GOTO	CommandParserRet
+CP004a:	; space symbol expected
+			CALL	SpaceExpectedErrorMessage
+			GOTO	CommandParserRet
+CP004b:	; unrecognized parameter
+			CALL	ErrorParsingCmdParamNameMessage
+;			CALL	PrintErrorMessage
+			GOTO	CommandParserRet
+CP_005:
+			MOVLW	_ShowNum
+			SUBWF	temp,w
+			BNZ		CP_006
+; 'show' command
+;	update pointer to beginning address of the parameter
+		MOVFF	StringAddressH,FSR2H
+		MOVFF	StringAddressL,FSR2L
+; check if we have valid delimeter (' ')
+		MOVF	POSTDEC2,w
+		MOVF	POSTINC2,w
+		SUBLW	' '
+		BNZ		CP005a
+			CALL	GetParameterProperties
+			MOVWF	temp
+			MOVLW	0xFF
+			SUBWF	temp,w
+			BZ		CP005b
+; parameter name successfully recognized
+			MOVF	temp,w
+			CALL	PrintParameterProperties
+
+			BRA		CommandParserRet
+CP005a:	; ' ' expected
+			CALL	SpaceExpectedErrorMessage
+			BRA		CommandParserRet
+CP005b:	; error parsing command parameter name
+			CALL	ErrorParsingCmdParamNameMessage
+			BRA		CommandParserRet
+CP_006:
+;			MOVLW	_ClearEEPROM
+;			SUBWF	temp,w
+;			BNZ		CP_007
+;
+;			RCALL	EraseExtEEPROM
+;			BRA	TerminalActivityDetectedFin
+;CP07:
+;			MOVLW	_NotifyNum
+;			SUBWF	temp,w
+;			BNZ	 	CP_008
+; 'Notify' command
+;			CALL	ProcessNotifyConfig
+;			GOTO	CommandParserRet
+;CP_008:
+;	MOVLW	'U'
+CommandParserRet:
+			RETURN
+
+;--------------------------------------------------------------------
+; in: FSR2: string address (delimeter is ' ' or CR, or 0x00)
+; out: W: string number (position number from program memory table DeviceCommandsTable)
+; or 0xFF if not found
+; out: StringAddressH, StringAddressL
+; mod: StringNumber
+GetCommandNumber:
+; Keep FSR2
+			MOVFF	FSR2H,GPN_KeepFSR2H
+			MOVFF	FSR2L,GPN_KeepFSR2L
+
+			CLRF	StringNumber
+GetCommandNumberNext00:
+			MOVLW	HIGH	DeviceCommandsTable
+			MOVWF	TBLPTRH
+			MOVLW	LOW	DeviceCommandsTable
+			MOVWF	TBLPTRL
+; *2 (ME_CMD_TableSize)
+			MOVF	StringNumber,w
+			ADDWF	TBLPTRL,f
+			BTFSC	STATUS,C
+			INCF	TBLPTRH,f
+			MOVF	StringNumber,w
+			ADDWF	TBLPTRL,f
+			BTFSC	STATUS,C
+			INCF	TBLPTRH,f
+
+			TBLRD	*+		; get low byte of address from program memory
+			MOVF	TABLAT,w
+			MOVWF	StringAddressL
+			TBLRD	*+		; get low byte of address from program memory
+			MOVF	TABLAT,w
+			MOVWF	StringAddressH
+; set pointer to desired data
+			MOVF	StringAddressH,w
+			MOVWF	TBLPTRH
+			MOVF	StringAddressL,w
+			MOVWF	TBLPTRL
+; verify if end of table
+			MOVF	StringAddressL,w
+			IORWF	StringAddressH,w
+			BZ	GetCommandNumberRetNone
+; test - get table data
+GetCommandNumberNext00a:
+			TBLRD	*+		; get low byte of address from program memory
+			MOVF	TABLAT,w
+			CALL	ToUpper
+			MOVWF	TempChar	; char from table
+			MOVF	POSTINC2,w
+			CALL	ToUpper
+;@@@
+			MOVWF	temp
+			MOVF	temp,w
+			BZ	GetCommandNumberRetOkP	; end of typed string
+			MOVLW	' '
+			SUBWF	temp,w
+			BZ	GetCommandNumberRetOkP	; end of typed string
+			MOVLW	CR
+			SUBWF	temp,w
+			BZ	GetCommandNumberRetOkP	; end of typed string
+			MOVF	temp,w
+			BRA	GetCommandNumberNext00b
+GetCommandNumberRetOkP:
+; end of typed string should correspond to termination (0x00) of string in program memory
+			MOVF	TempChar,f
+			BZ	GetCommandNumberRetOk
+			GOTO	GetCommandNumberRetNone
+GetCommandNumberNext00b:
+;@@@
+			CPFSEQ	TempChar
+			BRA	GetCommandNumberNext01
+; current char verified ok
+; continue to verify next char
+			BRA	GetCommandNumberNext00a
+; current string not verified, try next
+GetCommandNumberNext01:
+			INCF	StringNumber,f
+			BZ	GetCommandNumberRetNone	; overflow
+; Restore FSR2
+			MOVFF	GPN_KeepFSR2H,FSR2H
+			MOVFF	GPN_KeepFSR2L,FSR2L
+			BRA	GetCommandNumberNext00	; next string
+GetCommandNumberRetNone:
+; set current pointer position
+			MOVLW	0xFF
+			MOVWF	StringNumber
+			BRA	GetCommandNumberRetOk
+GetCommandNumberRetOk:
+; set current pointer position
+			MOVFF	FSR2H,StringAddressH
+			MOVFF	FSR2L,StringAddressL
+; Restore FSR2
+			MOVFF	GPN_KeepFSR2H,FSR2H
+			MOVFF	GPN_KeepFSR2L,FSR2L
+
+			MOVF	StringNumber,w
+			RETURN
+
+;--------------------------------------------------------------------
+; in: FSR2: string address
+; out: W: string number (position number from program memory table)
+; or 0xFF if not found
+; out: StringAddressH, StringAddressL
+; out: EE_AddressH, EE_AddressL,
+; out: ParameterType (if string found), ParameterLength
+; mod: StringNumber
+GetParameterProperties:
+; Keep FSR2
+			MOVFF	FSR2H,GPN_KeepFSR2H
+			MOVFF	FSR2L,GPN_KeepFSR2L
+
+			CLRF	StringNumber
+GetParameterNumberNext00:
+			MOVLW	HIGH	DeviceConfigParamTable
+			MOVWF	TBLPTRH
+			MOVLW	LOW	DeviceConfigParamTable
+			MOVWF	TBLPTRL
+; +2 (ME_CMD_TableSize)
+			MOVF	StringNumber,w
+			ADDWF	TBLPTRL,f
+			BTFSC	STATUS,C
+			INCF	TBLPTRH,f
+			MOVF	StringNumber,w
+			ADDWF	TBLPTRL,f
+			BTFSC	STATUS,C
+			INCF	TBLPTRH,f
+; +2 (ME_CMD_TableSize)
+			MOVF	StringNumber,w
+			ADDWF	TBLPTRL,f
+			BTFSC	STATUS,C
+			INCF	TBLPTRH,f
+			MOVF	StringNumber,w
+			ADDWF	TBLPTRL,f
+			BTFSC	STATUS,C
+			INCF	TBLPTRH,f
+; +2 (ME_CMD_TableSize)
+			MOVF	StringNumber,w
+			ADDWF	TBLPTRL,f
+			BTFSC	STATUS,C
+			INCF	TBLPTRH,f
+			MOVF	StringNumber,w
+			ADDWF	TBLPTRL,f
+			BTFSC	STATUS,C
+			INCF	TBLPTRH,f
+
+			TBLRD	*+		; get low byte of address from program memory
+			MOVF	TABLAT,w
+			MOVWF	StringAddressL
+			TBLRD	*+		; get low byte of address from program memory
+			MOVF	TABLAT,w
+			MOVWF	StringAddressH
+
+; get EEPROM address
+		TBLRD	*+		; get low byte of address from program memory
+		MOVFF	TABLAT,iEE_AddressL	; EE_AddressL
+		TBLRD	*+		; get low byte of address from program memory
+		MOVFF	TABLAT,iEE_AddressH	; EE_AddressH
+
+; get parameter type
+		TBLRD	*+		; get low byte of address from program memory
+		MOVFF	TABLAT,ParameterType
+		TBLRD	*+		; get low byte of address from program memory
+;ParameterLength
+		MOVFF	TABLAT,ParameterLength
+; set pointer to desired data
+			MOVF	StringAddressH,w
+			MOVWF	TBLPTRH
+			MOVF	StringAddressL,w
+			MOVWF	TBLPTRL
+; verify if end of table
+			MOVF	StringAddressL,w
+			IORWF	StringAddressH,w
+			BZ	GetParameterNumberRetNone
+; test - get table data
+GetParameterNumberNext00a:
+			TBLRD	*+		; get low byte of address from program memory
+			MOVF	TABLAT,w
+			CALL	ToUpper
+			MOVWF	TempChar	; char from table
+			MOVF	POSTINC2,w
+			CALL	ToUpper
+; @@@
+			MOVWF	temp
+			MOVF	temp,w
+			BZ	GetParameterNumberRetOkP	; end of typed string
+			MOVLW	'='
+			SUBWF	temp,w
+			BZ	GetParameterNumberRetOkP	; end of typed string
+			MOVLW	' '
+			SUBWF	temp,w
+			BZ	GetParameterNumberRetOkP	; end of typed string
+			MOVLW	CR
+			SUBWF	temp,w
+			BZ	GetParameterNumberRetOkP	; end of typed string
+			MOVF	temp,w
+			BRA	GetParameterNumberNext00b
+GetParameterNumberRetOkP:
+; end of typed string should correspond to termination (0x00) of string in program memory
+			MOVF	TempChar,f
+			BZ	GetParameterNumberRetOk
+			GOTO	GetParameterNumberRetNone
+GetParameterNumberNext00b:
+; @@@
+			CPFSEQ	TempChar
+			BRA	GetParameterNumberNext01
+; current char verified ok
+			MOVF	TempChar,f
+			BZ	GetParameterNumberRetOk
+; continue to verify next char
+			BRA	GetParameterNumberNext00a
+; current string not verified, try next
+GetParameterNumberNext01:
+			INCF	StringNumber,f
+			BZ	GetParameterNumberRetNone	; overflow
+; Restore FSR2
+			MOVFF	GPN_KeepFSR2H,FSR2H
+			MOVFF	GPN_KeepFSR2L,FSR2L
+
+			BRA	GetParameterNumberNext00	; next string
+GetParameterNumberRetNone:
+			MOVLW	0xFF
+			MOVWF	StringNumber
+			BRA	GetParameterNumberRetOk
+GetParameterNumberRetOk:
+; set current pointer position
+			MOVFF	FSR2H,StringAddressH
+			MOVFF	FSR2L,StringAddressL
+; Restore FSR2
+			MOVFF	GPN_KeepFSR2H,FSR2H
+			MOVFF	GPN_KeepFSR2L,FSR2L
+
+			MOVF	StringNumber,w
+			RETURN
+#if 0
+; get next string number (if wildcards used)
+GetParameterNumberNext:
+			RETURN
+#endif
+;--------------------------------------------------------------------
+; in: FSR2 - string address
+; in: EE_AddressH, EE_AddressL
+; in: ParameterType, ParameterLength
+; result: writes parsed value to EEPROM (if success)
+; out: zero flag is set if OK
+ParseTermParam:
+; check parameter type
+;x (bits 6..4)
+			MOVFF	ParameterType,temp
+;x			SWAPF	temp,f
+;x			MOVLW	0x07
+;x			ANDWF	temp,f
+
+			MOVLW	TYPE_BOOLEAN
+			SUBWF	temp,w
+			BZ	ParseTermParamBoolean
+			MOVLW	TYPE_BYTE
+			SUBWF	temp,w
+			BZ	ParseTermParamByte
+			MOVLW	TYPE_WORD
+			SUBWF	temp,w
+			BZ	ParseTermParamWord
+			MOVLW	TYPE_STRING
+			SUBWF	temp,w
+			BZ	ParseTermParamString
+			BRA	ParseTermParamRetErr
+; not currently implemented
+ParseTermParamBoolean:
+; init
+			CLRF	Digit8
+ParseTermParamBooleanLoop:
+			MOVF	POSTINC2,w
+			BZ	ParseTermParamBooleanOk
+			CALL	ParseParamDecimal8
+			BZ	ParseTermParamRetErr
+			BRA	ParseTermParamBooleanLoop
+ParseTermParamBooleanOk:
+			MOVLW	0xFF
+			MOVF	Digit8,f
+			BTFSS	STATUS,Z
+			MOVWF	Digit8		; set to 0xFF if (0x01..0xFE)
+			MOVF	Digit8,w
+			CALL	SelectedEE_Write	; ExtEE_Write
+
+			BRA	ParseTermParamRetOk
+ParseTermParamByte:
+; init
+			CLRF	Digit8
+ParseTermParamByteLoop:
+			MOVF	POSTINC2,w
+			BZ	ParseTermParamByteOk
+			CALL	ParseParamDecimal8
+			BZ	ParseTermParamRetErr
+			BRA	ParseTermParamByteLoop
+ParseTermParamByteOk:
+			MOVFF	Digit8,WREG
+			CALL	SelectedEE_Write	; ExtEE_Write
+			BRA	ParseTermParamRetOk
+; not currently implemented
+ParseTermParamWord:
+			BRA	ParseTermParamRetOk
+ParseTermParamString:
+; verify string length
+			MOVFF	ParameterLength,WREG
+			MOVWF	StringLength
+; Keep FSR2
+			MOVFF	FSR2H,GPN_KeepFSR2H
+			MOVFF	FSR2L,GPN_KeepFSR2L
+ParseTermParamString01:
+			MOVF	POSTINC2,W
+			BZ	ParseTermParamString02
+			DECF	StringLength,f
+			BZ	ParseTermParamRetErr	; too long string
+			BRA	ParseTermParamString01
+; string length verified
+ParseTermParamString02:
+; Restore FSR2
+			MOVFF	GPN_KeepFSR2H,FSR2H
+			MOVFF	GPN_KeepFSR2L,FSR2L
+; write string to EEPROM
+ParseTermParamString03:	
+			MOVF	POSTINC2,W
+			CALL	SelectedEE_Write	; ExtEE_Write
+			IORLW	0x00
+			BZ	ParseTermParamString04
+; inc EE_Address
+			CALL	IncIntEE_Address
+			BRA	ParseTermParamString03
+ParseTermParamString04:
+			BRA	ParseTermParamRetOk
+ParseTermParamRetOk:
+			BSF	STATUS,Z
+			RETLW	0x00
+ParseTermParamRetErr:
+			BCF	STATUS,Z
+			RETLW	0xFF
+
+;--------------------------------------------------------------------
+ErrorParsingCmdParamNameMessage:
+			MOVLW	HIGH	ErrorParsingCommandParameterMsg
+			MOVWF	TBLPTRH
+			MOVLW	LOW		ErrorParsingCommandParameterMsg
+			MOVWF	TBLPTRL
+			GOTO	T_DisplayMessage
+;--------------------------------------------------------------------
+EqualSignExpectedErrorMessage:
+			MOVLW	HIGH	EqualSignExpectedErrorMsg
+			MOVWF	TBLPTRH
+			MOVLW	LOW		EqualSignExpectedErrorMsg
+			MOVWF	TBLPTRL
+			GOTO	T_DisplayMessage
+;--------------------------------------------------------------------
+SpaceExpectedErrorMessage:
+			MOVLW	HIGH	SpaceExpectedErrorMsg
+			MOVWF	TBLPTRH
+			MOVLW	LOW		SpaceExpectedErrorMsg
+			MOVWF	TBLPTRL
+			GOTO	T_DisplayMessage
+
+;--------------------------------------------------------------------
+ErrorParsingCommandParameterMsg:
+			DB	CR,LF
+			DB	'P','a'
+			DB	'r','a'
+			DB	'm','e'
+			DB	't','e'
+			DB	'r',' '
+			DB	'n','a'
+			DB	'm','e'
+			DB	' ','i'
+			DB	's',' '
+			DB	'n','o'
+			DB	't',' '
+			DB	'r','e'
+			DB	'c','o'
+			DB	'g','n'
+			DB	'i','s'
+			DB	'e','d'
+			DB	' ',CR
+			DB	LF,0x00
+;--------------------------------------------------------------------
+EqualSignExpectedErrorMsg:
+			DB	CR,LF
+			DB	0x27,'='
+			DB	0x27,' '
+			DB	'e','x'
+			DB	'p','e'
+			DB	'c','t'
+			DB	'e','d'
+			DB	' ',CR
+			DB	LF,0x00
+;--------------------------------------------------------------------
+SpaceExpectedErrorMsg:
+			DB	CR,LF
+			DB	0x27,' '
+			DB	0x27,' '
+			DB	'e','x'
+			DB	'p','e'
+			DB	'c','t'
+			DB	'e','d'
+			DB	' ',CR
+			DB	LF,0x00
+
+;--------------------------------------------------------------------
+; Device terminal commands
+#define SIZEOF_WORD	2
+DeviceCommandsTable:
+_ShowNum		EQU	($-DeviceCommandsTable)/SIZEOF_WORD
+				DW	_Show
+_SetNum			EQU	($-DeviceCommandsTable)/SIZEOF_WORD
+				DW	_Set
+_VerNum			EQU	($-DeviceCommandsTable)/SIZEOF_WORD
+				DW	_Ver
+_HelpNum		EQU	($-DeviceCommandsTable)/SIZEOF_WORD
+				DW	_Help
+_QuestionNum	EQU	($-DeviceCommandsTable)/SIZEOF_WORD
+				DW	_QuestionData
+_TestNum		EQU	($-DeviceCommandsTable)/SIZEOF_WORD
+				DW	_Test
+; End of table
+			DW	0x0000
+
+;--------------------------------------------------------------------
+_Show:
+			DB	's','h'
+			DB	'o','w'
+			DB	0x00,0x00
+;--------------------------------------------------------------------
+_Set:
+			DB	's','e'
+			DB	't',0x00
+
+;--------------------------------------------------------------------
+_Ver:
+			DB	'v','e'
+			DB	'r',0x00
+
+;--------------------------------------------------------------------
+_Help:
+			DB	'h','e'
+			DB	'l','p'
+			DB	0x00,0x00
+
+;--------------------------------------------------------------------
+_Test:
+			DB	't','e'
+			DB	's','t'
+			DB	0x00,0x00
+
+;--------------------------------------------------------------------
+_QuestionData		DB	'?',0x00
+
+;--------------------------------------------------------------------
+; Device configuration parameters
+; Table format:
+;  String address
+;  TypeOfParam (bits 6..4), Length of param (bits 3..0)
+;  EEPROM address
+; (!) if EEPROM address changed - update it in init (set defaults) and pre-flight check procedures
+DeviceConfigParamTable:
+		DW	_EEi_SITE_ID	; String
+		DW	(TYPE_STRING<<8)|D'15'	; type & length
+
+		DW	_EEi_DIALOUT_RETRIES	; Byte
+		DW	(TYPE_BYTE<<8)|D'1'	; type & length
+
+		DW	_EEi_CONFIG_PASSWORD	; String
+		DW	(TYPE_STRING<<8)|D'8'	; type & length
+
+		DW	_EEi_SYSTEM_PASSWORD	; String
+		DW	(TYPE_STRING<<8)|D'8'	; type & length
+
+; end of parameters
+		DW	0x0000
+		DW	0x0000
+
+		DW	0x0000
+;--------------------------------------------------------------------
+

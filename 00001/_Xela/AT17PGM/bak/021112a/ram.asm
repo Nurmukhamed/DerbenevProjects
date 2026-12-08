@@ -1,0 +1,11 @@
+#if PIC16F628
+; PIC 16F628
+; 20..7F - register file
+BASERAM		EQU	0x20
+#endif
+
+RAMportA	EQU	BASERAM+0x00
+RAMportB	EQU	BASERAM+0x01
+RAMportAtemp	EQU	BASERAM+0x02
+RAMportBtemp	EQU	BASERAM+0x03
+

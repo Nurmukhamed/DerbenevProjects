@@ -1,0 +1,64 @@
+;PIC 16F84
+;0C..3F - register file
+
+; Variables
+RAMportA		EQU	0Ch	; Memory register for PortA
+RAMportB		EQU	0Dh	; Memory register for PortA
+RAMportTemp		EQU	0Eh	; temp register for WREG, used by Delay5ms,
+temp			EQU	0Fh	; common temp var - used by display control procedures
+
+;---- These variables reserved for PC communications -----
+CommandReg		EQU	10h	;
+DataInReg		EQU	11h	;
+StatusReg		EQU	12h	;
+DataOutReg		EQU	13h	;
+
+LCDdataW		EQU	14h	; used by PutData2LED
+LCDbyte			EQU	15h	; used by PutByte2LED
+test			EQU	16h
+Counter			EQU	17h
+PortBstatus		EQU	18h	; used by LCDbusyCheck
+KeepPortAstatus		EQU	19h	; used by LCDbusyCheck
+KeepPortBstatus		EQU	1Ah	; used by LCDbusyCheck
+
+DDRAMaddr		EQU	1Bh	;
+
+; Used by Win2LCD
+InputCode		EQU	1Ch
+Offset:			EQU	1Dh
+
+; Used by DisplayGreetings
+CharCounter		EQU	1Eh
+Offset1:		EQU	1Fh
+
+temp1			EQU	20h	; used by Delay5ms
+temp2			EQU	21h	; used by Delay5ms
+temp3			EQU	22h	; used by Delay100ms
+temp4			EQU	23h	; used by Delay100ms
+temp5			EQU	24h	; used by Delay1s
+temp6			EQU	25h	; used by Delay1s
+temp7			EQU	26h	; used by InKey
+temp8			EQU	27h	; used by InKey
+temp11			EQU	28h	; used by DisplayXXXmessage
+KeyCode			EQU	29h	; used by InKey
+KeySelMask		EQU	2Ah	; used by InKey
+temp9			EQU	2Bh	; used by Beep
+Freq			EQU	2Ch	; used by Beep
+TempFreq		EQU	2Dh	; used by Beep
+BeepLengthH		EQU	2Eh	; used by Beep
+BeepLengthL		EQU	2Fh	; used by Beep
+BCD_Result		EQU	30h	; used by Bin2BCD
+BCD_temp		EQU	31h	; used by Bin2BCD
+temp10			EQU	32h	; used by Bin2BCD
+BCD_Value		EQU	33h
+KeyTimeCount		EQU	34h	; used by ReadKey
+ReadKeyCode		EQU	35h	; used by ReadKey
+Flag			EQU	36h	; used by ReadKey and other Programs
+_KeyPressed		EQU	0	; bit 0 - used by ReadKey
+
+; if not zero then if LCD is busy then Red LED is On
+_RedLEDmode		EQU	1	; bit 1 - used by LCDbusyCheck 
+
+HighMessageAddr		EQU	37h	; used by DisplayMessage
+LowMessageAddr		EQU	38h	; used by DisplayMessage
+LEDflashCount		EQU	39h	; used by TestMenu

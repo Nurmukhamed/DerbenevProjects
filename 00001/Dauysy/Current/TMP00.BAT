@@ -1,0 +1,2 @@
+@echo off
+C:\PROGRA~1\MPLAB\MPASM.EXE /p17C44 /aINHX8M /e+ /l+ /q C:\EVGENY\PROJECTS\DAUYSY\CURRENT\v.asm > tmp00.out

@@ -1,0 +1,599 @@
+MPASM 03.20.02 Released       DISABLK.ASM   7-27-2004  12:53:47         PAGE  1
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00001 ; Date: 2004-0727
+                      00002 ;------- Project 'DISABLK' -------
+                      00003 ; Status: initial
+                      00004 
+                      00005 #define CLOCK   D'32768'
+                      00006 #define PIC12F629       1
+                      00007 #define DEBUG   0
+                      00008 
+                      00009 
+                      00010                         TITLE   "PROJECT"
+                      00011                         LIST P=12F629
+                      00012 #include <p12f629.inc>        ; processor specific variable definitions
+                      00001         LIST
+                      00002 ; P12F629.INC  Standard Header File, Version 1.04    Microchip Technology, Inc.
+                      00222         LIST
+2007   3F08           00013         __CONFIG  _CP_ON & _WDT_ON & _BODEN_OFF & _PWRTE_ON & _LP_OSC & _MCLRE_OFF
+                      00014 
+                      00015 #include                "ram.asm"
+                      00001 #if PIC12F629
+                      00002 ; PIC 12F629
+                      00003 ; 20..5F - register file
+  00000020            00004 BASERAM                 EQU     0x20
+                      00005 
+  00000020            00006 RAM_GPIO                EQU     BASERAM+0x00
+  00000021            00007 ActLED_Counter1         EQU     BASERAM+0x01
+  00000022            00008 ActLED_Counter2         EQU     BASERAM+0x02
+  00000023            00009 ActLED_Counter          EQU     BASERAM+0x03
+                      00010 
+  00000024            00011 Flag                    EQU     BASERAM+0x04
+  00000000            00012 _RingDetected           EQU     0x0
+  00000025            00013 RingLowCounter          EQU     BASERAM+0x05
+  00000026            00014 RingHighCounter         EQU     BASERAM+0x06
+                      00015 
+  00000027            00016 DelayValueH             EQU     BASERAM+0x07
+  00000028            00017 DelayValueL             EQU     BASERAM+0x08
+                      00018 
+  00000029            00019 RingTimeoutCounterH     EQU     BASERAM+0x09
+  0000002A            00020 RingTimeoutCounterL     EQU     BASERAM+0x0A
+                      00021 
+  0000002B            00022 temp                    EQU     BASERAM+0x0B
+                      00023 
+                      00024 #endif
+                      00016 #include                "pins.asm"
+                      00001 ;------------------------- Pins descriptions ------------------------
+                      00002 
+                      00003 ; GPIO
+  00000000            00004 _ActLED         EQU     0x0     ; out
+  00000001            00005 _Block          EQU     0x1     ; out
+  00000002            00006 _LineState      EQU     0x2     ; in
+  00000003            00007 _GP3            EQU     0x3     ; input only /NotMCLR - not used
+  00000004            00008 _GP4            EQU     0x4     ; OSC2/CLKOUT
+  00000005            00009 _GP5            EQU     0x5     ; OSC1/CLKIN
+                      00010 
+MPASM 03.20.02 Released       DISABLK.ASM   7-27-2004  12:53:47         PAGE  2
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+  0000003C            00011 _Init_GPIO      EQU     (1<<_LineState)|(1<<_GP3)|(1<<_GP4)|(1<<_GP5)   ; for input
+                      00012 
+                      00017 #include                 "const.asm"
+                      00001 ;--------------------------------------------------------------------
+                      00002  
+                      00018 
+0000                  00019                         ORG     0000h
+                      00020 
+0000   2805           00021                         GOTO    Start           ; 0000
+0001   0000           00022                         NOP                     ; 0001
+0002   0000           00023                         NOP                     ; 0002
+0003   0000           00024                         NOP                     ; 0003
+0004   288A           00025                         GOTO    IntHandle       ; 0004
+                      00026 
+                      00027 ;--------------------------------------------------------------------
+0005                  00028 Start:
+0005   208C           00029                         CALL    PowerOnInit
+                      00030 
+                      00031 ;--------------------------------------------------------------------
+0006                  00032 MainCycle:
+0006   0064           00033                         CLRWDT
+0007   2808           00034                         GOTO    WaitForLineFreeInit
+                      00035 ;                       GOTO    MainCycle
+                      00036 ;--------------------------------------------------------------------
+0008                  00037 WaitForLineFreeInit:
+0008   2056           00038                         CALL    LED_InitWaitFree
+0009                  00039 WaitForLineFree:
+0009   0064           00040                         CLRWDT
+000A   2076           00041                         CALL    CheckLineState
+000B   1D03           00042                         BTFSS   STATUS,Z
+000C   280F           00043                         GOTO    WaitRingPulseInit
+000D   2068           00044                         CALL    FlashActLED
+000E   2809           00045                         GOTO    WaitForLineFree
+                      00046 
+                      00047 ;--------------------------------------------------------------------
+000F                  00048 WaitRingPulseInit:
+000F   205C           00049                         CALL    LED_InitWaitRing
+0010                  00050 WaitRingPulse:
+0010   0064           00051                         CLRWDT
+0011   2068           00052                         CALL    FlashActLED
+0012   2076           00053                         CALL    CheckLineState
+0013   1D03           00054                         BTFSS   STATUS,Z
+0014   2810           00055                         GOTO    WaitRingPulse   ; HV
+0015   2816           00056                         GOTO    RingDetect      ; LV
+                      00057 
+                      00058 ;--------------------------------------------------------------------
+0016                  00059 RingDetect:
+0016                  00060 RingDetectLoop:
+                      00061 ; reset flag
+0016   1024           00062                         BCF     Flag,_RingDetected
+0017                  00063 RingDetectLow00:
+0017   01A5           00064                         CLRF    RingLowCounter
+                      00065 ; count LOW voltage pulse duration
+MPASM 03.20.02 Released       DISABLK.ASM   7-27-2004  12:53:47         PAGE  3
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0018                  00066 RingDetectLow01:
+0018   0064           00067                         CLRWDT
+0019   0000           00068                         NOP
+001A   1905           00069                         BTFSC   GPIO,_LineState
+001B   2828           00070                         GOTO    RingDetectLow99
+                      00071 ; inc. counter
+001C   0AA5           00072                         INCF    RingLowCounter,f
+                      00073 ; range check
+001D   301E           00074                         MOVLW   D'30'           ; D'120'
+001E   0225           00075                         SUBWF   RingLowCounter,w
+001F   1C03           00076                         BTFSS   STATUS,C
+0020   2818           00077                         GOTO    RingDetectLow01 ; *10 cmd this loop
+                      00078 ; too long LOW level - Off-hook state
+                      00079 ; if Ring detected, then block
+0021   1C24           00080                         BTFSS   Flag,_RingDetected
+0022   2808           00081                         GOTO    WaitForLineFreeInit
+                      00082 ; turn LED off
+0023   1020           00083                         BCF     RAM_GPIO,_ActLED
+0024   2086           00084                         CALL    BlockOn
+0025   207A           00085                         CALL    Delay800ms
+0026   2084           00086                         CALL    BlockOff
+0027   2808           00087                         GOTO    WaitForLineFreeInit
+                      00088 ; HIGH voltage detected
+0028                  00089 RingDetectLow99:
+0028   2829           00090                         GOTO    RingDetectLowFin
+0029                  00091 RingDetectLowFin:
+                      00092 ; count HIGH voltage pulse duration
+0029   01A6           00093                         CLRF    RingHighCounter
+002A                  00094 RingDetectHigh01:
+002A   0064           00095                         CLRWDT
+002B   0000           00096                         NOP
+002C   1D05           00097                         BTFSS   GPIO,_LineState
+002D   2834           00098                         GOTO    RingDetectHigh99
+                      00099 ; inc. counter
+002E   0AA6           00100                         INCF    RingHighCounter,f
+                      00101 ; range check
+002F   3078           00102                         MOVLW   D'120'
+0030   0226           00103                         SUBWF   RingHighCounter,w
+0031   1C03           00104                         BTFSS   STATUS,C
+0032   282A           00105                         GOTO    RingDetectHigh01        ; *10 cmd this loop
+                      00106 ; too long High level - still On-hook, ring in process till timeout
+0033   283F           00107                         GOTO    WaitRingTimeoutInit
+                      00108 ; LOW voltage detected
+0034                  00109 RingDetectHigh99:
+                      00110 ; Ring pulse period counted, check period length
+                      00111 ; to differentiate pulse dialing and ring events
+0034   0825           00112                         MOVF    RingLowCounter,w
+0035   0726           00113                         ADDWF   RingHighCounter,w
+0036   00AB           00114                         MOVWF   temp
+                      00115 ; There is a little assembler fast trick to check 
+                      00116 ; if a variable X is in the A-B range or out of it, 
+                      00117 ; A is the lower limit of the range and B is the upper limit 
+                      00118 ; 20ms period (1.2 ms one program loop)
+MPASM 03.20.02 Released       DISABLK.ASM   7-27-2004  12:53:47         PAGE  4
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00119 ; -40%
+  00000009            00120 _Min            SET     (D'200'/d'12')*D'60'/D'100'
+                      00121 ; +40%
+  00000016            00122 _Max            SET     (D'200'/d'12')*D'140'/D'100'
+                      00123 
+0037   082B           00124         movf    temp,W ; bring X to the W register
+0038   3C09           00125         sublw   _Min ; A and B are known litterals
+0039   1C03           00126         btfss   STATUS,C ; Carry set is W is below A
+003A   3CF3           00127         sublw   _Min-_Max ; A-B is computed at compile time
+                      00128 
+003B   1C03           00129                 BTFSS   STATUS,C
+003C   1424           00130                 BSF     Flag,_RingDetected
+                      00131 ;Done! the carry bit (STATUS,C) is clear if A < X < B, 
+                      00132 ; it is set if X <= A or X >= B.
+                      00133 ; $$$
+003D   2817           00134                         GOTO    RingDetectLow00 ; continue counting
+                      00135 ;                       GOTO    RingDetectFin
+003E                  00136 RingDetectFin:
+003E   2816           00137                         GOTO    RingDetectLoop
+                      00138 ;                       RETURN
+                      00139 ;--------------------------------------------------------------------
+003F                  00140 WaitRingTimeoutInit:
+003F   2062           00141                         CALL    LED_InitWaitRingTimeout
+                      00142 
+  000009C4            00143 _RingTimeout            EQU     D'2500'
+0040   3009           00144                         MOVLW   HIGH    _RingTimeout
+0041   00A9           00145                         MOVWF   RingTimeoutCounterH
+0042   30C4           00146                         MOVLW   LOW     _RingTimeout
+0043   00AA           00147                         MOVWF   RingTimeoutCounterL
+0044                  00148 WaitRingTimeout:
+0044   0064           00149                         CLRWDT
+0045   1D05           00150                         BTFSS   GPIO,_LineState
+0046   2817           00151                         GOTO    RingDetectLow00         ; LV
+                      00152 ; HV
+0047   2068           00153                         CALL    FlashActLED
+                      00154 ; check timeout
+0048   0A29           00155                         INCF    RingTimeoutCounterH,w
+0049   1D03           00156                         BTFSS   STATUS,Z
+004A   284E           00157                         GOTO    WaitRingTimeout01
+004B   0A2A           00158                         INCF    RingTimeoutCounterL,w
+004C   1903           00159                         BTFSC   STATUS,Z
+004D   2853           00160                         GOTO    WaitRingTimeout99
+004E                  00161 WaitRingTimeout01:
+                      00162 ; dec
+004E   03AA           00163                         DECF    RingTimeoutCounterL,f
+004F   0A2A           00164                         INCF    RingTimeoutCounterL,w
+0050   1903           00165                         BTFSC   STATUS,Z
+0051   03A9           00166                         DECF    RingTimeoutCounterH,f
+0052   2844           00167                         GOTO    WaitRingTimeout
+                      00168 ; ring timeout
+0053                  00169 WaitRingTimeout99:
+0053   280F           00170                         GOTO    WaitRingPulseInit
+                      00171 
+MPASM 03.20.02 Released       DISABLK.ASM   7-27-2004  12:53:47         PAGE  5
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0054   2844           00172                         GOTO    WaitRingTimeout
+0055                  00173 WaitRingTimeoutNxt:
+0055   2844           00174                         GOTO    WaitRingTimeout
+                      00175 ;--------------------------------------------------------------------
+0056                  00176 LED_InitWaitFree:
+0056   3002           00177                         MOVLW   D'2'
+0057   00A1           00178                         MOVWF   ActLED_Counter1
+0058   30FE           00179                         MOVLW   D'254'
+0059   00A2           00180                         MOVWF   ActLED_Counter2
+005A   01A3           00181                         CLRF    ActLED_Counter
+005B   0008           00182                         RETURN
+                      00183 ;--------------------------------------------------------------------
+005C                  00184 LED_InitWaitRing:
+005C   3014           00185                         MOVLW   D'20'
+005D   00A1           00186                         MOVWF   ActLED_Counter1
+005E   30FE           00187                         MOVLW   D'254'
+005F   00A2           00188                         MOVWF   ActLED_Counter2
+0060   01A3           00189                         CLRF    ActLED_Counter
+0061   0008           00190                         RETURN
+                      00191 ;--------------------------------------------------------------------
+0062                  00192 LED_InitWaitRingTimeout:
+0062   3064           00193                         MOVLW   D'100'
+0063   00A1           00194                         MOVWF   ActLED_Counter1
+0064   3064           00195                         MOVLW   D'100'
+0065   00A2           00196                         MOVWF   ActLED_Counter2
+0066   01A3           00197                         CLRF    ActLED_Counter
+0067   0008           00198                         RETURN
+                      00199 
+                      00200 ;--------------------------------------------------------------------
+0068                  00201 FlashActLED:
+                      00202 ; flash Act LED
+0068   0A23           00203                         INCF    ActLED_Counter,w
+0069   1D03           00204                         BTFSS   STATUS,Z
+006A   2874           00205                         GOTO    FlashActLED_Nxt
+                      00206 ; reload counter
+006B   0821           00207                         MOVF    ActLED_Counter1,w
+006C   1820           00208                         BTFSC   RAM_GPIO,_ActLED
+006D   0822           00209                         MOVF    ActLED_Counter2,w
+006E   00A3           00210                         MOVWF   ActLED_Counter
+                      00211 ; change LED state
+006F   3001           00212                         MOVLW   (1<<_ActLED)
+0070   06A0           00213                         XORWF   RAM_GPIO,f
+0071   0820           00214                         MOVF    RAM_GPIO,w
+0072   0085           00215                         MOVWF   GPIO
+0073   2875           00216                         GOTO    FlashActLED_Ret
+0074                  00217 FlashActLED_Nxt:
+0074   03A3           00218                         DECF    ActLED_Counter,f
+                      00219 ;                       GOTO    FlashActLED_Ret
+0075                  00220 FlashActLED_Ret:
+0075   0008           00221                         RETURN
+                      00222 ;--------------------------------------------------------------------
+                      00223 ; out: zero flag is set if LOW VOLTAGE (Off-hook or ring pulse or similar)
+0076                  00224 CheckLineState:
+MPASM 03.20.02 Released       DISABLK.ASM   7-27-2004  12:53:47         PAGE  6
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0076   1103           00225                         BCF     STATUS,Z
+0077   1D05           00226                         BTFSS   GPIO,_LineState
+0078   1503           00227                         BSF     STATUS,Z
+0079   0008           00228                         RETURN
+                      00229 
+                      00230 ;--------------------------------------------------------------------
+                      00231 ; 6554 cycles @ 32768 Hz OSC
+                      00232 ; here is about 6666 cycles
+                      00233 ; actual is about 2 sec
+007A                  00234 Delay800ms:
+007A   3021           00235                         MOVLW   D'33'
+007B   00A7           00236                         MOVWF   DelayValueH
+007C                  00237 Delay800ms_01:
+007C   307D           00238                         MOVLW   D'125'
+007D   00A8           00239                         MOVWF   DelayValueL
+007E                  00240 Delay800ms_02:
+007E   0064           00241                         CLRWDT
+007F   0BA8           00242                         DECFSZ  DelayValueL,f
+0080   287E           00243                         GOTO    Delay800ms_02   ; *4 cmd
+                      00244 
+0081   0BA7           00245                         DECFSZ  DelayValueH,f
+0082   287C           00246                         GOTO    Delay800ms_01
+0083   0008           00247                         RETURN
+                      00248                         
+                      00249 ;--------------------------------------------------------------------
+0084                  00250 BlockOff:
+0084   10A0           00251                         BCF     RAM_GPIO,_Block
+0085   2887           00252                         GOTO    BlockOn01
+                      00253 ;--------------------------------------------------------------------
+0086                  00254 BlockOn:
+0086   14A0           00255                         BSF     RAM_GPIO,_Block
+0087                  00256 BlockOn01:
+0087   0820           00257                         MOVF    RAM_GPIO,w
+0088   0085           00258                         MOVWF   GPIO
+0089   0008           00259                         RETURN
+                      00260 ;--------------------------------------------------------------------
+008A                  00261 IntHandle:
+008A   018B           00262                         CLRF    INTCON
+008B   0009           00263                         RETFIE
+                      00264 
+                      00265 ;--------------------------------------------------------------------
+008C                  00266 PowerOnInit:
+                      00267 #if PIC12F629
+                      00268 ; disable interrupts
+008C   018B           00269                         CLRF    INTCON
+                      00270 
+                      00271 ; disable comparator module
+008D   3007           00272                         MOVLW   (1<<CM0)|(1<<CM1)|(1<<CM2)
+008E   0099           00273                         MOVWF   CMCON
+                      00274 
+008F   3000           00275                         MOVLW   0x00
+0090   00A0           00276                         MOVWF   RAM_GPIO
+0091   0085           00277                         MOVWF   GPIO
+MPASM 03.20.02 Released       DISABLK.ASM   7-27-2004  12:53:47         PAGE  7
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00278 
+                      00279 ; Set Bank 1 (80h -ffh)
+0092   1683           00280                         BSF     STATUS,RP0
+                      00281 
+0093   303C           00282                         MOVLW   _Init_GPIO
+0094   0085           00283                         MOVWF   GPIO    ;TRISIO         ; Set data direction for GPIO
+0095   1283           00284                         BCF     STATUS,RP0
+                      00285 ; set interrupt values
+0096   138B           00286                         BCF     INTCON,GIE
+0097   0064           00287                         CLRWDT
+0098   1683           00288                         BSF     STATUS,RP0
+0099   309F           00289                         MOVLW   (1<<NOT_GPPU)|(1<<PSA)|(1<<PS2)|(1<<PS1)|(1<<PS0)|(1<<T0SE)
+009A   0081           00290                         MOVWF   OPTION_REG & 0x7F       ; OPTION_REG
+009B   1283           00291                         BCF     STATUS,RP0
+009C   0008           00292                         RETURN
+                      00293 #endif
+                      00294 
+                      00295 ;--------------------------------------------------------------------
+                      00296                         END
+MPASM 03.20.02 Released       DISABLK.ASM   7-27-2004  12:53:47         PAGE  8
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+ADIE                              00000006
+ADIF                              00000006
+ActLED_Counter                    00000023
+ActLED_Counter1                   00000021
+ActLED_Counter2                   00000022
+BASERAM                           00000020
+BlockOff                          00000084
+BlockOn                           00000086
+BlockOn01                         00000087
+C                                 00000000
+CAL0                              00000002
+CAL1                              00000003
+CAL2                              00000004
+CAL3                              00000005
+CAL4                              00000006
+CAL5                              00000007
+CINV                              00000004
+CIS                               00000003
+CLOCK                             D'32768'
+CM0                               00000000
+CM1                               00000001
+CM2                               00000002
+CMCON                             00000019
+CMIE                              00000003
+CMIF                              00000003
+COUT                              00000006
+CheckLineState                    00000076
+DC                                00000001
+DEBUG                             0
+Delay800ms                        0000007A
+Delay800ms_01                     0000007C
+Delay800ms_02                     0000007E
+DelayValueH                       00000027
+DelayValueL                       00000028
+EEADR                             0000009B
+EECON1                            0000009C
+EECON2                            0000009D
+EEDATA                            0000009A
+EEIE                              00000007
+EEIF                              00000007
+F                                 00000001
+FSR                               00000004
+Flag                              00000024
+FlashActLED                       00000068
+FlashActLED_Nxt                   00000074
+FlashActLED_Ret                   00000075
+GIE                               00000007
+GPIE                              00000003
+GPIF                              00000000
+GPIO                              00000005
+INDF                              00000000
+INTCON                            0000000B
+INTE                              00000004
+MPASM 03.20.02 Released       DISABLK.ASM   7-27-2004  12:53:47         PAGE  9
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+INTEDG                            00000006
+INTF                              00000001
+IOC                               00000096
+IOCB                              00000096
+IRP                               00000007
+IntHandle                         0000008A
+LED_InitWaitFree                  00000056
+LED_InitWaitRing                  0000005C
+LED_InitWaitRingTimeout           00000062
+MainCycle                         00000006
+NOT_BOD                           00000000
+NOT_GPPU                          00000007
+NOT_PD                            00000003
+NOT_POR                           00000001
+NOT_T1SYNC                        00000002
+NOT_TO                            00000004
+OPTION_REG                        00000081
+OSCCAL                            00000090
+PCL                               00000002
+PCLATH                            0000000A
+PCON                              0000008E
+PEIE                              00000006
+PIC12F629                         1
+PIE1                              0000008C
+PIR1                              0000000C
+PS0                               00000000
+PS1                               00000001
+PS2                               00000002
+PSA                               00000003
+PowerOnInit                       0000008C
+RAM_GPIO                          00000020
+RD                                00000000
+RP0                               00000005
+RP1                               00000006
+RingDetect                        00000016
+RingDetectFin                     0000003E
+RingDetectHigh01                  0000002A
+RingDetectHigh99                  00000034
+RingDetectLoop                    00000016
+RingDetectLow00                   00000017
+RingDetectLow01                   00000018
+RingDetectLow99                   00000028
+RingDetectLowFin                  00000029
+RingHighCounter                   00000026
+RingLowCounter                    00000025
+RingTimeoutCounterH               00000029
+RingTimeoutCounterL               0000002A
+STATUS                            00000003
+Start                             00000005
+T0CS                              00000005
+T0IE                              00000005
+T0IF                              00000002
+T0SE                              00000004
+MPASM 03.20.02 Released       DISABLK.ASM   7-27-2004  12:53:47         PAGE 10
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+T1CKPS0                           00000004
+T1CKPS1                           00000005
+T1CON                             00000010
+T1IE                              00000000
+T1IF                              00000000
+T1OSCEN                           00000003
+TMR0                              00000001
+TMR1CS                            00000001
+TMR1GE                            00000006
+TMR1H                             0000000F
+TMR1IE                            00000000
+TMR1IF                            00000000
+TMR1L                             0000000E
+TMR1ON                            00000000
+TRISIO                            00000085
+VR0                               00000000
+VR1                               00000001
+VR2                               00000002
+VR3                               00000003
+VRCON                             00000099
+VREN                              00000007
+VRR                               00000005
+W                                 00000000
+WPU                               00000095
+WR                                00000001
+WREN                              00000002
+WRERR                             00000003
+WaitForLineFree                   00000009
+WaitForLineFreeInit               00000008
+WaitRingPulse                     00000010
+WaitRingPulseInit                 0000000F
+WaitRingTimeout                   00000044
+WaitRingTimeout01                 0000004E
+WaitRingTimeout99                 00000053
+WaitRingTimeoutInit               0000003F
+WaitRingTimeoutNxt                00000055
+Z                                 00000002
+_ActLED                           00000000
+_BODEN_OFF                        00003FBF
+_BODEN_ON                         00003FFF
+_Block                            00000001
+_CPD_OFF                          00003FFF
+_CPD_ON                           00003EFF
+_CP_OFF                           00003FFF
+_CP_ON                            00003F7F
+_EC_OSC                           00003FFB
+_EXTRC_OSC_CLKOUT                 00003FFF
+_EXTRC_OSC_NOCLKOUT               00003FFE
+_GP3                              00000003
+_GP4                              00000004
+_GP5                              00000005
+_HS_OSC                           00003FFA
+_INTRC_OSC_CLKOUT                 00003FFD
+MPASM 03.20.02 Released       DISABLK.ASM   7-27-2004  12:53:47         PAGE 11
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+_INTRC_OSC_NOCLKOUT               00003FFC
+_Init_GPIO                        0000003C
+_LP_OSC                           00003FF8
+_LineState                        00000002
+_MCLRE_OFF                        00003FDF
+_MCLRE_ON                         00003FFF
+_Max                              00000016
+_Min                              00000009
+_PWRTE_OFF                        00003FFF
+_PWRTE_ON                         00003FEF
+_RingDetected                     00000000
+_RingTimeout                      000009C4
+_WDT_OFF                          00003FF7
+_WDT_ON                           00003FFF
+_XT_OSC                           00003FF9
+__12F629                          00000001
+temp                              0000002B
+
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+0000 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0040 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0080 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXX--- ---------------- ----------------
+2000 : -------X-------- ---------------- ---------------- ----------------
+
+All other memory blocks unused.
+
+Program Memory Words Used:   157
+Program Memory Words Free:   867
+
+
+Errors   :     0
+Warnings :     0 reported,     0 suppressed
+Messages :     0 reported,     0 suppressed
+
+

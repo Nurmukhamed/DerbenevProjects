@@ -1,0 +1,365 @@
+#define BUTTON_PORT	PORTA
+#define	_Button0	_ModeButton
+#define	_Button1	_SettingButton
+
+;--------------------------------------------------------------------
+; Constants:
+_JitterSuppressCount	SET	0x0008	; prevent false detection
+_LongPressCount		SET	D'300'
+
+; States:
+_Wait			EQU	0x00
+_JitterSuppress_P	EQU	0x01
+_Pressed		EQU	0x02
+_JitterSuppress_R	EQU	0x03
+_Released		EQU	0x04
+
+;--------------------------------------------------------------------
+InitModeButton:
+InitButton0:
+			MOVLW	_Wait
+			MOVWF	Button0_Stage
+			CLRF	Button0_CounterH
+			CLRF	Button0_CounterL
+			RETURN
+
+;--------------------------------------------------------------------
+CheckModeButton:
+CheckButton0:
+		MOVLW	Button0_Stage
+		CALL	Preprocess
+		MOVLW	1<<_Button0
+		MOVWF	ButtonMask
+
+		CALL	CheckButton
+
+		MOVLW	Button0_Stage
+		GOTO	Postprocess
+
+;--------------------------------------------------------------------
+InitSettingButton:
+InitButton1:
+			MOVLW	_Wait
+			MOVWF	Button1_Stage
+			CLRF	Button1_CounterH
+			CLRF	Button1_CounterL
+			RETURN
+
+;--------------------------------------------------------------------
+CheckSettingButton:
+CheckButton1:
+		MOVLW	Button1_Stage
+		CALL	Preprocess
+		MOVLW	1<<_Button1
+		MOVWF	ButtonMask
+
+		CALL	CheckButton
+
+		MOVLW	Button1_Stage
+		GOTO	Postprocess
+
+;--------------------------------------------------------------------
+ClearButton0_Counter:
+			CLRF	Button0_CounterH
+			CLRF	Button0_CounterL
+			RETURN
+
+;--------------------------------------------------------------------
+ClearButton1_Counter:
+			CLRF	Button1_CounterH
+			CLRF	Button1_CounterL
+			RETURN
+
+;--------------------------------------------------------------------
+; copy RAM locations of the specified  button to work area
+Preprocess:
+		MOVWF	FSR	; got start address
+		MOVF	INDF,w
+		MOVWF	ButtonStage
+		INCF	FSR,f
+		MOVF	INDF,w
+		MOVWF	ButtonCounterH
+		INCF	FSR,f
+		MOVF	INDF,w
+		MOVWF	ButtonCounterL
+		RETURN
+
+;--------------------------------------------------------------------
+; copy work area to RAM locations of the specified button
+Postprocess:
+		MOVWF	FSR	; got destination address
+		MOVF	ButtonStage,w
+		MOVWF	INDF
+		INCF	FSR,f
+		MOVF	ButtonCounterH,w
+		MOVWF	INDF
+		INCF	FSR,f
+		MOVF	ButtonCounterL,w
+		MOVWF	INDF
+		RETURN
+
+;--------------------------------------------------------------------
+CheckButton:
+		CALL	GetStage
+		SUBLW	_Wait
+		BTFSC	STATUS,Z
+		GOTO	Wait
+
+		CALL	GetStage
+		SUBLW	_JitterSuppress_P
+		BTFSC	STATUS,Z
+		GOTO	JitterSuppress_P
+
+		CALL	GetStage
+		SUBLW	_Pressed
+		BTFSC	STATUS,Z
+		GOTO	Pressed
+
+		CALL	GetStage
+		SUBLW	_JitterSuppress_R
+		BTFSC	STATUS,Z
+		GOTO	JitterSuppress_R
+
+		CALL	GetStage
+		SUBLW	_Released
+		BTFSC	STATUS,Z
+		GOTO	Released
+
+; this should not normally happen
+#if 1
+		MOVLW	_ButtonProcError
+		GOTO	CriticalError
+#else
+		MOVLW	_Wait
+		CALL	SetStage
+		GOTO	Wait
+#endif
+;--------------------------------------------------------------------
+GetStage:
+		MOVF	ButtonStage,w
+		ANDLW	0x0F
+		RETURN
+;--------------------------------------------------------------------
+SetStage:
+		BCF	ButtonStage,0
+		BCF	ButtonStage,1
+		BCF	ButtonStage,2
+		BCF	ButtonStage,3
+		ANDLW	0x0F
+		IORWF	ButtonStage,f
+		RETURN
+;--------------------------------------------------------------------
+Wait:
+; initialize status flags
+		BCF	ButtonFlags,_ButtonPressed
+		BCF	ButtonFlags,_ButtonCurrentlyPressed
+		BCF	ButtonFlags,_ButtonReleased
+		BCF	ButtonFlags,_ButtonTimeout
+
+		CALL	HW_ButtonCheck
+		ANDWF	ButtonMask,w
+		BTFSC	STATUS,Z
+		GOTO	WaitRet		; not pressed
+; pressed
+		CALL	ClearButtonCount
+		MOVLW	_JitterSuppress_P
+		CALL	SetStage
+WaitRet:
+		RETURN
+
+;--------------------------------------------------------------------
+JitterSuppress_P:
+		CALL	HW_ButtonCheck
+		ANDWF	ButtonMask,w
+		BTFSC	STATUS,Z
+		GOTO	JitterSuppress_P01		; not pressed
+; pressed
+		CALL	IncButtonCount
+		CALL	JitterSuppressCheck
+		BTFSS	STATUS,Z
+		GOTO	JitterSuppress_P_Ret		; Count did not reach its limit
+; 
+		CALL	ClearButtonCount
+; change state
+		MOVLW	_Pressed
+		CALL	SetStage
+		GOTO	JitterSuppress_P_Ret
+
+JitterSuppress_P01:
+		BTFSS	ButtonFlags,_ButtonReleased
+		GOTO	JitterSuppress_P01a
+; return to 'Released' state
+		MOVLW	_Released
+		CALL	SetStage
+		GOTO	JitterSuppress_P_Ret
+JitterSuppress_P01a:
+; return to wait state
+		MOVLW	_Wait
+		CALL	SetStage
+
+JitterSuppress_P_Ret:
+		RETURN
+
+;--------------------------------------------------------------------
+; Check if ButtonCount>_JitterSuppressCount
+JitterSuppressCheck:
+; Compare higher bytes
+		MOVLW	HIGH _JitterSuppressCount	;
+		SUBWF	ButtonCounterH,w		;
+		BTFSS	STATUS,Z
+		GOTO	Jitter_notz
+; Compare lower bytes
+		MOVLW	LOW _JitterSuppressCount	;
+		SUBWF	ButtonCounterL,w		;
+Jitter_notz:
+		BTFSS	STATUS,C		;
+		GOTO	Jitter_Exit
+; If ButtonCount>_JitterSuppressCount then we're here
+		ANDLW	0
+		RETURN			; Timeout has been reached
+Jitter_Exit:
+		MOVLW	1
+		IORLW	0			; Timeout hasn't been reached
+		RETURN
+
+;--------------------------------------------------------------------
+; Check if ButtonCount>_LongPressCount
+LongPressCheck:
+; Compare higher bytes
+		MOVLW	HIGH _LongPressCount	;
+		SUBWF	ButtonCounterH,w	;
+		BTFSS	STATUS,Z
+		GOTO	Check_notz
+; Compare lower bytes
+		MOVLW	LOW _LongPressCount	;
+		SUBWF	ButtonCounterL,w	;
+Check_notz:
+		BTFSS	STATUS,C		;
+		GOTO	Check_Exit
+; If ButtonCount>_LongPressCount then we're here
+		ANDLW	0
+		RETURN			; Timeout has been reached
+Check_Exit:
+		MOVLW	1
+		IORLW	0			; Timeout hasn't been reached
+		RETURN
+
+;--------------------------------------------------------------------
+Pressed:
+; update status flags
+		BSF	ButtonFlags,_ButtonPressed
+		BSF	ButtonFlags,_ButtonCurrentlyPressed
+		BCF	ButtonFlags,_ButtonReleased
+
+		CALL	HW_ButtonCheck
+		ANDWF	ButtonMask,w
+		BTFSC	STATUS,Z
+		GOTO	Pressed01		; not pressed
+; pressed
+		CALL	IncButtonCount
+		CALL	LongPressCheck
+		BTFSS	STATUS,Z
+		GOTO	PressedRet		; Count did not reach its limit
+
+		BSF	ButtonFlags,_ButtonTimeout
+		CALL	ClearButtonCount
+		GOTO	PressedRet
+Pressed01:
+; change state
+		MOVLW	_JitterSuppress_R
+		CALL	SetStage
+		CALL	ClearButtonCount
+		GOTO	PressedRet
+PressedRet:
+		RETURN
+
+;--------------------------------------------------------------------
+JitterSuppress_R:
+		CALL	HW_ButtonCheck
+		ANDWF	ButtonMask,w
+		BTFSC	STATUS,Z
+		GOTO	JitterSuppress_R01		; not pressed
+; pressed
+; change state
+		MOVLW	_Pressed
+		CALL	SetStage
+		CALL	ClearButtonCount
+		GOTO	JitterSuppress_R_Ret
+JitterSuppress_R01:
+		CALL	IncButtonCount
+		CALL	JitterSuppressCheck
+		BTFSS	STATUS,Z
+		GOTO	JitterSuppress_R_Ret	; Count did not reach its limit
+; change state
+		MOVLW	_Released
+		CALL	SetStage
+		CALL	ClearButtonCount
+;		GOTO	JitterSuppress_R_Ret
+JitterSuppress_R_Ret:
+		RETURN
+
+;--------------------------------------------------------------------
+Released:
+; update status flags
+		BCF	ButtonFlags,_ButtonCurrentlyPressed
+		BSF	ButtonFlags,_ButtonReleased
+		BCF	ButtonFlags,_ButtonTimeout
+
+		CALL	HW_ButtonCheck
+		ANDWF	ButtonMask,w
+		BTFSC	STATUS,Z
+		GOTO	ReleasedRet		; not pressed
+; pressed
+; change state
+		MOVLW	_JitterSuppress_P
+		CALL	SetStage
+		CALL	ClearButtonCount
+ReleasedRet:
+		RETURN
+
+;--------------------------------------------------------------------
+ClearButtonCount:
+		CLRF	ButtonCounterL
+		CLRF	ButtonCounterH
+		RETURN
+
+;--------------------------------------------------------------------
+IncButtonCount:
+		INCFSZ	ButtonCounterL,f
+		GOTO	IncButtonCountRet
+		INCF	ButtonCounterH,f
+IncButtonCountRet:
+		RETURN
+
+;--------------------------------------------------------------------
+HW_ButtonCheck:
+; out: corresponding bit is set if button pressed
+;CheckButtons:
+#if 0
+	MOVLW	0x00
+	RETURN
+; turn LEDs off
+	MOVLW	0xFF
+	MOVWF	PORTB
+; reprogram port to input
+	BSF	STATUS,RP0
+	MOVLW	(1<<_Button0)|(1<<_Button1)
+	IORWF	PORTA,f
+	BCF	STATUS,RP0
+; check buttons
+			MOVF	BUTTON_PORT,w
+			ANDLW	(1<<_Button0)|(1<<_Button1)
+			XORLW	(1<<_Button0)|(1<<_Button1)
+			MOVWF	ButtonState
+; restore button port state (to output)
+	BSF	STATUS,RP0
+	MOVLW	((1<<_Button0)|(1<<_Button1))^0xFF
+	ANDWF	PORTA,f
+	BCF	STATUS,RP0
+; restore PORTB
+	MOVF	RAMportB,w
+	MOVWF	PORTB
+#endif
+		MOVF	ButtonState,w
+			RETURN
+

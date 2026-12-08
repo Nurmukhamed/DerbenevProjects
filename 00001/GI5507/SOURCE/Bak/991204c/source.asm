@@ -1,0 +1,5227 @@
+; Date: 1999-Dec-04 Rev.C
+
+; CPU registers
+; SPL	equ	0FFh
+; SPH	equ	0FEh
+; IMR	equ	0FBh	; interrupt mask register
+; IRQ	equ	0FAh
+; IPR	equ	0F9h	; interrupt priority register
+; P01M	equ	0F8h	; Port 0-1 Mode Register
+; P3M	equ	0F7h	; Port 3 Mode Register
+; P2M	equ	0F6h	; Port 2 Mode Register
+; PRE0	equ	0F5h	; T0 Prescaler
+; T0	equ	0F4h	; Time/Counter0
+; PRE1	equ	0F3h	; T1 Prescaler
+; T1	equ	0F2h	; T1
+; TMR	equ	0F1h	; Timer Mode
+; P3	equ	003h	; Port 3
+
+	ORG	0000h
+	DW	L157E	; IRQ0	; IR Detector
+	DW	L1279	; IRQ1	; P33 (pin 30) encoded data
+	DW	L111C	; IRQ2	; P31 (pin 39) points to RET
+	DW	L111C	; IRQ3  ; P30 (pin 5) points to RET
+	DW	L159F	; IRQ4	; T0
+	DW	L1290	; IRQ5	; T1
+
+; START OF THE PROGRAM
+L000C:  1  8F       DI 
+ 000D  2  B0 00    CLR  R00 
+ 000F  3  E6 F8 D7 LD   P01M,#D7 
+ 0012  3  E6 F6 35 LD   P2M,#35 
+ 0015  3  E6 F7 01 LD   P3M,#01 
+T0018: 3  E6 FF F0 LD   SPL,#F0 
+ 001B  3  E6 FE FF LD   SPH,#FF 
+ 001E  3  E6 F9 09 LD   IPR,#09 
+ 0021  2  B0 FB    CLR  IMR 	; disable interrupts
+ 0023  1  9F       EI 
+ 0024  1  8F       DI 
+ 0025  3  46 FB 20 OR   IMR,#20 ; enable IRQ5
+ 0028  2  31 00    SRP  #00 ; select registers 00..0F
+ 002A  2  EC 80    LD   r0E,#80 
+ 002C  2  FC 00    LD   r0F,#00 
+ 002E  2  8C 10    LD   r08,#10 
+ 0030  2  92 8E    LDE  @rr0E,r08 ; ok
+ 0032  2  5C 10    LD   r05,#10 
+
+L0034:  2  B1 E5    CLR  @RE5 	; 
+ 0036  1  5E       INC  r05 
+ 0037  2  DB FB    JR  PL,FB  ; L0034  repeated from 10h till 80h in r05
+
+ 0039  2  31 20    SRP  #20 ; select registers 20..2F
+ 003B  2  B0 03    CLR  P3 
+ 003D  3  46 39 01 OR   R39,#01 
+ 0040  2  5C DD    LD   r05,#DD ; '-','-' for LED ?
+ 0042  3  D6 17 3B CALL L173B 
+
+0045  3  46 33 08 OR   R33,#08 
+0048  3  E6 56 14 LD   R56,#14 
+004B  3  E6 57 D6 LD   R57,#D6 
+004E  3  E6 1C 19 LD   R1C,#19 
+0051  3  E6 1D 9B LD   R1D,#9B 
+0054  3  E6 FA 20 LD   IRQ,#20 ; set IRQ5
+0057  3  D6 1F 79 CALL L1F79 ; sets R58=#29 if R66.1=0, otherwise R58=#31
+005A  3  46 58 80 OR   R58,#80 
+005D  2  0C 40    LD   r00,#40 
+005F  2  1C 0F    LD   r01,#0F 
+0061  2  82 20    LDE  r02,@rr00 ; get (400F)
+0063  2  29 65    LD  R65,r02 
+0065  2  B0 66    CLR  R66 
+0067  2  1C 57    LD   r01,#57 
+0069  2  82 20    LDE  r02,@rr00 ; get (4057)
+006B  3  76 E2 80 TM   RE2,#80 
+006E  2  6B 03    JR  Z,03  ; L0073 
+0070  3  46 66 10 OR   R66,#10 
+L0073:  2  08 02    LD  r00,R02 
+0075  3  76 E0 20 TM   RE0,#20 
+0078  2  6B 03    JR  Z,03  ; L007D 
+007A  3  46 66 02 OR   R66,#02 
+L007D:  3  56 E0 05 AND  RE0,#05 
+0080  3  A6 E0 00 CP  RE0,#00 
+0083  2  EB 03    JR  NZ,03  ; L0088 
+0085  3  46 66 08 OR   R66,#08 
+L0088:  3  A6 E0 01 CP  RE0,#01 
+008B  2  EB 03    JR  NZ,03  ; L0090 
+008D  3  46 66 01 OR   R66,#01 
+L0090:  3  A6 E0 04 CP  RE0,#04 
+0093  2  EB 03    JR  NZ,03  ; L0098 
+0095  3  46 66 04 OR   R66,#04 
+L0098:  3  A6 E0 05 CP  RE0,#05 
+009B  2  EB 11    JR  NZ,11  ; L00AE 
+009D  3  E6 02 FF LD   R02,#FF 
+00A0  3  E6 F8 9E LD   P01M,#9E 
+00A3  3  E6 F6 00 LD   P2M,#00 
+00A6  3  E6 F7 00 LD   P3M,#00 
+00A9  3  E6 F1 00 LD   TMR,#00 
+00AC  1  FF       NOP 
+00AD  1  6F       STOP ; halt the CPU until reset
+L00AE:  3  E6 F6 10 LD   P2M,#10 
+00B1  3  76 65 02 TM   R65,#02 
+00B4  2  EB 08    JR  NZ,08  ; L00BE 
+00B6  3  D6 1B 29 CALL L1B29 
+00B9  3  E6 3B 03 LD   R3B,#03 
+00BC  2  8B 0C    JR  0C  ; L00CA 
+
+L00BE:  3  D6 1F 2A CALL L1F2A 
+00C1  3  E6 3D 99 LD   R3D,#99 
+00C4  3  D6 1F 06 CALL L1F06 
+00C7  3  D6 1F B4 CALL L1FB4 
+L00CA:  3  E6 16 E1 LD   R16,#E1 
+00CD  2  0C 81    LD   r00,#81 
+00CF  2  09 5C    LD  R5C,r00 
+00D1  2  09 5D    LD  R5D,r00 
+00D3  2  09 5E    LD  R5E,r00 
+00D5  1  9F       EI 
+00D6  3  D6 07 69 CALL L0769 
+r00D9:  3  E6 60 5B LD   R60,#5B 
+r00DC:  3  A6 60 60 CP  R60,#60 
+00DF  2  FB F8    JR  UGE,F8  ; r00D9 
+00E1  3  77 60 80 TM   @R60,#80 
+00E4  2  EB 0F    JR  NZ,0F  ; r00F5
+00E6  3  E5 60 EB LD  REB,@R60 ;
+00E9  2  A8 60    LD  r0A,R60 
+00EB  3  26 EA 56 SUB  REA,#56 
+00EE  2  90 EB    RL  REB 
+00F0  3  D6 10 FC CALL L10FC 	; lookup in: r0A, r0B
+00F3  3  D4 EC    CALL @rrEC 	; 
+r00F5:   20 60 	  INC  R60
+00F7     D6 15 E5 CALL L15E5
+00FA     8B E0	  JR   r00DC
+
+00FC     D6 15 E5 CALL L15E5
+00FF     E6 5E 81 LD   R5E,#81
+0102     B0 E8    CLR  RE8
+0104     B0 E9    CLR  RE9
+0106     76 35 80 TM   R35,#80
+0109     6B 03    JR   Z,L010E
+010B     46 E8 01 OR   RE8,#01
+L010E:  3  56 35 7F AND  R35,#7F 
+T0111:  2  CC 40    LD   r0C,#40 
+0113  2  DC 5C    LD   r0D,#5C 
+0115  2  82 4C    LDE  r04,@rr0C 
+0117  2  F0 E4    SWAP RE4 
+0119  2  58 E4    LD  r05,RE4 
+011B  2  D0 E5    SRA  RE5 
+011D  2  D0 E5    SRA  RE5 
+011F  2  B2 54    XOR  r05,r04 
+0121  3  56 E5 03 AND  RE5,#03 
+0124  3  06 E5 47 ADD E5,#47 
+0127  2  E3 45    LD   r04,@r05 
+0129  3  B4 4B E4 XOR  RE4,R4B 
+012C  3  76 E4 04 TM   RE4,#04 
+012F  2  6B 06    JR  Z,06  ; L0137 
+0131  3  46 E9 01 OR   RE9,#01 
+0134  3  46 35 80 OR   R35,#80 
+L0137:  2  B2 89    XOR  r08,r09 
+0139  2  EB 0F    JR  NZ,0F  ; L014A 
+013B  3  76 35 40 TM   R35,#40 
+013E  2  6B 03    JR  Z,03  ; L0143 
+0140  3  46 E8 01 OR   RE8,#01 
+L0143:  2  B2 89    XOR  r08,r09 
+0145  2  6B 03    JR  Z,03  ; L014A 
+0147  3  B6 35 40 XOR  R35,#40 
+L014A:  2  8C 20    LD   r08,#20 
+014C  2  7C 07    LD   r07,#07 
+014E  2  9C 45    LD   r09,#45 
+L0150:  2  E3 A9    LD   r0A,@r09 
+0152  2  F3 8A    LD  @r08,r0A 
+0154  1  8E       INC  r08 
+0155  1  9E       INC  r09 
+0156  2  7A F8    DJNZ  r07,relF8  ; L0150 
+0158  3  56 E1 1F AND  RE1,#1F 
+015B  2  90 E1    RL  RE1 
+015D  2  AC 04    LD   r0A,#04 
+015F  2  B8 E1    LD  r0B,RE1 
+0161  3  D6 10 FC CALL L10FC  ; lookup
+0164  2  30 EC    JP  @rrEC 
+
+; INDEXED ADDRESSING
+L0166:  3  56 36 FA AND  R36,#FA 
+0169  3  56 39 3F AND  R39,#3F 
+016C  3  56 1B 8B AND  R1B,#8B 
+016F  3  46 1B 80 OR   R1B,#80 
+0172  3  D6 05 5A CALL L055A 
+0175  3  76 5F 80 TM   R5F,#80 
+0178  2  6B 3C    JR  Z,3C  ; L01B6 
+017A  3  76 33 10 TM   R33,#10 
+017D  2  6B 08    JR  Z,08  ; L0187 
+017F  3  D6 02 83 CALL L0283 
+0182  2  5C DC    LD   r05,#DC 
+0184  3  8D 17 3B JP  L173B 
+
+L0187:  2  A0 E2    INCW RE2 
+0189  2  EB 04    JR  NZ,04  ; L018F 
+018B  3  46 1B 40 OR   R1B,#40 
+018E  1  AF       RET 
+
+L018F:  2  A0 E2    INCW RE2 
+0191  2  EB 04    JR  NZ,04  ; L0197 
+0193  3  46 1B 20 OR   R1B,#20 
+0196  1  AF       RET 
+
+L0197:  2  A0 E2    INCW RE2 
+0199  2  EB 04    JR  NZ,04  ; L019F 
+019B  3  46 1B 04 OR   R1B,#04 
+019E  1  AF       RET 
+
+L019F:  2  80 E2    DECW rrE2 
+01A1  2  80 E2    DECW rrE2 
+01A3  2  80 E2    DECW rrE2 
+01A5  3  D6 05 A5 CALL L05A5 
+01A8  2  EB 4E    JR  NZ,4E  ; L01F8 
+01AA  1  AF       RET 
+
+; INDEXED ADDRESSING
+L01AB:  3  D6 05 75 CALL L0575 
+01AE  2  EB 48    JR  NZ,48  ; L01F8 
+01B0  3  56 1B 7F AND  R1B,#7F 
+01B3  3  76 5F 80 TM   R5F,#80 
+L01B6:  3  6D 02 F1 JP  Z,L02F1 
+01B9  3  76 33 10 TM   R33,#10 
+01BC  3  ED 02 83 JP  NZ,L0283 
+01BF  3  D6 05 A5 CALL L05A5 
+01C2  3  76 1B 40 TM   R1B,#40 
+01C5  2  6B 12    JR  Z,12  ; L01D9 
+01C7  3  56 E2 F0 AND  RE2,#F0 
+01CA  2  EB 2C    JR  NZ,2C  ; L01F8 
+01CC  3  56 E4 0F AND  RE4,#0F 
+01CF  2  EB 27    JR  NZ,27  ; L01F8 
+01D1  2  42 55    OR   r05,r05 
+01D3  2  EB 23    JR  NZ,23  ; L01F8 
+01D5  3  46 1B 10 OR   R1B,#10 
+01D8  1  AF       RET 
+
+L01D9:  3  76 1B 04 TM   R1B,#04 
+01DC  2  EB 1D    JR  NZ,1D  ; L01FB 
+01DE  3  76 E4 F0 TM   RE4,#F0 
+01E1  2  EB 15    JR  NZ,15  ; L01F8 
+01E3  2  42 45    OR   r04,r05 
+01E5  2  F0 E5    SWAP RE5 
+01E7  2  42 45    OR   r04,r05 
+01E9  3  76 E4 0F TM   RE4,#0F 
+01EC  2  6B 0E    JR  Z,0E  ; L01FC 
+01EE  3  76 1B 20 TM   R1B,#20 
+01F1  2  EB 05    JR  NZ,05  ; L01F8 
+01F3  2  5C 08    LD   r05,#08 
+01F5  3  D6 1B 15 CALL L1B15 
+L01F8:  3  46 36 04 OR   R36,#04 
+L01FB:  1  AF       RET 
+
+L01FC:  3  76 1B 60 TM   R1B,#60 
+01FF  2  EB FA    JR  NZ,FA  ; L01FB 
+0201  3  D6 05 C4 CALL L05C4 
+L0204:  2  82 BC    LDE  r0B,@rr0C 
+0206  2  92 BE    LDE  @rr0E,r0B ;
+0208  1  DE       INC  r0D 
+0209  1  FE       INC  r0F 
+020A  2  AA F8    DJNZ  r0A,relF8  ; L0204 
+020C  1  AF       RET 
+
+; ???
+020D  3  D6 05 75 CALL L0575 
+0210  2  EB E6    JR  NZ,E6  ; L01F8 
+0212  3  76 5F 80 TM   R5F,#80 
+0215  2  6B 9F    JR  Z,9F  ; L01B6 
+0217  3  46 36 01 OR   R36,#01 
+021A  3  76 33 10 TM   R33,#10 
+021D  2  6B 0B    JR  Z,0B  ; L022A 
+021F  2  42 22    OR   r02,r02 
+0221  2  6B D5    JR  Z,D5  ; L01F8 
+0223  3  A6 E2 FF CP  RE2,#FF 
+0226  2  6B D0    JR  Z,D0  ; L01F8 
+0228  2  8B 59    JR  59  ; L0283 
+
+L022A:  3  D6 1B 4B CALL L1B4B 
+022D  2  EB 05    JR  NZ,05  ; L0234 
+022F  2  42 22    OR   r02,r02 
+0231  2  EB C5    JR  NZ,C5  ; L01F8 
+0233  1  AF       RET 
+
+L0234:  2  42 22    OR   r02,r02 
+0236  2  EB 2D    JR  NZ,2D  ; L0265 
+0238  3  A6 E3 FF CP  RE3,#FF 
+023B  2  6B 07    JR  Z,07  ; L0244 
+023D  3  76 1B 10 TM   R1B,#10 
+0240  2  EB B6    JR  NZ,B6  ; L01F8 
+0242  2  8B B7    JR  B7  ; L01FB 
+
+L0244:  3  76 1B 04 TM   R1B,#04 
+0247  2  6B 09    JR  Z,09  ; L0252 
+0249  3  76 65 01 TM   R65,#01 
+024C  2  EB 0D    JR  NZ,0D  ; L025B 
+024E  3  46 36 04 OR   R36,#04 
+0251  1  AF       RET 
+
+L0252:  3  76 1B 10 TM   R1B,#10 
+0255  2  6B 04    JR  Z,04  ; L025B 
+0257  3  46 39 40 OR   R39,#40 
+025A  1  AF       RET 
+
+L025B:  3  46 39 80 OR   R39,#80 
+025E  2  DC 27    LD   r0D,#27 
+0260  2  AC 12    LD   r0A,#12 
+0262  3  8D 05 EB JP  L05EB 
+
+L0265:  1  2E       INC  r02 
+0266  2  EB 90    JR  NZ,90  ; L01F8 
+0268  2  6C 40    LD   r06,#40 
+026A  2  7C 0B    LD   r07,#0B 
+026C  2  82 26    LDE  r02,@rr06 
+026E  2  7C 57    LD   r07,#57 
+0270  2  82 86    LDE  r08,@rr06 
+0272  3  76 E8 08 TM   RE8,#08 
+0275  2  EB 0C    JR  NZ,0C  ; L0283 
+0277  2  7C 0C    LD   r07,#0C 
+0279  2  82 86    LDE  r08,@rr06 
+027B  3  56 E3 E3 AND  RE3,#E3 
+027E  3  56 E8 1C AND  RE8,#1C 
+0281  2  42 38    OR   P3,r08 
+L0283:  2  6C 40    LD   r06,#40 
+0285  2  78 E1    LD  r07,RE1 
+0287  3  06 E7 1A ADD E7,#1A 
+028A  2  92 26    LDE  @rr06,r02 ;
+028C  1  7E       INC  r07 
+028D  2  92 36    LDE  @rr06,r03 ;
+028F  1  AF       RET 
+
+; INDEXED ADDRESSING
+L0290:  3  D6 05 5A CALL L055A 
+L0293:  3  ED 01 F8 JP  NZ,L01F8 
+0296  3  76 5F 80 TM   R5F,#80 
+0299  3  6D 02 15 JP  Z,0215 
+029C  3  A6 E8 01 CP  RE8,#01 
+029F  3  1D 01 F8 JP  LT,L01F8 
+02A2  3  46 36 01 OR   R36,#01 
+
+02A5  3  76 33 10 TM   R33,#10 
+02A8  2  6B D9    JR  Z,D9  ; L0283 
+02AA  2  00 E8    DEC RE8 
+02AC  2  EB E5    JR  NZ,E5  ; L0293 
+02AE  2  8B D3    JR  D3  ; L0283 
+02B0  3  76 36 04 TM   R36,#04 
+02B3  2  EB 3C    JR  NZ,3C  ; L02F1 
+02B5  3  76 1B 80 TM   R1B,#80 
+02B8  2  EB 37    JR  NZ,37  ; L02F1 
+02BA  3  A6 3F 02 CP  R3F,#02 
+02BD  2  FB 0A    JR  UGE,0A  ; L02C9 
+02BF  3  D6 1B 4B CALL L1B4B 
+02C2  2  6B 2D    JR  Z,2D  ; L02F1 
+02C4  3  76 33 10 TM   R33,#10 
+02C7  2  EB 28    JR  NZ,28  ; L02F1 
+L02C9:  3  D6 05 5A CALL L055A 
+02CC  2  EB 23    JR  NZ,23  ; L02F1 
+02CE  2  8C 40    LD   r08,#40 
+02D0  2  9C 27    LD   r09,#27 
+02D2  3  D6 05 B7 CALL L05B7 
+02D5  2  A2 26    CP  r02,r06 
+02D7  2  EB 09    JR  NZ,09  ; L02E2 
+02D9  2  9C 28    LD   r09,#28 
+02DB  3  D6 05 B7 CALL L05B7 
+02DE  2  A2 36    CP  P3,r06 
+02E0  2  6B 1C    JR  Z,1C  ; L02FE 
+L02E2:  3  76 1B E0 TM   R1B,#E0 
+02E5  2  EB 0A    JR  NZ,0A  ; L02F1 
+02E7  3  76 36 01 TM   R36,#01 
+02EA  2  EB 05    JR  NZ,05  ; L02F1 
+02EC  2  5C 04    LD   r05,#04 
+02EE  3  D6 1B 15 CALL L1B15 
+L02F1:  3  56 36 FE AND  R36,#FE 
+02F4  3  46 36 04 OR   R36,#04 
+02F7  3  56 39 3F AND  R39,#3F 
+02FA  3  56 1B 9B AND  R1B,#9B 
+02FD  1  AF       RET 
+
+L02FE:  3  76 33 10 TM   R33,#10 
+0301  2  EB 4E    JR  NZ,4E  ; L0351 
+0303  3  76 39 40 TM   R39,#40 
+0306  2  6B 05    JR  Z,05  ; L030D 
+0308  3  D6 06 B5 CALL L06B5 
+030B  2  8B E4    JR  E4  ; L02F1 
+
+L030D:  3  76 1B 10 TM   R1B,#10 
+0310  2  EB DF    JR  NZ,DF  ; L02F1 
+0312  3  76 39 80 TM   R39,#80 
+0315  2  6B 05    JR  Z,05  ; L031C 
+0317  3  D6 08 E1 CALL L08E1 
+031A  2  8B D5    JR  D5  ; L02F1 
+
+L031C:  3  D6 1B 4B CALL L1B4B 
+031F  2  EB 2D    JR  NZ,2D  ; L034E 
+0321  2  AC 0E    LD   r0A,#0E 
+
+0323  2  CC 40    LD   r0C,#40 
+0325  2  DC 11    LD   r0D,#11 
+
+0327  2  EC 40    LD   r0E,#40 
+0329  2  FC 2B    LD   r0F,#2B 
+; compare array @rr0C with @rr0D with increment
+; in: r0A - number of attempts
+032B  3  D6 05 D8 CALL L05D8 
+032E  2  EB C1    JR  NZ,C1  ; L02F1 - arrays are not equal
+0330  3  D6 05 C4 CALL L05C4 
+0333  2  FC 27    LD   r0F,#27 
+0335  2  AC 04    LD   r0A,#04 
+0337  3  D6 05 CF CALL L05CF 
+033A  3  D6 1B 7E CALL L1B7E 
+033D  3  D6 05 E7 CALL L05E7 
+0340  3  D6 03 FD CALL L03FD 
+0343  3  56 39 F7 AND  R39,#F7 
+0346  3  46 36 80 OR   R36,#80 
+0349  3  46 1B 08 OR   R1B,#08 
+L034C:  2  8B A3    JR  A3  ; L02F1 
+
+L034E:  3  46 39 08 OR   R39,#08 
+L0351:  3  D6 04 07 CALL L0407 
+0354  3  D6 05 C4 CALL L05C4 
+; compare @rr0C with @rr0D with increment
+; in: r0A - number of attempts
+0357  3  D6 05 D8 CALL L05D8 
+035A  2  6B 2C    JR  Z,2C  ; L0388 
+; arrays are not equal
+035C  3  46 36 80 OR   R36,#80 
+035F  3  46 1B 08 OR   R1B,#08 
+0362  2  6C 40    LD   r06,#40 
+0364  2  7C 2B    LD   r07,#2B 
+0366  2  82 26    LDE  r02,@rr06 
+0368  1  7E       INC  r07 
+0369  2  82 36    LDE  P3,@rr06 
+036B  2  7C 11    LD   r07,#11 
+036D  3  D6 05 A9 CALL L05A9 
+0370  2  6B 08    JR  Z,08  ; L037A 
+0372  3  D6 1E 7F CALL L1E7F 
+0375  2  FC 2B    LD   r0F,#2B 
+0377  3  D6 05 CF CALL L05CF 
+L037A:  3  D6 05 C4 CALL L05C4 
+037D  3  D6 05 CF CALL L05CF 
+0380  3  76 30 20 TM   R30,#20 
+0383  2  6B 03    JR  Z,03  ; L0388 
+0385  3  D6 1F 06 CALL L1F06 
+L0388:  3  76 33 10 TM   R33,#10 
+038B  2  6B BF    JR  Z,BF  ; L034C 
+038D  3  D6 05 E7 CALL L05E7 
+0390  3  D6 04 00 CALL L0400 
+0393  3  D6 1E 7F CALL L1E7F 
+0396  2  FC 2B    LD   r0F,#2B 
+0398  3  D6 05 CF CALL L05CF 
+039B  3  D6 1B 7E CALL L1B7E 
+039E  3  56 33 E7 AND  R33,#E7 
+03A1  3  E6 61 02 LD   R61,#02 
+03A4  3  D6 04 1D CALL L041D 
+03A7  3  D6 1A DF CALL L1ADF 
+03AA  3  46 39 10 OR   R39,#10 
+L03AD:  3  8D 02 F1 JP  L02F1 
+
+; ???
+03B0  3  D6 05 82 CALL L0582 
+03B3  2  6C 40    LD   r06,#40 
+03B5  2  7C 57    LD   r07,#57 
+03B7  2  82 56    LDE  r05,@rr06 
+03B9  3  76 E5 08 TM   RE5,#08 
+03BC  2  EB 03    JR  NZ,03  ; L03C1 
+03BE  3  56 E3 E3 AND  RE3,#E3 
+L03C1:  2  7C 0C    LD   r07,#0C 
+03C3  2  82 56    LDE  r05,@rr06 
+03C5  2  52 23    AND  r02,P3 
+03C7  2  60 E3    COM  RE3 
+03C9  2  52 53    AND  r05,P3 
+03CB  2  42 25    OR   r02,r05 
+03CD  2  92 26    LDE  @rr06,r02 ;
+L03CF:  2  8B DC    JR  DC  ; L03AD 
+03D1  3  D6 05 82 CALL L0582 
+03D4  3  A6 E2 FF CP  RE2,#FF 
+03D7  2  EB 0E    JR  NZ,0E  ; L03E7 
+03D9  2  A2 23    CP  r02,P3 
+03DB  2  EB 0A    JR  NZ,0A  ; L03E7 
+03DD  3  76 30 20 TM   R30,#20 
+03E0  2  6B 05    JR  Z,05  ; L03E7 
+03E2  3  D6 1F 06 CALL L1F06 
+03E5  2  8B 14    JR  14  ; L03FB 
+
+L03E7:  2  6C 40    LD   r06,#40 
+03E9  2  7C 0B    LD   r07,#0B 
+03EB  2  82 56    LDE  r05,@rr06 
+03ED  2  A2 52    CP  r05,r02 
+03EF  2  EB 0A    JR  NZ,0A  ; L03FB 
+03F1  2  A2 23    CP  r02,P3 
+03F3  2  6B 0E    JR  Z,0E  ; L0403 ???
+03F5  2  6C 40    LD   r06,#40 
+03F7  2  7C 0B    LD   r07,#0B 
+03F9  2  92 36    LDE  @rr06,r03 ;
+L03FB:  2  8B D2    JR  D2  ; L03CF 
+
+L03FD:  2  1C BF    LD   r01,#BF 
+03FF  3  0D JP
+
+; entry point ???
+0400 1C FF
+0402  3  0D JP
+L0403:  1C 14 LD r01,#14 
+0405  2  8B 0A    JR  0A  ; L0411 
+L0407:  2  1C 3C    LD   r01,#3C 
+0409  3  76 36 01 TM   R36,#01 
+040C  2  6B 03    JR  Z,03  ; L0411 
+040E  3  46 E1 03 OR   RE1,#03 
+L0411:  2  60 E1    COM  RE1 
+0413  2  6C 40    LD   r06,#40 
+0415  2  7C 01    LD   r07,#01 
+0417  2  82 06    LDE  r00,@rr06 
+0419  2  52 01    AND  r00,r01 
+041B  2  92 06    LDE  @rr06,r00 ;
+L041D:  2  2C 4F    LD   r02,#4F 
+041F  2  3C 69    LD   P3,#69 
+0421  2  4C 40    LD   r04,#40 
+0423  2  5C AF    LD   r05,#AF 
+0425  2  92 24    LDE  @rr04,r02 ;
+0427  1  5E       INC  r05 
+0428  2  92 34    LDE  @rr04,r03 ;
+L042A:  2  8B CF    JR  CF  ; L03FB 
+
+042C  3  D6 05 82 CALL L0582 
+042F  2  42 33    OR   P3,P3 
+0431  2  EB C8    JR  NZ,C8  ; L03FB 
+0433  2  6C 40    LD   r06,#40 
+0435  2  7C 07    LD   r07,#07 
+0437  2  82 56    LDE  r05,@rr06 
+0439  2  A2 52    CP  r05,r02 
+043B  2  EB BE    JR  NZ,BE  ; L03FB 
+043D  2  5C 02    LD   r05,#02 
+043F  2  8B 1F    JR  1F  ; L0460 
+0441  2  42 23    OR   r02,P3 
+0443  2  EB E5    JR  NZ,E5  ; L042A 
+0445  3  76 36 04 TM   R36,#04 
+0448  2  EB E0    JR  NZ,E0  ; L042A 
+044A  3  76 33 10 TM   R33,#10 
+044D  2  EB DB    JR  NZ,DB  ; L042A 
+044F  3  76 1B 40 TM   R1B,#40 
+0452  2  EB D6    JR  NZ,D6  ; L042A 
+0454  3  D6 05 5A CALL L055A 
+0457  2  EB D1    JR  NZ,D1  ; L042A 
+0459  3  A6 E8 1A CP  RE8,#1A 
+045C  2  EB CC    JR  NZ,CC  ; L042A 
+045E  2  5C 01    LD   r05,#01 
+L0460:  3  D6 1B 15 CALL L1B15 
+0463  2  8B C5    JR  C5  ; L042A 
+
+; ???
+0465  2  9C C0    LD   r09,#C0 
+0467  3  0D 9C 80 JP  9C80 
+046A  3  0D 9C 40 JP  9C40 
+046D  3  0D 9C 00 JP  9C00 
+0470  2  6C 40    LD   r06,#40 
+0472  2  7C 0F    LD   r07,#0F 
+0474  2  82 86    LDE  r08,@rr06 
+0476  2  B2 89    XOR  r08,r09 
+0478  3  76 E8 C0 TM   RE8,#C0 
+047B  2  6B 01    JR  Z,01  ; L047E 
+047D  1  AF       RET 
+
+L047E:  3  D6 05 82 CALL L0582 
+0481  3  A6 E2 F0 CP  RE2,#F0 
+0484  2  6B 10    JR  Z,10  ; L0496 
+0486  2  42 22    OR   r02,r02 
+0488  2  EB 76    JR  NZ,76  ; L0500 
+048A  2  6C 40    LD   r06,#40 
+048C  2  7C 57    LD   r07,#57 
+048E  2  92 36    LDE  @rr06,r03 ;
+0490  3  76 E3 04 TM   RE3,#04 
+0493  3  6D 05 57 JP  Z,L0557 
+L0496:  3  D6 1B 4B CALL L1B4B 
+0499  3  6D 05 57 JP  Z,L0557 
+049C  3  76 39 10 TM   R39,#10 
+049F  2  EB 0F    JR  NZ,0F  ; L04B0 
+04A1  3  D6 1B 42 CALL L1B42 
+04A4  3  76 E5 40 TM   RE5,#40 
+04A7  3  6D 05 57 JP  Z,L0557 
+04AA  3  76 39 08 TM   R39,#08 
+04AD  3  6D 05 57 JP  Z,L0557 
+L04B0:  2  42 22    OR   r02,r02 
+04B2  2  6B 26    JR  Z,26  ; L04DA 
+04B4  2  4C 40    LD   r04,#40 
+04B6  2  5C 58    LD   r05,#58 
+04B8  2  6C 57    LD   r06,#57 
+L04BA:  2  82 74    LDE  r07,@rr04 
+04BC  1  5E       INC  r05 
+04BD  2  42 77    OR   r07,r07 
+04BF  2  6B 02    JR  Z,02  ; L04C3 
+04C1  2  00 E3    DEC RE3 
+L04C3:  2  6A F5    DJNZ  r06,relF5  ; L04BA 
+04C5  2  4C 40    LD   r04,#40 
+04C7  2  5C F6    LD   r05,#F6 
+04C9  2  6C 09    LD   r06,#09 
+L04CB:  2  82 74    LDE  r07,@rr04 
+04CD  1  5E       INC  r05 
+04CE  2  42 77    OR   r07,r07 
+04D0  2  6B 02    JR  Z,02  ; L04D4 
+04D2  2  00 E3    DEC RE3 
+L04D4:  2  6A F5    DJNZ  r06,relF5  ; L04CB 
+04D6  2  42 33    OR   P3,P3 
+04D8  2  EB 7D    JR  NZ,7D  ; L0557 
+L04DA:  3  D6 04 00 CALL L0400 
+04DD  3  76 3A 01 TM   R3A,#01 
+04E0  2  6B 03    JR  Z,03  ; L04E5 
+04E2  3  D6 1F 2A CALL L1F2A 
+L04E5:  3  D6 1E 56 CALL L1E56 
+04E8  3  46 33 08 OR   R33,#08 
+04EB  2  BC 30    LD   r0B,#30 
+04ED  3  D6 23 D0 CALL L23D0 
+04F0  2  6C 40    LD   r06,#40 
+04F2  2  7C 5B    LD   r07,#5B 
+04F4  2  82 06    LDE  r00,@rr06 
+04F6  2  42 00    OR   r00,r00 
+04F8  2  6B 5D    JR  Z,5D  ; L0557 
+04FA  2  7C 0B    LD   r07,#0B 
+04FC  2  92 06    LDE  @rr06,r00 ;
+04FE  2  8B 57    JR  57  ; L0557 
+
+L0500:  3  A6 E2 80 CP  RE2,#80 
+0503  2  7B 13    JR  C,13  ; L0518 
+0505  3  A6 E2 89 CP  RE2,#89 
+0508  2  FB 0E    JR  UGE,0E  ; L0518 
+050A  3  56 E2 7F AND  RE2,#7F 
+050D  2  6C 40    LD   r06,#40 
+050F  2  7C F6    LD   r07,#F6 
+0511  2  02 72    ADD  r07,r02 
+0513  2  92 36    LDE  @rr06,r03 ;
+0515  3  8D 02 F1 JP  L02F1 
+
+L0518:  2  6C 40    LD   r06,#40 
+051A  2  7C 57    LD   r07,#57 
+051C  3  A6 E2 58 CP  RE2,#58 
+051F  2  FB 36    JR  UGE,36  ; L0557 
+0521  2  82 56    LDE  r05,@rr06 
+0523  3  76 E5 01 TM   RE5,#01 
+0526  2  6B 2F    JR  Z,2F  ; L0557 
+0528  2  02 72    ADD  r07,r02 
+052A  2  82 96    LDE  r09,@rr06 
+052C  2  92 36    LDE  @rr06,r03 ;
+052E  2  48 E2    LD  r04,RE2 
+0530  3  26 E4 05 SUB  RE4,#05 
+0533  2  18 3D    LD  r01,R3D 
+0535  3  D6 19 FE CALL L19FE 
+0538  2  A2 14    CP  r01,r04 
+053A  2  EB 1B    JR  NZ,1B  ; L0557 
+053C  2  A2 93    CP  r09,P3 
+053E  2  6B 17    JR  Z,17  ; L0557 
+0540  3  D6 1B 42 CALL L1B42 
+0543  3  76 E5 40 TM   RE5,#40 
+0546  2  EB 0F    JR  NZ,0F  ; L0557 
+0548  2  EC 40    LD   r0E,#40 
+054A  2  FC 57    LD   r0F,#57 
+054C  2  82 DE    LDE  r0D,@rr0E 
+054E  3  76 ED 20 TM   RED,#20 
+0551  3  6D 02 F1 JP  Z,L02F1 
+0554  3  D6 1F 06 CALL L1F06 
+L0557:  3  8D 02 F1 JP  L02F1 
+
+L055A:  2  88 E1    LD  r08,RE1 
+055C  3  06 E1 07 ADD E1,#07 
+055F  2  E0 E8    RR   RE8 
+0561  2  78 3F    LD  r07,R3F 
+0563  2  89 3F    LD  R3F,r08 
+0565  2  22 87    SUB  r08,r07 
+0567  2  20 34    INC  R34 
+0569  3  56 34 1F AND  R34,#1F 
+056C  3  56 E0 1F AND  RE0,#1F 
+056F  3  A4 34 E0 CP  RE0,R34 
+0572  2  09 34    LD  R34,r00 
+0574  1  AF       RET 
+
+L0575:  3  76 36 04 TM   R36,#04 
+0578  2  EB 07    JR  NZ,07  ; L0581 
+057A  3  D6 05 5A CALL L055A 
+057D  2  EB 02    JR  NZ,02  ; L0581 
+057F  2  00 E8    DEC RE8 
+L0581:  1  AF       RET 
+
+L0582:  3  D6 05 5A CALL L055A 
+0585  2  EB 04    JR  NZ,04  ; L058B 
+0587  2  42 88    OR   r08,r08 
+0589  2  6B 0A    JR  Z,0A  ; L0595 
+L058B:  2  29 59    LD  R59,r02 
+058D  2  39 5A    LD  R5A,P3 
+058F  2  50 E7    POP  RE7 
+0591  2  50 E7    POP  RE7 
+0593  2  8B C2    JR  C2  ; L0557 
+
+L0595:  3  A4 E2 59 CP  R59,RE2 
+0598  2  EB F1    JR  NZ,F1  ; L058B 
+059A  3  A4 E3 5A CP  R5A,RE3 
+059D  2  EB EC    JR  NZ,EC  ; L058B 
+059F  3  76 33 10 TM   R33,#10 
+05A2  2  EB E7    JR  NZ,E7  ; L058B 
+05A4  1  AF       RET 
+
+L05A5:  2  6C 40    LD   r06,#40 
+05A7  2  78 E1    LD  r07,RE1 
+L05A9:  2  82 46    LDE  r04,@rr06 
+05AB  2  B2 42    XOR  r04,r02 
+05AD  1  7E       INC  r07 
+05AE  2  82 56    LDE  r05,@rr06 
+05B0  2  B2 53    XOR  r05,P3 
+05B2  2  08 E4    LD  r00,RE4 
+05B4  2  42 05    OR   r00,r05 
+05B6  1  AF       RET 
+
+L05B7:  2  B0 E6    CLR  RE6 
+05B9  2  7C 09    LD   r07,#09 
+L05BB:  2  82 48    LDE  r04,@rr08 
+05BD  1  9E       INC  r09 
+05BE  1  9E       INC  r09 
+05BF  2  B2 64    XOR  r06,r04 
+05C1  2  7A F8    DJNZ  r07,relF8  ; L05BB 
+05C3  1  AF       RET 
+
+L05C4:  2  AC 18    LD   r0A,#18 
+05C6  2  CC 40    LD   r0C,#40 
+05C8  2  DC 07    LD   r0D,#07 
+05CA  2  E8 EC    LD  r0E,REC 
+05CC  2  FC 21    LD   r0F,#21 
+05CE  1  AF       RET 
+
+L05CF:  2  82 BE    LDE  r0B,@rr0E 
+05D1  2  92 BC    LDE  @rr0C,r0B ;
+05D3  1  DE       INC  r0D 
+05D4  1  FE       INC  r0F 
+05D5  2  AA F8    DJNZ  r0A,relF8  ; L05CF 
+05D7  1  AF       RET 
+
+; compare array @rr0C with @rr0D
+; in: r0A - number of attempts
+; out: r0A!=0 if not equal
+;      r0A=0 if equal, zero flag is set
+L05D8:  2  82 BC    LDE  r0B,@rr0C 
+  05DA  2  82 9E    LDE  r09,@rr0E 
+  05DC  2  A2 9B    CP  r09,r0B 
+  05DE  2  EB 04    JR  NZ,04  ; L05E4 
+  05E0  1  DE       INC  r0D 
+  05E1  1  FE       INC  r0F 
+  05E2  2  AA F4    DJNZ  r0A,relF4  ; L05D8 
+L05E4:  2  42 AA    OR   r0A,r0A     ; set zero flag
+  05E6  1  AF       RET 
+
+L05E7:  2  AC C4    LD   r0A,#C4 
+05E9  2  DC 3B    LD   r0D,#3B 
+L05EB:  2  CC 40    LD   r0C,#40 
+05ED  2  EC 00    LD   r0E,#00 
+L05EF:  2  92 EC    LDE  @rr0C,r0E ;
+05F1  1  DE       INC  r0D 
+05F2  2  AA FB    DJNZ  r0A,relFB  ; L05EF 
+05F4  1  AF       RET 
+
+; ???
+05F5  3  76 65 04 TM   R65,#04 
+05F8  2  6B 3D    JR  Z,3D  ; L0637 
+05FA  3  D6 05 82 CALL L0582 
+05FD  3  A6 E2 FF CP  RE2,#FF 
+0600  2  EB 35    JR  NZ,35  ; L0637 
+0602  3  D6 06 38 CALL L0638 
+0605  3  76 65 01 TM   R65,#01 
+0608  2  6B 05    JR  Z,05  ; L060F 
+060A  3  D6 0A E7 CALL L0AE7 
+060D  2  8B 25    JR  25  ; L0634 
+
+L060F:  2  70 E2    PUSH RE2 
+0611  2  70 E3    PUSH RE3 
+0613  3  D6 0B 06 CALL L0B06 
+0616  2  50 E3    POP  RE3 
+0618  2  50 E2    POP  RE2 
+061A  2  6B 1B    JR  Z,1B  ; L0637 
+061C  2  00 EB    DEC REB 
+061E  2  92 3A    LDE  @rr0A,r03 ;
+0620  2  00 EB    DEC REB 
+0622  2  92 2A    LDE  @rr0A,r02 ;
+0624  3  26 EB C9 SUB  REB,#C9 
+0627  3  A6 EB 28 CP  REB,#28 
+062A  2  7B 02    JR  C,02  ; L062E 
+062C  2  B0 EB    CLR  REB 
+L062E:  2  C8 EB    LD  r0C,REB 
+0630  2  BC CA    LD   r0B,#CA 
+0632  2  92 CA    LDE  @rr0A,r0C ;
+L0634:  3  D6 0B 72 CALL L0B72 
+L0637:  1  AF       RET 
+
+L0638:  3  46 E3 C0 OR   RE3,#C0 
+063B  2  70 E3    PUSH RE3 
+063D  2  4C 40    LD   r04,#40 
+063F  2  5C F5    LD   r05,#F5 
+0641  2  82 14    LDE  r01,@rr04 
+0643  3  D6 19 FE CALL L19FE 
+0646  2  38 E1    LD  P3,RE1 
+0648  2  50 E2    POP  RE2 
+064A  3  66 3A 21 TCM  R3A,#21 
+064D  2  EB 03    JR  NZ,03  ; L0652 
+064F  3  46 E3 80 OR   RE3,#80 
+L0652:  1  AF       RET 
+
+; ???
+0653  3  D6 15 E5 CALL L15E5 
+0656  3  66 FE C0 TCM  SPH,#C0 
+0659  2  EB 08    JR  NZ,08  ; L0663 
+065B  3  56 33 7F AND  R33,#7F 
+065E  3  56 39 FB AND  R39,#FB 
+0661  2  8B 28    JR  28  ; L068B 
+
+L0663:  3  76 FE C0 TM   SPH,#C0 
+0666  2  EB 0D    JR  NZ,0D  ; L0675 
+0668  3  76 33 80 TM   R33,#80 
+066B  2  EB 1E    JR  NZ,1E  ; L068B 
+066D  3  46 39 04 OR   R39,#04 
+0670  3  E6 54 18 LD   R54,#18 
+0673  2  8B 10    JR  10  ; L0685 
+
+L0675:  3  76 39 04 TM   R39,#04 
+0678  2  EB 11    JR  NZ,11  ; L068B 
+067A  3  E6 54 1A LD   R54,#1A 
+067D  3  76 FE 80 TM   SPH,#80 
+0680  2  6B 03    JR  Z,03  ; L0685 
+0682  3  E6 54 19 LD   R54,#19 
+L0685:  3  46 33 80 OR   R33,#80 
+0688  3  D6 20 AE CALL L20AE 
+L068B:  2  2C 14    LD   r02,#14 
+068D  2  3C 07    LD   P3,#07 
+L068F:  3  A7 E2 00 CP  @RE2,#00 
+0692  2  6B 1A    JR  Z,1A  ; L06AE 
+0694  2  01 E2    DEC @RE2 
+0696  2  EB 16    JR  NZ,16  ; L06AE 
+0698  2  70 E2    PUSH RE2 
+069A  2  70 E3    PUSH RE3 
+069C  2  AC 01    LD   r0A,#01 
+069E  2  B8 E2    LD  r0B,RE2 
+06A0  3  26 EB 14 SUB  REB,#14 
+06A3  2  90 EB    RL  REB 
+06A5  3  D6 10 FC CALL L10FC  ; lookup
+06A8     D4 EC    CALL @rrEC 
+06AA     50 E3    POP  RE3
+06AC     50 E2    POP RE2
+L06AE:     2E       INC r02
+06AF  2  3A DE    DJNZ  r03,relDE  ; L068F 
+06B1  3  E6 5D 81 LD   R5D,#81 
+06B4  1  AF       RET 
+
+L06B5:  2  6C 40    LD   r06,#40 
+06B7  2  9C 04    LD   r09,#04 
+06B9  2  AC 04    LD   r0A,#04 
+06BB  2  1C 09    LD   r01,#09 
+06BD  2  7C 29    LD   r07,#29 
+06BF  3  D6 08 B7 CALL L08B7 
+06C2  2  EB 5D    JR  NZ,5D  ; L0721 
+06C4  2  7C 2A    LD   r07,#2A 
+06C6  2  82 96    LDE  r09,@rr06 
+06C8  3  56 E9 1F AND  RE9,#1F 
+06CB  3  26 E9 04 SUB  RE9,#04 
+06CE  2  5B 51    JR  MI,51  ; L0721 
+06D0  2  6B 13    JR  Z,13  ; L06E5 
+06D2  3  A6 E9 10 CP  RE9,#10 
+06D5  2  BB 4A    JR  UGT,4A  ; L0721 
+06D7  2  60 E9    COM  RE9 
+06D9  1  9E       INC  r09 
+06DA  2  AC 10    LD   r0A,#10 
+06DC  2  1C 07    LD   r01,#07 
+06DE  2  7C 27    LD   r07,#27 
+06E0  3  D6 08 B7 CALL L08B7 
+06E3  2  EB 3C    JR  NZ,3C  ; L0721 
+L06E5:  2  7C 2A    LD   r07,#2A 
+06E7  2  82 06    LDE  r00,@rr06 
+06E9  3  56 E0 E0 AND  RE0,#E0 
+06EC  3  A6 E0 40 CP  RE0,#40 
+06EF  2  6B 08    JR  Z,08  ; L06F9 
+06F1  3  A6 E0 A0 CP  RE0,#A0 
+06F4  2  6B 03    JR  Z,03  ; L06F9 
+06F6  2  7B 2A    JR  C,2A  ; L0722 
+06F8  1  AF       RET 
+
+L06F9:  2  CC 40    LD   r0C,#40 
+06FB  2  DC CB    LD   r0D,#CB 
+06FD  2  8C 14    LD   r08,#14 
+L06FF:  2  7C 29    LD   r07,#29 
+0701  2  82 96    LDE  r09,@rr06 
+0703  3  56 E9 0F AND  RE9,#0F 
+0706  2  EB 02    JR  NZ,02  ; L070A 
+0708  2  9C 10    LD   r09,#10 
+L070A:  2  82 2C    LDE  r02,@rr0C 
+070C  1  DE       INC  r0D 
+070D  2  82 3C    LDE  P3,@rr0C 
+070F  1  DE       INC  r0D 
+0710  2  48 E2    LD  r04,RE2 
+0712  2  42 43    OR   r04,P3 
+0714  2  6B 09    JR  Z,09  ; L071F 
+0716  2  1C 2B    LD   r01,#2B 
+0718  2  AC 10    LD   r0A,#10 
+071A  3  D6 08 BC CALL L08BC 
+071D  2  6B 03    JR  Z,03  ; L0722 
+L071F:  2  8A DE    DJNZ  r08,relDE  ; L06FF 
+L0721:  1  AF       RET 
+
+L0722:  2  7C 2A    LD   r07,#2A 
+0724  2  82 B6    LDE  r0B,@rr06 
+0726  3  56 EB E0 AND  REB,#E0 
+0729  2  F0 EB    SWAP REB 
+072B  2  AC 0D    LD   r0A,#0D 
+072D  3  D6 10 FC CALL L10FC  ; lookup
+0730  2  30 EC    JP  @rrEC 
+
+; ???
+0732  3  D6 0A D5 CALL L0AD5 
+0735  2  6B EA    JR  Z,EA  ; L0721 
+0737  3  76 65 01 TM   R65,#01 
+073A  2  EB 1D    JR  NZ,1D  ; L0759 
+L073C:  2  7C C7    LD   r07,#C7 
+073E  2  82 26    LDE  r02,@rr06 
+0740  1  7E       INC  r07 
+0741  2  82 36    LDE  P3,@rr06 
+0743  2  1C 03    LD   r01,#03 
+L0745:  2  C0 E2    RRC  RE2 
+0747  2  C0 E3    RRC  RE3 
+0749  2  1A FA    DJNZ  r01,relFA  ; L0745 
+074B  3  56 E3 7F AND  RE3,#7F 
+074E  2  7C 37    LD   r07,#37 
+0750  2  82 26    LDE  r02,@rr06 
+0752  3  56 E2 7F AND  RE2,#7F 
+0755  2  A2 32    CP  P3,r02 
+0757  2  7B C8    JR  C,C8  ; L0721 
+L0759:  2  7C F4    LD   r07,#F4 
+075B  2  82 36    LDE  P3,@rr06 
+075D  3  76 E3 40 TM   RE3,#40 
+0760  2  6B BF    JR  Z,BF  ; L0721 
+0762  2  2C 28    LD   r02,#28 
+0764  3  E6 F5 19 LD   PRE0,#19 
+0767  2  8B 0C    JR  0C  ; L0775 
+
+L0769:  2  6C 40    LD   r06,#40 
+076B  3  E6 F5 09 LD   PRE0,#09 
+076E  2  8B 03    JR  03  ; L0773 
+
+0770  3  E6 F5 19 LD   PRE0,#19 
+L0773:  2  2C 00    LD   r02,#00 
+L0775:  1  8F       DI 
+0776  3  56 FB EE AND  IMR,#EE ; disable IRQ0 and IRQ4
+0779  1  9F       EI 
+077A  3  56 FA EE AND  IRQ,#EE ; reset IRQ4, IRQ0
+077D  1  FF       NOP 
+077E  1  FF       NOP 
+077F  3  E6 F4 01 LD   T0,#01 
+0782  3  46 F1 03 OR   TMR,#03 
+0785  3  E6 F7 41 LD   P3M,#41 
+0788  2  7C 39    LD   r07,#39 
+078A  2  92 26    LDE  @rr06,r02 ;
+078C  2  2C 00    LD   r02,#00 
+078E  2  7C 22    LD   r07,#22 
+0790  2  92 26    LDE  @rr06,r02 ;
+0792  1  7E       INC  r07 
+0793  2  92 26    LDE  @rr06,r02 ;
+0795  2  2C A5    LD   r02,#A5 
+0797  1  7E       INC  r07 
+0798  2  92 26    LDE  @rr06,r02 ;
+079A  2  2C 5A    LD   r02,#5A 
+079C  1  7E       INC  r07 
+079D  2  92 26    LDE  @rr06,r02 ;
+079F  2  2C 02    LD   r02,#02 
+07A1  1  7E       INC  r07 
+07A2  2  92 26    LDE  @rr06,r02 ;
+07A4  2  7C 3A    LD   r07,#3A 
+07A6  2  2C 22    LD   r02,#22 
+07A8  2  92 26    LDE  @rr06,r02 ;
+07AA  3  E6 5F 01 LD   R5F,#01 
+07AD  3  E6 5B 81 LD   R5B,#81 
+07B0  3  E6 15 0A LD   R15,#0A 
+07B3  2  B0 17    CLR  R17 
+07B5  1  AF       RET 
+
+; ???
+07B6  2  7C 2E    LD   r07,#2E 
+07B8  2  82 26    LDE  r02,@rr06 
+07BA  3  76 E2 80 TM   RE2,#80 
+07BD  2  6B 16    JR  Z,16  ; L07D5 
+07BF  2  7C F4    LD   r07,#F4 
+07C1  2  82 36    LDE  P3,@rr06 
+07C3  3  76 E3 04 TM   RE3,#04 
+07C6  2  EB 19    JR  NZ,19  ; L07E1 
+07C8  3  46 E3 04 OR   RE3,#04 
+07CB  2  92 36    LDE  @rr06,r03 ;
+07CD  3  D6 07 D5 CALL L07D5 
+07D0  2  5C 80    LD   r05,#80 
+07D2  3  8D 1B 15 JP  L1B15 
+
+L07D5:  3  D6 0B 72 CALL L0B72 
+07D8  2  7C C7    LD   r07,#C7 
+07DA  2  82 36    LDE  P3,@rr06 
+07DC  3  46 E3 80 OR   RE3,#80 
+07DF  2  92 36    LDE  @rr06,r03 ;
+L07E1:  1  AF       RET
+
+; ???
+07E2  3  56 FA EF AND  IRQ,#EF ; reset IRQ4
+07E5  2  B0 F0    CLR  RF0 
+07E7  3  E6 5F 02 LD   R5F,#02 
+07EA  1  AF       RET 
+
+; ???
+07EB  3  76 FA 10 TM   IRQ,#10 ; check for IRQ4
+07EE  2  EB 01    JR  NZ,01  ; L07F1 
+07F0  1  AF       RET 
+
+L07F1:  3  E6 15 0A LD   R15,#0A 
+07F4  2  6C 40    LD   r06,#40 
+07F6  2  7C 3A    LD   r07,#3A 
+07F8  2  82 16    LDE  r01,@rr06 
+07FA  3  A6 E1 3A CP  RE1,#3A 
+07FD  2  EB 31    JR  NZ,31  ; L0830 
+07FF  2  1C 06    LD   r01,#06 
+0801  2  92 16    LDE  @rr06,r01 ;
+0803  3  E6 5F 03 LD   R5F,#03 
+0806  1  AF       RET 
+0807  3  76 FA 10 TM   IRQ,#10 ; check for IRQ4
+080A  2  EB 01    JR  NZ,01  ; L080D 
+080C  1  AF       RET 
+
+L080D:  3  E6 15 0A LD   R15,#0A 
+0810  2  6C 40    LD   r06,#40 
+0812  2  7C 3A    LD   r07,#3A 
+0814  2  82 16    LDE  r01,@rr06 
+0816  3  A6 E1 0B CP  RE1,#0B 
+0819  2  EB 15    JR  NZ,15  ; L0830 
+081B  2  7C 39    LD   r07,#39 
+081D  2  82 26    LDE  r02,@rr06 
+081F  2  3C CB    LD   P3,#CB 
+0821  3  A6 E2 28 CP  RE2,#28 
+0824  2  6B 02    JR  Z,02  ; L0828 
+0826  2  3C 00    LD   P3,#00 
+L0828:  2  7C 3A    LD   r07,#3A 
+082A  2  92 36    LDE  @rr06,r03 ;
+082C  3  E6 5F 04 LD   R5F,#04 
+082F  1  AF       RET 
+
+L0830:  3  56 FA EF AND  IRQ,#EF ; reset IRQ4
+0833  2  0C 40    LD   r00,#40 
+0835  2  82 20    LDE  r02,@rr00 
+0837  1  1E       INC  r01 
+0838  2  92 16    LDE  @rr06,r01 ;
+083A  2  29 F0    LD  RF0,r02 
+083C  2  7C 22    LD   r07,#22 
+083E  2  82 16    LDE  r01,@rr06 
+0840  2  B2 12    XOR  r01,r02 
+0842  2  92 16    LDE  @rr06,r01 ;
+0844  1  AF       RET 
+0845  3  76 FA 10 TM   IRQ,#10 ; check for IRQ4
+0848  2  EB 01    JR  NZ,01  ; L084B 
+084A  1  AF       RET 
+
+L084B:  3  56 FA EF AND  IRQ,#EF ; reset IRQ4
+084E  3  E6 15 0A LD   R15,#0A 
+0851  2  6C 40    LD   r06,#40 
+0853  2  7C 2D    LD   r07,#2D 
+0855  2  82 36    LDE  P3,@rr06 
+0857  2  7C 3A    LD   r07,#3A 
+0859  2  82 16    LDE  r01,@rr06 
+085B  2  0C 40    LD   r00,#40 
+085D  2  82 40    LDE  r04,@rr00 
+085F  1  1E       INC  r01 
+0860  2  92 16    LDE  @rr06,r01 ;
+0862  2  7C 2D    LD   r07,#2D 
+0864  2  82 16    LDE  r01,@rr06 
+0866  2  B2 41    XOR  r04,r01 
+0868  2  49 F0    LD  RF0,r04 
+086A  2  7C 22    LD   r07,#22 
+086C  2  82 16    LDE  r01,@rr06 
+086E  2  B2 14    XOR  r01,r04 
+0870  2  92 16    LDE  @rr06,r01 ;
+0872  2  7C 39    LD   r07,#39 
+0874  2  82 16    LDE  r01,@rr06 
+0876  2  00 E1    DEC RE1 
+0878  2  6B 03    JR  Z,03  ; L087D 
+087A  2  92 16    LDE  @rr06,r01 ;
+087C  1  AF       RET 
+
+L087D:  2  1C 05    LD   r01,#05 
+087F  2  92 16    LDE  @rr06,r01 ;
+0881  3  E6 5F 05 LD   R5F,#05 
+0884  1  AF       RET 
+
+; ???
+0885  3  76 FA 10 TM   IRQ,#10 ; check IRQ4
+0888  2  EB 01    JR  NZ,01  ; L088B 
+088A  1  AF       RET 
+
+L088B:  3  56 FA EF AND  IRQ,#EF ; reset IRQ4
+088E  3  E6 15 0A LD   R15,#0A 
+0891  2  6C 40    LD   r06,#40 
+0893  2  7C 39    LD   r07,#39 
+0895  2  82 16    LDE  r01,@rr06 
+0897  2  00 E1    DEC RE1 
+0899  2  6B 10    JR  Z,10  ; L08AB 
+089B  2  92 16    LDE  @rr06,r01 ;
+089D  2  2C 00    LD   r02,#00 
+089F  3  A6 E1 04 CP  RE1,#04 
+08A2  2  EB 04    JR  NZ,04  ; L08A8 
+08A4  2  7C 22    LD   r07,#22 
+08A6  2  82 26    LDE  r02,@rr06 
+L08A8:  2  29 F0    LD  RF0,r02 
+08AA  1  AF       RET 
+
+L08AB:  2  B0 15    CLR  R15 
+08AD  3  E6 5F 81 LD   R5F,#81 
+08B0  3  E6 F7 01 LD   P3M,#01 
+08B3  3  E6 5B 01 LD   R5B,#01 
+08B6  1  AF       RET 
+
+L08B7:  2  82 26    LDE  r02,@rr06 
+08B9  1  7E       INC  r07 
+08BA  2  82 36    LDE  P3,@rr06 
+L08BC:  3  D6 05 A5 CALL L05A5 
+08BF  2  2C 00    LD   r02,#00 
+08C1  2  3C 00    LD   P3,#00 
+L08C3:  1  DF       SCF 
+08C4  3  76 E9 80 TM   RE9,#80 
+08C7  2  6B 07    JR  Z,07  ; L08D0 
+08C9  2  10 E3    RLC  RE3 
+08CB  2  10 E2    RLC  RE2 
+08CD  1  9E       INC  r09 
+08CE  2  8B 06    JR  06  ; L08D6 
+
+L08D0:  2  C0 E2    RRC  RE2 
+08D2  2  C0 E3    RRC  RE3 
+08D4  2  00 E9    DEC RE9 
+L08D6:  2  6B 02    JR  Z,02  ; L08DA 
+08D8  2  AA E9    DJNZ  r0A,relE9  ; L08C3 
+L08DA:  2  52 42    AND  r04,r02 
+08DC  2  52 53    AND  r05,P3 
+08DE  2  42 45    OR   r04,r05 
+08E0  1  AF       RET 
+
+L08E1:  3  D6 04 1D CALL L041D 
+08E4  2  9C 04    LD   r09,#04 
+08E6  2  7C 27    LD   r07,#27 
+L08E8:  2  6C 40    LD   r06,#40 
+08EA  2  82 26    LDE  r02,@rr06 
+08EC  1  7E       INC  r07 
+08ED  2  82 36    LDE  P3,@rr06 
+08EF  1  7E       INC  r07 
+08F0  2  48 E2    LD  r04,RE2 
+08F2  2  42 43    OR   r04,P3 
+08F4  2  EB 5A    JR  NZ,5A  ; L0950 
+08F6  1  7E       INC  r07 
+08F7  2  82 56    LDE  r05,@rr06 
+08F9  1  7E       INC  r07 
+08FA  3  76 65 01 TM   R65,#01 
+08FD  2  6B 1F    JR  Z,1F  ; L091E 
+08FF  3  A6 E5 FC CP  RE5,#FC 
+0902  2  EB 1A    JR  NZ,1A  ; L091E 
+0904  2  70 E9    PUSH RE9 
+0906  2  8C 40    LD   r08,#40 
+0908  2  9C C7    LD   r09,#C7 
+090A  2  82 28    LDE  r02,@rr08 
+090C  3  56 E2 FE AND  RE2,#FE 
+090F  2  92 28    LDE  @rr08,r02 ;
+0911  2  B0 E2    CLR  RE2 
+0913  1  9E       INC  r09 
+0914  2  92 28    LDE  @rr08,r02 ;
+0916  1  9E       INC  r09 
+0917  2  92 28    LDE  @rr08,r02 ;
+0919  2  50 E9    POP  RE9 
+091B  3  8D 09 BE JP  L09BE 
+
+L091E:  3  76 65 01 TM   R65,#01 
+0921  2  EB 1D    JR  NZ,1D  ; L0940 
+0923  3  A6 E5 FF CP  RE5,#FF 
+0926  2  EB 18    JR  NZ,18  ; L0940 
+0928  3  D6 0A D5 CALL L0AD5 
+092B  3  ED 09 BE JP  NZ,L09BE 
+092E  2  4C 40    LD   r04,#40 
+0930  2  5C C7    LD   r05,#C7 
+0932  2  82 24    LDE  r02,@rr04 
+0934  3  56 E2 FC AND  RE2,#FC 
+0937  2  92 24    LDE  @rr04,r02 ;
+0939  1  5E       INC  r05 
+093A  2  2C 00    LD   r02,#00 
+093C  2  92 24    LDE  @rr04,r02 ;
+093E  2  8B 7E    JR  7E  ; L09BE 
+
+L0940:  3  A6 E5 FE CP  RE5,#FE 
+0943  2  EB 79    JR  NZ,79  ; L09BE 
+0945  2  1C 80    LD   r01,#80 
+0947  2  70 E7    PUSH RE7 
+0949  3  D6 04 11 CALL L0411 
+094C  2  50 E7    POP  RE7 
+094E  2  8B 6E    JR  6E  ; L09BE 
+
+L0950:  3  D6 0B 36 CALL L0B36 
+0953  2  6B 67    JR  Z,67  ; L09BC ???
+0955  3  D6 0B 72 CALL L0B72 
+0958  2  00 EB    DEC REB 
+095A  2  B0 E0    CLR  RE0 
+095C  2  92 0A    LDE  @rr0A,r00 ;
+095E  2  00 EB    DEC REB 
+0960  2  92 0A    LDE  @rr0A,r00 ;
+0962  2  82 26    LDE  r02,@rr06 
+0964  3  56 E2 03 AND  RE2,#03 
+0967  1  7E       INC  r07 
+0968  2  82 36    LDE  P3,@rr06 
+096A  1  7E       INC  r07 
+096B  3  76 65 01 TM   R65,#01 
+096E  2  EB 26    JR  NZ,26  ; L0996 
+0970  2  4C 40    LD   r04,#40 
+0972  2  5C C7    LD   r05,#C7 
+0974  2  82 04    LDE  r00,@rr04 
+0976  3  56 E0 03 AND  RE0,#03 
+0979  1  5E       INC  r05 
+097A  2  82 14    LDE  r01,@rr04 
+097C  2  22 13    SUB  r01,P3 
+097E  2  32 02    SBC  r00,r02 
+0980  2  FB 04    JR  UGE,04  ; L0986 
+0982  2  0C 00    LD   r00,#00 
+0984  2  1C 00    LD   r01,#00 
+L0986:  2  92 14    LDE  @rr04,r01 ;
+0988  2  00 E5    DEC RE5 
+098A  2  82 14    LDE  r01,@rr04 
+098C  3  56 E1 FC AND  RE1,#FC 
+098F  3  56 E0 03 AND  RE0,#03 
+0992  2  42 01    OR   r00,r01 
+0994  2  92 04    LDE  @rr04,r00 ;
+L0996:  3  76 30 20 TM   R30,#20 
+0999  2  6B 07    JR  Z,07  ; L09A2 
+099B  2  70 E7    PUSH RE7 
+099D  3  D6 1F 06 CALL L1F06 
+09A0  2  50 E7    POP  RE7 
+L09A2:  3  D6 0A D5 CALL L0AD5 
+09A5  2  EB 17    JR  NZ,17  ; L09BE 
+09A7  2  4C 40    LD   r04,#40 
+09A9  2  5C C7    LD   r05,#C7 
+09AB  2  82 24    LDE  r02,@rr04 
+09AD  3  56 E2 7F AND  RE2,#7F 
+09B0  2  92 24    LDE  @rr04,r02 ;
+09B2  2  5C F4    LD   r05,#F4 
+09B4  2  82 24    LDE  r02,@rr04 
+09B6  3  56 E2 FB AND  RE2,#FB 
+09B9  2  92 24    LDE  @rr04,r02 
+09BB  3  0D 
+
+L09BC: 7E 7E  INC   r07
+
+L09BE:  2  00 E9    DEC RE9 
+09C0  3  ED 08 E8 JP  NZ,L08E8 
+09C3  1  AF       RET 
+
+L09C4:  3  D6 0A C7 CALL L0AC7 
+09C7  3  76 65 01 TM   R65,#01 
+09CA  2  6B 17    JR  Z,17  ; L09E3 
+09CC  3  A6 E3 01 CP  RE3,#01 
+09CF  2  FB 0C    JR  UGE,0C  ; L09DD 
+09D1  3  A6 E4 03 CP  RE4,#03 
+09D4  2  BB 07    JR  UGT,07  ; L09DD 
+09D6  2  7B 1D    JR  C,1D  ; L09F5 
+09D8  3  A6 E5 E7 CP  RE5,#E7 
+09DB  2  3B 18    JR  ULE,18  ; L09F5 
+L09DD:  2  4C 03    LD   r04,#03 
+09DF  2  5C E7    LD   r05,#E7 
+09E1  2  8B 12    JR  12  ; L09F5 
+
+L09E3:  3  D6 0B 06 CALL L0B06 
+09E6  2  EB 0D    JR  NZ,0D  ; L09F5 
+09E8  3  76 33 01 TM   R33,#01 
+09EB  2  6B 08    JR  Z,08  ; L09F5 
+09ED  3  56 30 7F AND  R30,#7F 
+09F0  2  BC 34    LD   r0B,#34 
+09F2  3  8D 23 D0 JP  L23D0 
+
+L09F5:  3  56 30 7F AND  R30,#7F 
+09F8  3  76 02 80 TM   R02,#80 
+09FB  2  EB 03    JR  NZ,03  ; L0A00 
+09FD  3  46 30 80 OR   R30,#80 
+L0A00:  3  A6 E4 03 CP  RE4,#03 
+0A03  2  EB 07    JR  NZ,07  ; L0A0C 
+0A05  3  A6 E5 E8 CP  RE5,#E8 
+0A08  2  7B 02    JR  C,02  ; L0A0C 
+0A0A  2  5C E7    LD   r05,#E7 
+L0A0C:  2  B0 E0    CLR  RE0 
+0A0E  2  B0 E1    CLR  RE1 
+0A10  2  6C 0B    LD   r06,#0B 
+0A12  2  7C 4F    LD   r07,#4F 
+0A14  2  8C 0A    LD   r08,#0A 
+L0A16:  2  82 26    LDE  r02,@rr06 
+0A18  2  A0 E6    INCW RE6 
+0A1A  2  82 36    LDE  P3,@rr06 
+0A1C  2  A0 E6    INCW RE6 
+0A1E  2  E0 E4    RR   RE4 
+0A20  2  C0 E5    RRC  RE5 
+0A22  2  FB 08    JR  UGE,08  ; L0A2C 
+0A24  2  02 13    ADD  r01,P3 
+0A26  2  40 E1    DA  RE1 
+0A28  2  12 02    ADC  r00,r02 
+0A2A  2  40 E0    DA  RE0 
+L0A2C:  2  8A E8    DJNZ  r08,relE8  ; L0A16 
+0A2E  2  6C 4C    LD   r06,#4C 
+0A30  2  38 E0    LD  P3,RE0 
+0A32  3  76 E3 F0 TM   RE3,#F0 
+0A35  2  EB 03    JR  NZ,03  ; L0A3A 
+0A37  3  46 E3 C0 OR   RE3,#C0 
+L0A3A:  3  D6 0A 3F CALL L0A3F 
+0A3D  2  38 E1    LD  P3,RE1 
+L0A3F:  2  70 E3    PUSH RE3 
+0A41  3  D6 0A 48 CALL 0A48 
+0A44  2  50 E3    POP  RE3 
+0A46  2  F0 E3    SWAP RE3 
+0A48  3  56 E3 0F AND  RE3,#0F 
+0A4B  2  AC 00    LD   r0A,#00 
+0A4D  2  B8 E3    LD  r0B,RE3 
+0A4F  3  D6 10 FC CALL L10FC  ; lookup
+0A52  2  F3 6C    LD  @r06,r0C 
+0A54  1  6E       INC  r06 
+0A55  1  AF       RET 
+
+L0A56:  2  6C 40    LD   r06,#40 
+0A58  2  7C 10    LD   r07,#10 
+0A5A  2  82 36    LDE  P3,@rr06 
+0A5C  3  56 E3 7F AND  RE3,#7F 
+0A5F  2  90 E3    RL  RE3 
+0A61  2  90 E3    RL  RE3 
+0A63  2  58 E3    LD  r05,RE3 
+0A65  3  56 E3 01 AND  RE3,#01 
+0A68  3  56 E5 FC AND  RE5,#FC 
+0A6B  2  7C 0D    LD   r07,#0D 
+0A6D  2  82 46    LDE  r04,@rr06 
+0A6F  3  56 E4 30 AND  RE4,#30 
+0A72  2  F0 E4    SWAP RE4 
+0A74  2  42 45    OR   r04,r05 
+0A76  1  7E       INC  r07 
+0A77  2  82 56    LDE  r05,@rr06 
+0A79  1  AF       RET 
+
+L0A7A:  3  D6 0A 56 CALL L0A56 
+0A7D  2  7C C7    LD   r07,#C7 
+0A7F  2  82 06    LDE  r00,@rr06 
+0A81  3  56 E0 01 AND  RE0,#01 
+0A84  1  7E       INC  r07 
+0A85  2  82 16    LDE  r01,@rr06 
+0A87  1  7E       INC  r07 
+0A88  2  82 26    LDE  r02,@rr06 
+0A8A  2  22 52    SUB  r05,r02 
+0A8C  2  32 41    SBC  r04,r01 
+0A8E  2  32 30    SBC  P3,r00 
+0A90  2  FB 06    JR  UGE,06  ; L0A98 ret
+0A92  2  3C 00    LD   P3,#00 
+0A94  2  4C 00    LD   r04,#00 
+0A96  2  5C 00    LD   r05,#00 
+L0A98:  1  AF       RET 
+
+L0A99:  3  D6 0B 06 CALL L0B06 
+0A9C  2  6B F4    JR  Z,F4  ; 0A92 
+0A9E  2  6C 40    LD   r06,#40 
+0AA0  2  7C C7    LD   r07,#C7 
+0AA2  2  82 46    LDE  r04,@rr06 
+0AA4  3  76 E4 80 TM   RE4,#80 
+0AA7  2  EB 19    JR  NZ,19  ; 0AC2 
+0AA9  2  7C 0D    LD   r07,#0D 
+0AAB  2  82 46    LDE  r04,@rr06 
+0AAD  3  56 E4 30 AND  RE4,#30 
+0AB0  2  F0 E4    SWAP RE4 
+0AB2  1  7E       INC  r07 
+0AB3  2  82 56    LDE  r05,@rr06 
+0AB5  2  7C C7    LD   r07,#C7 
+0AB7  2  82 26    LDE  r02,@rr06 
+0AB9  1  7E       INC  r07 
+0ABA  2  82 36    LDE  P3,@rr06 
+0ABC  2  22 53    SUB  r05,P3 
+0ABE  2  32 42    SBC  r04,r02 
+0AC0  2  FB 04    JR  UGE,04  ; 0AC6 
+0AC2  2  4C 00    LD   r04,#00 
+0AC4  2  5C 00    LD   r05,#00 
+0AC6  1  AF       RET 
+
+L0AC7:  3  76 65 01 TM   R65,#01 
+0ACA  2  EB AE    JR  NZ,AE  ; L0A7A 
+0ACC  2  8B D0    JR  D0  ; 0A9E 
+0ACE  3  76 65 01 TM   R65,#01 
+0AD1  2  EB A7    JR  NZ,A7  ; L0A7A 
+0AD3  2  8B C4    JR  C4  ; L0A99 
+
+L0AD5:  2  AC 40    LD   r0A,#40 
+0AD7  2  BC CB    LD   r0B,#CB 
+0AD9  2  8C 28    LD   r08,#28 
+0ADB  2  0C 00    LD   r00,#00 
+L0ADD:  2  82 1A    LDE  r01,@rr0A 
+0ADF  1  BE       INC  r0B 
+0AE0  2  42 01    OR   r00,r01 
+0AE2  2  8A F9    DJNZ  r08,relF9  ; L0ADD 
+0AE4  2  42 00    OR   r00,r00 
+0AE6  1  AF       RET 
+
+L0AE7:  2  AC 40    LD   r0A,#40 
+0AE9  2  BC CA    LD   r0B,#CA 
+0AEB  2  82 EA    LDE  r0E,@rr0A 
+0AED  2  C8 EA    LD  r0C,REA 
+0AEF  2  D8 EE    LD  r0D,REE 
+0AF1  3  06 ED CB ADD ED,#CB 
+0AF4  2  92 2C    LDE  @rr0C,r02 
+0AF6  1  DE       INC  r0D 
+0AF7  2  92 3C    LDE  @rr0C,r03 ;
+0AF9  3  06 EE 02 ADD EE,#02 
+0AFC  3  A6 EE 28 CP  REE,#28 
+0AFF  2  7B 02    JR  C,02  ; L0B03 
+0B01  2  B0 EE    CLR  REE 
+L0B03:  2  92 EA    LDE  @rr0A,r0E ;
+0B05  1  AF       RET 
+
+L0B06:  2  2C 00    LD   r02,#00 
+0B08  2  3C 00    LD   P3,#00 
+0B0A  3  D6 0B 36 CALL L0B36 
+0B0D  2  EB 24    JR  NZ,24  ; 0B33 
+0B0F  2  AC 40    LD   r0A,#40 
+0B11  2  BC CA    LD   r0B,#CA 
+0B13  2  82 BA    LDE  r0B,@rr0A 
+0B15  3  06 EB CB ADD EB,#CB 
+0B18  2  C8 EB    LD  r0C,REB 
+0B1A  2  82 2A    LDE  r02,@rr0A 
+0B1C  1  BE       INC  r0B 
+0B1D  1  BE       INC  r0B 
+0B1E  3  66 E2 C0 TCM  RE2,#C0 
+0B21  2  6B 10    JR  Z,10  ; 0B33 
+0B23  3  A6 EB F3 CP  REB,#F3 
+0B26  2  7B 02    JR  C,02  ; 0B2A 
+0B28  2  BC CB    LD   r0B,#CB 
+0B2A  2  A2 BC    CP  r0B,r0C 
+0B2C  2  6B 02    JR  Z,02  ; 0B30 
+0B2E  2  8B EA    JR  EA  ; 0B1A 
+0B30  2  B2 CC    XOR  r0C,r0C 
+0B32  1  AF       RET 
+0B33  2  42 AA    OR   r0A,r0A 
+0B35  1  AF       RET 
+
+L0B36:  2  AC 40    LD   r0A,#40 
+0B38  2  BC CB    LD   r0B,#CB 
+0B3A  2  8C 14    LD   r08,#14 
+L0B3C:  2  82 0A    LDE  r00,@rr0A 
+0B3E  1  BE       INC  r0B 
+0B3F  2  82 1A    LDE  r01,@rr0A 
+0B41  1  BE       INC  r0B 
+0B42  2  A2 02    CP  r00,r02 
+0B44  2  EB 04    JR  NZ,04  ; L0B4A 
+0B46  2  A2 13    CP  r01,P3 
+0B48  2  6B 02    JR  Z,02  ; L0B4C 
+L0B4A:  2  8A F0    DJNZ  r08,relF0  ; L0B3C 
+L0B4C:  2  42 88    OR   r08,r08 
+0B4E  1  AF       RET 
+
+; ???
+0B4F  2  00 10    DEC R10 
+0B51  2  00 20    DEC R20 
+0B53  2  00 40    DEC R40 
+0B55  2  00 80    DEC R80 
+0B57  2  01 60    DEC @R60 
+0B59  2  03 20    ADD  r02,@r00 
+0B5B  3  06 40 12 ADD 40,#12 
+0B5E  2  80 25    DECW rr25 
+0B60  2  60 51    COM  R51 
+0B62  2  20 B0    INC  RB0 
+0B64  2  19 46    LD  R46,r01 
+0B66  3  36 10 56 SBC  R10,#56 
+0B69  2  30 7F    JP  @rr7F 
+0B6B  3  76 30 20 TM   R30,#20 
+0B6E  3  ED 1F 06 JP  NZ,L1F06 
+0B71  1  AF       RET 
+
+L0B72:  2  70 E7    PUSH RE7 
+0B74  2  7C F4    LD   r07,#F4 
+0B76  2  82 06    LDE  r00,@rr06 
+0B78  3  46 E0 40 OR   RE0,#40 
+0B7B  2  92 06    LDE  @rr06,r00 ;
+0B7D  2  50 E7    POP  RE7 
+L0B7F:  1  AF       RET 
+
+L0B80:  3  76 03 01 TM   P3,#01 
+0B83  2  EB FA    JR  NZ,FA  ; L0B7F 
+0B85  3  76 5F 80 TM   R5F,#80 
+0B88  2  6B F5    JR  Z,F5  ; L0B7F 
+0B8A  2  6C 40    LD   r06,#40 
+0B8C  2  7C F4    LD   r07,#F4 
+0B8E  2  82 06    LDE  r00,@rr06 
+0B90  3  56 E0 BF AND  RE0,#BF 
+0B93  2  92 06    LDE  @rr06,r00 ;
+0B95  1  AF       RET 
+
+; INDEXED ADDRESSING
+L0B96:  3  E6 14 0F LD   R14,#0F 
+0B99  3  B6 33 01 XOR  R33,#01 
+0B9C  3  56 33 DF AND  R33,#DF 
+0B9F  2  0C 40    LD   r00,#40 
+0BA1  2  1C 0F    LD   r01,#0F 
+0BA3  2  82 20    LDE  r02,@rr00 
+0BA5  2  29 65    LD  R65,r02 
+0BA7  2  0C 40    LD   r00,#40 
+0BA9  2  1C 57    LD   r01,#57 
+0BAB  2  82 20    LDE  r02,@rr00 
+0BAD  3  76 E2 10 TM   RE2,#10 
+0BB0  2  6B 05    JR  Z,05  ; L0BB7 
+0BB2  3  46 02 08 OR   R02,#08 
+0BB5  2  8B 03    JR  03  ; 0BBA 
+L0BB7:  3  56 02 F7 AND  R02,#F7 
+0BBA  3  56 33 BF AND  R33,#BF 
+0BBD  2  88 43    LD  r08,R43 
+0BBF  3  56 E8 40 AND  RE8,#40 
+0BC2  3  44 E8 33 OR   R33,RE8 
+0BC5  3  76 1B 08 TM   R1B,#08 
+0BC8  2  EB 03    JR  NZ,03  ; L0BCD 
+0BCA  3  56 36 7F AND  R36,#7F 
+L0BCD:  3  56 1B F7 AND  R1B,#F7 
+0BD0  3  76 35 20 TM   R35,#20 
+0BD3  2  EB 04    JR  NZ,04  ; L0BD9 
+0BD5  2  B0 12    CLR  R12 
+0BD7  2  B0 13    CLR  R13 
+L0BD9:  3  76 33 10 TM   R33,#10 
+0BDC  2  6B 06    JR  Z,06  ; L0BE4 
+0BDE  3  56 3A DF AND  R3A,#DF 
+0BE1  3  8D 0D B9 JP  L0DB9 
+
+L0BE4:  3  D6 1B 42 CALL L1B42 
+0BE7  3  76 E5 40 TM   RE5,#40 
+0BEA  3  ED 0D 58 JP  NZ,L0D58 
+0BED  2  42 55    OR   r05,r05 
+0BEF  3  ED 0D DB JP  NZ,L0DDB 
+0BF2  3  76 3A 01 TM   R3A,#01 
+0BF5  3  6D 0D DB JP  Z,L0DDB 
+0BF8  3  D6 0D F7 CALL L0DF7 
+0BFB  3  ED 0D DB JP  NZ,L0DDB 
+0BFE  3  66 35 07 TCM  R35,#07 
+0C01  2  6B 1C    JR  Z,1C  ; 0C1F 
+0C03  3  56 36 F7 AND  R36,#F7 
+0C06  3  56 3A DF AND  R3A,#DF 
+0C09  3  56 33 BF AND  R33,#BF 
+0C0C  3  76 30 20 TM   R30,#20 
+0C0F  2  6B 08    JR  Z,08  ; 0C19 
+0C11  3  76 3A 40 TM   R3A,#40 
+0C14  2  EB 06    JR  NZ,06  ; 0C1C 
+0C16  3  46 36 08 OR   R36,#08 
+0C19  3  56 3A BF AND  R3A,#BF 
+0C1C  3  8D 0D B9 JP  L0DB9 
+0C1F  3  D6 0E 96 CALL L0E96 
+0C22  3  76 35 08 TM   R35,#08 
+0C25  2  6B 03    JR  Z,03  ; L0C2A 
+0C27  3  D6 0E B1 CALL L0EB1 
+L0C2A:  3  76 30 20 TM   R30,#20 
+0C2D  2  EB 06    JR  NZ,06  ; L0C35 
+0C2F  3  76 43 80 TM   R43,#80 
+0C32  3  ED 0D D5 JP  NZ,L0DD5 
+L0C35:  3  76 35 10 TM   R35,#10 
+0C38  3  ED 0D 8A JP  NZ,0D8A 
+0C3B  3  66 35 28 TCM  R35,#28 
+0C3E  3  ED 0D D5 JP  NZ,L0DD5 
+0C41  3  44 42 42 OR   R42,R42 
+0C44  2  EB 11    JR  NZ,11  ; L0C57 
+0C46  3  76 12 03 TM   R12,#03 
+0C49  2  EB 0C    JR  NZ,0C  ; L0C57 
+0C4B  3  76 30 20 TM   R30,#20 
+0C4E  3  ED 0D 58 JP  NZ,L0D58 
+0C51  3  56 3A BF AND  R3A,#BF 
+0C54  3  8D 0D 58 JP  L0D58 
+
+L0C57:  3  E4 42 1F LD   R1F,R42 
+0C5A  3  56 1B FC AND  R1B,#FC 
+0C5D  2  08 12    LD  r00,R12 
+0C5F  3  56 E0 03 AND  RE0,#03 
+0C62  3  44 E0 1B OR   R1B,RE0 
+0C65  3  56 36 F7 AND  R36,#F7 
+0C68  3  46 3A 40 OR   R3A,#40 
+0C6B  3  D6 0A CE CALL 0ACE 
+0C6E  3  46 30 08 OR   R30,#08 
+0C71  3  76 65 01 TM   R65,#01 
+0C74  2  6B 08    JR  Z,08  ; L0C7E 
+0C76  2  28 E3    LD  r02,RE3 
+0C78  2  42 24    OR   r02,r04 
+0C7A  2  42 25    OR   r02,r05 
+0C7C  2  8B 04    JR  04  ; L0C82 
+
+L0C7E:  2  28 E4    LD  r02,RE4 
+0C80  2  42 25    OR   r02,r05 
+L0C82:  3  ED 0C 8B JP  NZ,L0C8B 
+0C85  3  76 12 20 TM   R12,#20 
+0C88  3  ED 0D 58 JP  NZ,L0D58 
+L0C8B:  2  28 12    LD  r02,R12 
+0C8D  3  56 E2 03 AND  RE2,#03 
+0C90  3  76 65 01 TM   R65,#01 
+0C93  2  6B 0B    JR  Z,0B  ; L0CA0 
+0C95  2  68 42    LD  r06,R42 
+0C97  2  22 56    SUB  r05,r06 
+0C99  2  32 42    SBC  r04,r02 
+0C9B  3  36 E3 00 SBC  RE3,#00 
+0C9E  2  8B 06    JR  06  ; L0CA6 
+
+L0CA0:  2  38 42    LD  P3,R42 
+0CA2  2  22 53    SUB  r05,P3 
+0CA4  2  32 42    SBC  r04,r02 
+L0CA6:  3  7D 0D 53 JP  C,L0D53 
+0CA9  3  56 30 F7 AND  R30,#F7 
+0CAC  3  76 36 10 TM   R36,#10 
+0CAF  3  6D 0D 53 JP  Z,L0D53 
+0CB2  3  76 12 80 TM   R12,#80 
+0CB5  3  ED 0D 53 JP  NZ,L0D53 
+0CB8  3  76 65 01 TM   R65,#01 
+0CBB  2  6B 09    JR  Z,09  ; L0CC6 
+0CBD  2  38 40    LD  P3,R40 
+0CBF  2  28 41    LD  r02,R41 
+0CC1  3  D6 0A E7 CALL L0AE7 
+0CC4  2  8B 1F    JR  1F  ; L0CE5 
+
+L0CC6:  3  D6 0B 06 CALL L0B06 
+0CC9  2  38 40    LD  P3,R40 
+0CCB  2  28 41    LD  r02,R41 
+0CCD  2  00 EB    DEC REB 
+0CCF  2  92 3A    LDE  @rr0A,r03 ;
+0CD1  2  00 EB    DEC REB 
+0CD3  2  92 2A    LDE  @rr0A,r02 ;
+0CD5  3  26 EB C9 SUB  REB,#C9 
+0CD8  3  A6 EB 28 CP  REB,#28 
+0CDB  2  7B 02    JR  C,02  ; L0CDF 
+0CDD  2  B0 EB    CLR  REB 
+L0CDF:  2  C8 EB    LD  r0C,REB 
+0CE1  2  BC CA    LD   r0B,#CA 
+0CE3  2  92 CA    LDE  @rr0A,r0C ;
+L0CE5:  3  76 65 01 TM   R65,#01 
+0CE8  2  6B 32    JR  Z,32  ; L0D1C 
+0CEA  2  4C 40    LD   r04,#40 
+0CEC  2  5C C7    LD   r05,#C7 
+0CEE  2  82 04    LDE  r00,@rr04 
+0CF0  3  56 E0 01 AND  RE0,#01 
+0CF3  1  5E       INC  r05 
+0CF4  2  82 14    LDE  r01,@rr04 
+0CF6  1  5E       INC  r05 
+0CF7  2  82 24    LDE  r02,@rr04 
+0CF9  2  68 12    LD  r06,R12 
+0CFB  3  56 E6 03 AND  RE6,#03 
+0CFE  3  04 42 E2 ADD  RE2,R42 
+0D01  2  12 16    ADC  r01,r06 
+0D03  3  16 E0 00 ADC  RE0,#00 
+0D06  2  92 24    LDE  @rr04,r02 ;
+0D08  2  00 E5    DEC RE5 
+0D0A  2  92 14    LDE  @rr04,r01 ;
+0D0C  2  00 E5    DEC RE5 
+0D0E  2  82 14    LDE  r01,@rr04 
+0D10  3  56 E1 FE AND  RE1,#FE 
+0D13  3  56 E0 01 AND  RE0,#01 
+0D16  2  42 01    OR   r00,r01 
+0D18  2  92 04    LDE  @rr04,r00 ;
+0D1A  2  8B 26    JR  26  ; L0D42 
+
+L0D1C:  2  4C 40    LD   r04,#40 
+0D1E  2  5C C7    LD   r05,#C7 
+0D20  2  82 04    LDE  r00,@rr04 
+0D22  3  56 E0 03 AND  RE0,#03 
+0D25  1  5E       INC  r05 
+0D26  2  82 14    LDE  r01,@rr04 
+0D28  2  28 12    LD  r02,R12 
+0D2A  3  56 E2 03 AND  RE2,#03 
+0D2D  3  04 42 E1 ADD  RE1,R42 
+0D30  2  12 02    ADC  r00,r02 
+0D32  2  92 14    LDE  @rr04,r01 ;
+0D34  2  00 E5    DEC RE5 
+0D36  2  82 14    LDE  r01,@rr04 
+0D38  3  56 E1 FC AND  RE1,#FC 
+0D3B  3  56 E0 03 AND  RE0,#03 
+0D3E  2  42 01    OR   r00,r01 
+0D40  2  92 04    LDE  @rr04,r00 
+L0D42:  2  6C 40    LD   r06,#40 
+0D44  3  D6 0B 72 CALL L0B72 
+0D47  3  56 3A BF AND  R3A,#BF 
+0D4A  3  56 30 3F AND  R30,#3F 
+0D4D  3  56 36 EF AND  R36,#EF 
+0D50  3  8D 0D E1 JP  L0DE1 
+
+L0D53:  3  76 12 80 TM   R12,#80 
+0D56  2  EB 4D    JR  NZ,4D  ; L0DA5 
+L0D58:  3  76 35 20 TM   R35,#20 
+0D5B  2  6B 11    JR  Z,11  ; L0D6E 
+0D5D  2  18 13    LD  r01,R13 
+0D5F  2  42 11    OR   r01,r01 
+0D61  2  6B 0B    JR  Z,0B  ; L0D6E 
+0D63  3  76 30 04 TM   R30,#04 
+0D66  2  EB 06    JR  NZ,06  ; L0D6E 
+0D68  3  46 30 20 OR   R30,#20 
+0D6B  3  8D 1F 1E JP  1F1E 
+
+L0D6E:  3  76 12 80 TM   R12,#80 
+0D71  2  6B 08    JR  Z,08  ; L0D7B 
+0D73  3  D6 1B 42 CALL L1B42 
+0D76  3  76 E5 40 TM   RE5,#40 
+0D79  2  EB 2A    JR  NZ,2A  ; L0DA5 
+L0D7B:  3  44 42 42 OR   R42,R42 
+0D7E  3  ED 0D DB JP  NZ,L0DDB 
+0D81  3  76 12 03 TM   R12,#03 
+0D84  3  ED 0D DB JP  NZ,L0DDB 
+0D87  3  8D 0D D5 JP  L0DD5 
+0D8A  3  46 36 08 OR   R36,#08 
+0D8D  3  76 30 20 TM   R30,#20 
+0D90  2  6B 0A    JR  Z,0A  ; L0D9C 
+0D92  3  76 3A 40 TM   R3A,#40 
+0D95  2  6B 0E    JR  Z,0E  ; L0DA5 
+0D97  3  56 36 F7 AND  R36,#F7 
+0D9A  2  8B 09    JR  09  ; L0DA5 
+
+L0D9C:  3  D6 0D E5 CALL L0DE5 
+0D9F  3  56 36 EF AND  R36,#EF 
+0DA2  3  56 36 F7 AND  R36,#F7 
+L0DA5:  3  46 3A 20 OR   R3A,#20 
+0DA8  3  76 3A 10 TM   R3A,#10 
+0DAB  2  6B 0C    JR  Z,0C  ; L0DB9 
+0DAD  3  76 3A 80 TM   R3A,#80 
+0DB0  2  6B 07    JR  Z,07  ; L0DB9 
+0DB2  3  56 3A 7F AND  R3A,#7F 
+0DB5  3  E6 14 01 LD   R14,#01 
+0DB8  1  AF       RET 
+
+L0DB9:  3  56 02 FE AND  R02,#FE 
+0DBC  3  76 3A 08 TM   R3A,#08 
+0DBF  2  EB 07    JR  NZ,07  ; L0DC8 
+0DC1  3  E6 14 07 LD   R14,#07 
+0DC4  3  46 3A 08 OR   R3A,#08 
+0DC7  1  AF       RET 
+
+L0DC8:  3  56 58 7F AND  R58,#7F 
+0DCB  3  76 58 40 TM   R58,#40 
+0DCE  2  EB 11    JR  NZ,11  ; L0DE1 
+0DD0  3  56 02 FD AND  R02,#FD 
+0DD3  2  8B 0C    JR  0C  ; L0DE1 
+
+L0DD5:  3  46 36 08 OR   R36,#08 
+0DD8  3  D6 0E 30 CALL L0E30 
+L0DDB:  3  56 3A DF AND  R3A,#DF 
+0DDE  3  D6 19 F7 CALL L19F7 
+L0DE1L  3  56 35 C0 AND  R35,#C0 
+0DE4  1  AF       RET 
+
+L0DE5:  3  76 3A 40 TM   R3A,#40 
+0DE8  2  6B 0C    JR  Z,0C  ; L0DF6 
+0DEA  3  56 36 EF AND  R36,#EF 
+0DED  3  56 3A BF AND  R3A,#BF 
+0DF0  3  56 30 3F AND  R30,#3F 
+0DF3  3  E6 61 02 LD   R61,#02 
+L0DF6:  1  AF       RET 
+
+L0DF7:  3  66 33 02 TCM  R33,#02 
+0DFA  2  6B 33    JR  Z,33  ; L0E2F 
+0DFC  3  76 3E 80 TM   R3E,#80 
+0DFF  2  EB 2E    JR  NZ,2E  ; L0E2F 
+0E01  3  D6 1E 75 CALL L1E75 
+0E04  2  EB 0B    JR  NZ,0B  ; L0E11 
+0E06  2  8C 48    LD   r08,#48 
+0E08  3  D6 1F DA CALL L1FDA 
+0E0B  2  72 04    TM   r00,r04 
+0E0D  2  EB 0F    JR  NZ,0F  ; 0E1E 
+0E0F  2  8B 1F    JR  1F  ; L0E30 
+
+L0E11:  3  76 35 01 TM   R35,#01 
+0E14  2  EB 03    JR  NZ,03  ; L0E19 
+0E16  3  D6 0E 30 CALL L0E30 
+L0E19:  3  76 36 02 TM   R36,#02 
+0E1C  2  6B 12    JR  Z,12  ; L0E30 
+0E1E  3  76 36 40 TM   R36,#40 
+0E21  2  EB 0C    JR  NZ,0C  ; L0E2F 
+0E23  3  D6 24 39 CALL L2439 
+0E26  3  56 3E 1F AND  R3E,#1F 
+0E29  3  D6 1E 99 CALL L1E99 
+0E2C  3  46 36 40 OR   R36,#40 
+L0E2F  1  AF       RET 
+
+L0E30:  3  56 36 BD AND  R36,#BD 
+0E33  3  A6 61 08 CP  R61,#08 
+0E36  2  EB 03    JR  NZ,03  ; L0E3B 
+0E38  3  E6 61 02 LD   R61,#02 
+L0E3B:  2  B0 E0    CLR  RE0 
+0E3D  2  42 00    OR   r00,r00 
+0E3F  1  AF       RET 
+
+0E40  3  46 35 01 OR   R35,#01 
+0E43  2  29 40    LD  R40,r02 
+0E45  2  39 43    LD  R43,P3 
+0E47  2  88 E3    LD  r08,RE3 
+0E49  3  56 E8 0F AND  RE8,#0F 
+0E4C  3  56 36 FD AND  R36,#FD 
+0E4F  3  D6 1E 75 CALL L1E75 
+0E52  2  6B 15    JR  Z,15  ; L0E69 
+0E54  2  2C FF    LD   r02,#FF 
+0E56  2  3C FF    LD   P3,#FF 
+0E58  2  1C 11    LD   r01,#11 
+0E5A  3  D6 05 A5 CALL L05A5 
+0E5D  2  6B 0B    JR  Z,0B  ; L0E6A 
+0E5F  3  56 E9 0F AND  RE9,#0F 
+0E62  2  A2 89    CP  r08,r09 
+0E64  2  7B 04    JR  C,04  ; L0E6A 
+0E66  3  46 36 02 OR   R36,#02 
+L0E69:  1  AF       RET 
+
+L0E6A:  3  56 36 BD AND  R36,#BD 
+0E6D  1  AF       RET 
+
+; ???
+0E6E  3  46 35 02 OR   R35,#02 
+0E71  2  1C 15    LD   r01,#15 
+0E73  2  8B 05    JR  05  ; L0E7A 
+0E75  3  46 35 04 OR   R35,#04 
+0E78  2  1C 13    LD   r01,#13 
+L0E7A:  3  D6 05 A5 CALL L05A5 
+0E7D  3  D6 0E B7 CALL 0EB7 
+0E80  2  6B 03    JR  Z,03  ; L0E85 ret
+0E82  3  46 35 10 OR   R35,#10 
+L0E85:  1  AF       RET 
+
+; ???
+0E86  3  46 35 08 OR   R35,#08 
+0E89  2  39 41    LD  R41,P3 
+0E8B  2  29 42    LD  R42,r02 
+0E8D  1  AF       RET 
+
+; ???
+0E8E  3  46 35 20 OR   R35,#20 
+0E91  2  29 12    LD  R12,r02 
+0E93  2  39 13    LD  R13,P3 
+0E95  1  AF       RET 
+
+L0E96:  2  AC 04    LD   r0A,#04 
+0E98  2  1C 17    LD   r01,#17 
+0E9A  2  38 40    LD  P3,R40 
+L0E9C:  3  76 35 08 TM   R35,#08 
+0E9F  2  6B 0B    JR  Z,0B  ; L0EAC 
+0EA1  2  28 41    LD  r02,R41 
+L0EA3:  3  D6 05 A5 CALL L05A5 
+0EA6  2  6B 05    JR  Z,05  ; L0EAD 
+0EA8  1  1E       INC  r01 
+0EA9  1  1E       INC  r01 
+0EAA  2  AA F7    DJNZ  r0A,relF7  ; L0EA3 
+L0EAC  1  AF       RET 
+
+L0EAD:  3  46 35 10 OR   R35,#10 
+0EB0  1  AF       RET 
+
+L0EB1:  2  AC 14    LD   r0A,#14 
+0EB3  2  1C CB    LD   r01,#CB 
+0EB5  2  8B E5    JR  E5  ; L0E9C 
+0EB7  2  B2 42    XOR  r04,r02 
+0EB9  2  52 42    AND  r04,r02 
+0EBB  2  EB 04    JR  NZ,04  ; L0EC1 
+0EBD  2  B2 53    XOR  r05,P3 
+0EBF  2  52 53    AND  r05,P3 
+L0EC1:  1  AF       RET 
+
+; TABLE ????
+0EC2    02 10    DW  0210
+0EC4    1F 2A    DW  L1F2A
+0EC6    01 11    DW  0111
+0EC8    20 4A    DW  204A
+0ECA    00 18    DW  0018
+0ECB    18 1E    DW  181E
+0ECD  3  C6 09 0E ------- 
+0ED0  3  1D BA C0 JP  LT,BAC0 
+0ED3  1  0F       ------- 
+0ED4  2  00 10    DEC R10 
+0ED6  1  1F       ------- 
+0ED7  3  24 01 19 SUB  R19,R01 
+
+0EDA  2  20 60    INC  R60 
+0EDC  2  C0 0F    RRC  R0F 
+0EDE  2  00 10    DEC R10 
+0EE0  1  1F       ------- 
+0EE1  2  2A 02    DJNZ  r02,rel02  ; 0EE5 ; ???
+0EE3  3  15 1F 5D ADC  @R5D,R1F 
+0EE6  3  05 1A 1F ADD  @R1F,R1A 
+0EE9  2  FC 06    LD   r0F,#06 
+0EEB  2  1B 1F    JR  LT,1F  ; 0F0C 
+0EED  2  FC 02    LD   r0F,#02 
+0EEF  2  1C 1F    LD   r01,#1F 
+0EF1  2  61 02    COM  @R02 
+0EF3  3  1D 1F 85 JP  LT,1F85 
+0EF6  2  02 13    ADD  r01,r03 
+0EF8  1  1F       ------- 
+0EF9  3  B4 03 14 XOR  R14,R03 
+0EFC  1  1F       ------- 
+0EFD  2  92 04    LDE  @rr04,r00 ;
+0EFF  1  0E       INC  r00 
+0F00  1  1E       INC  r01 
+0F01  2  E0 01    RR   R01 
+0F03  2  11 20    RLC  @R20 
+0F05  2  4A 12    DJNZ  r04,rel12  ; 0F19 ; ???
+0F07  2  18 24    LD  r01,R24 
+0F09  1  1F       ------- 
+0F0A  2  C0 0F    RRC  R0F 
+0F0C  2  02 13    ADD  r01,r03 
+0F0E  1  1F       ------- 
+0F0F  3  9D 02 0F JP  GE,020F 
+0F12  2  1C F7    LD   r01,#F7 
+0F14  2  02 0E    ADD  r00,r0E 
+0F16  1  1E       INC  r01 
+0F17  3  ED 02 0F JP  NZ,020F 
+0F1A  2  1C F1    LD   r01,#F1 
+0F1C  3  05 1A 20 ADD  @R20,R1A 
+0F1F  3  05 02 0F ADD  @R0F,R02 
+0F22  2  1C F7    LD   r01,#F7 
+0F24  3  06 1B 20 ADD 1B,#20 
+0F27  3  05 02 0F ADD  @R0F,R02 
+0F2A  2  1C F7    LD   r01,#F7 
+0F2C  2  02 14    ADD  r01,r04 
+0F2E  1  1E       INC  r01 
+0F2F  3  15 00 10 ADC  @R10,R00 
+0F32  1  1F       ------- 
+0F33  2  2A 05    DJNZ  r02,rel05  ; 0F3A ; ???
+0F35  2  1A 1F    DJNZ  r01,rel1F  ; 0F56 ; ???
+0F37  2  FC 06    LD   r0F,#06 
+0F39  2  1B 1F    JR  LT,1F  ; 0F5A 
+0F3B  2  FC 02    LD   r0F,#02 
+0F3D  2  13 1F    ADC  r01,@r0F 
+0F3F  3  B4 08 0E XOR  R0E,R08 
+0F42  3  1D EE 01 JP  LT,EE01 
+0F45  2  11 20    RLC  @R20 
+0F47  2  4A C0    DJNZ  r04,relC0  ; 0F09 ; ???
+0F49  1  0F       ------- 
+0F4A  2  0A 14    DJNZ  r00,rel14  ; 0F60 ; ???
+0F4C  1  1E       INC  r01 
+0F4D  2  29 09    LD  R09,r02 
+0F4F  1  0E       INC  r00 
+0F50  3  1D D7 00 JP  LT,D700 
+0F53  1  0F       ------- 
+0F54  2  1C F4    LD   r01,#F4 
+0F56  2  00 10    DEC R10 
+0F58  1  1E       INC  r01 
+0F59  3  56 14 18 AND  R14,#18 
+0F5C  2  23 05    SUB  r00,@r05 
+0F5E  2  0B 14    JR  14  ; 0F74 
+0F60  1  1E       INC  r01 
+0F61  3  66 0C 0E TCM  R0C,#0E 
+0F64  3  1D D9 0B JP  LT,D90B 
+0F67  1  0F       ------- 
+0F68  1  1E       INC  r01 
+0F69  3  66 00 10 TCM  R00,#10 
+0F6C  1  1E       INC  r01 
+0F6D  3  56 0D 1A AND  R0D,#1A 
+0F70  1  1F       ------- 
+0F71  2  FC 0E    LD   r0F,#0E 
+0F73  2  1B 1F    JR  LT,1F  ; 0F94 ; ???
+0F75  2  FC 0B    LD   r0F,#0B 
+0F77  2  13 1F    ADC  r01,@r0F 
+0F79  3  AD 0F 0E JP  GT,0F0E 
+0F7C  1  1E       INC  r01 
+0F7D  2  E0 11    RR   R11 
+0F7F  3  14 1F 92 ADC  R92,R1F 
+0F82  2  C0 0F    RRC  R0F 
+0F84  2  00 10    DEC R10 
+0F86  1  1E       INC  r01 
+0F87  3  56 10 14 AND  R10,#14 
+0F8A  1  1E       INC  r01 
+0F8B  3  35 0C 0E SBC  @R0E,R0C 
+0F8E  3  1D EB 0A JP  LT,EB0A 
+0F91  1  0F       ------- 
+0F92  1  1E       INC  r01 
+0F93  1  2E       INC  r02 
+0F94  3  0D 1A 20 JP  1A20 
+0F97  3  05 0B 0F ADD  @R0F,R0B 
+0F9A  2  1C F7    LD   r01,#F7 
+0F9C  1  0E       INC  r00 
+0F9D  2  1B 20    JR  LT,20  ; 0FBF ; ???
+0F9F  3  05 0B 0F ADD  @R0F,R0B 
+0FA2  2  1C F7    LD   r01,#F7 
+0FA4  2  0B 0E    JR  0E  ; 0FB4 
+0FA6  1  1E       INC  r01 
+0FA7  3  ED 0B 0F JP  NZ,0B0F 
+0FAA  2  1C F1    LD   r01,#F1 
+0FAC  2  00 10    DEC R10 
+0FAE  1  1E       INC  r01 
+0FAF  3  56 0A 14 AND  R0A,#14 
+0FB2  1  1E       INC  r01 
+0FB3  2  4B 10    JR  OV,10  ; 0FC5 ; ???
+0FB5  1  0E       INC  r00 
+0FB6  3  1D EB 0A JP  LT,EB0A 
+0FB9  1  0F       ------- 
+0FBA  1  1E       INC  r01 
+0FBB  1  2E       INC  r02 
+0FBC  2  0B 13    JR  13  ; 0FD1 
+0FBE  1  1F       ------- 
+0FBF  2  99 0B    LD  R0B,r09 
+0FC1  1  0F       ------- 
+0FC2  2  1C F7    LD   r01,#F7 
+0FC4  2  02 0E    ADD  r00,r0E 
+0FC6  3  24 30 02 SUB  R02,R30 
+0FC9  2  19 0B    LD  R0B,r01 
+0FCB  2  63 02    TCM  r00@r02 
+0FCD  2  10 
+0FCE  24 4A	; L244A
+0FD0  22
+0FD1  2  13 24    ADC  r02,@r04 
+0FD3  3  56 24 12 AND  R24,#12 
+0FD6  3  24 5E 23 SUB  R23,R5E 
+0FD9  3  14 24 56 ADC  R56,R24 
+0FDC  2  02 15    ADD  r01,r05 
+0FDE  3  24 2A 13 SUB  R13,R2A 
+0FE1  2  1C 24    LD   r01,#24 
+0FE3  3  14 02 0F ADC  R0F,R02 
+0FE6  3  24 30 00 SUB  R00,R30 
+0FE9  2  10 1E    RLC  R1E 
+0FEB  3  56 15 1C AND  R15,#1C 
+0FEE  2  23 11    SUB  r01,@r01 
+0FF0  2  21 1D    INC  @R1D 
+0FF2  2  20 D4    INC  RD4 
+0FF4  2  C0 0F    RRC  R0F 
+0FF6  2  00 10    DEC R10 
+0FF8  3  24 DD 15 SUB  R15,RDD 
+0FFB  2  1C 23    LD   r01,#23 
+0FFD  2  11 17    RLC  @R17 
+0FFF  3  14 23 7A ADC  R7A,R23 
+1002  3  16 0E 23 ADC  R0E,#23 
+1005  2  50 C0    POP  RC0 
+1007  1  0F       ------- 
+1008  3  16 10 24 ADC  R10,#24 
+100B  3  DD 15 1C JP  PL,151C 
+100E  2  23 11    SUB  r01,@r01 
+1010  3  17 14 23 ADC  @R14,#23 
+1013  2  7A 16    DJNZ  r07,rel16  ; 102B ; ???
+1015  1  0E       INC  r00 
+1016  2  23 61    SUB  r06,@r01 
+1018  2  C0 0F    RRC  R0F 
+101A  2  00 10    DEC R10 
+101C  3  24 DD 15 SUB  R15,RDD 
+101F  2  1C 23    LD   r01,#23 
+1021  2  11 17    RLC  @R17 
+1023  2  13 23    ADC  r02,@r03 
+1025  2  B9 18    LD  R18,r0B 
+1027  3  14 
+1028 23 ED ; L23ED 
+102A  2  C0 0F    RRC  R0F 
+102C  2  00 10    DEC R10 
+102E  3  24 DD 15 SUB  R15,RDD 
+1031  2  1C 23    LD   r01,#23 
+1033  2  11 15    RLC  @R15 
+1035  3  14 23 29 ADC  R29,R23 
+1038  2  18 13    LD  r01,R13 
+103A  2  23 F5    SUB  r0F,@r05 
+103C  2  C0 0F    RRC  R0F 
+103E  2  00 10    DEC R10 
+1040  1  1E       INC  r01 
+1041  3  56 21 1D AND  R21,#1D 
+1044  2  20 D4    INC  RD4 
+1046  2  1A 14    DJNZ  r01,rel14  ; 105C  ;???
+1048  2  21 15    INC  @R15 
+104A  2  19 13    LD  R13,r01 
+104C  2  21 01    INC  @R01 
+104E  2  C0 0F    RRC  R0F 
+1050  2  00 10    DEC R10 
+1052  1  1E       INC  r01 
+1053  3  56 21 1D AND  R21,#1D 
+1056  2  20 D4    INC  RD4 
+1058  2  1C 14    LD   r01,#14 
+105A  2  21 90    INC  @R90 
+105C  2  1B 0E    JR  LT,0E  ; 106C 
+105E  2  21 6B    INC  @R6B 
+1060  2  C0 0F    RRC  R0F 
+1062  2  00 10    DEC R10 
+1064  1  1E       INC  r01 
+1065  3  56 21 1D AND  R21,#1D 
+1068  2  20 D4    INC  RD4 
+106A  2  1C 14    LD   r01,#14 
+106C  2  21 90    INC  @R90 
+106E  2  1B 0E    JR  LT,0E  ; 107E ; ???
+1070  2  21 7B    INC  @R7B 
+1072  2  C0 0F    RRC  R0F 
+1074  2  00 10    DEC R10 
+1076  1  1E       INC  r01 
+1077  3  56 21 1D AND  R21,#1D 
+107A  2  20 D4    INC  RD4 
+107C  2  1C 13    LD   r01,#13 
+107E  2  21 CE    INC  @RCE 
+1080  3  1D 14 21 JP  LT,1421 
+1083  1  FE       INC  r0F 
+1084  2  C0 0F    RRC  R0F 
+1086  2  00 10    DEC R10 
+1088  1  1E       INC  r01 
+1089  3  56 21 1D AND  R21,#1D 
+108C  2  20 D4    INC  RD4 
+108E  1  1F       ------- 
+108F  3  14 22 3F ADC  R3F,R22 
+1092  1  1E       INC  r01 
+1093  1  0E       INC  r00 
+1094  2  22 15    SUB  r01,r05 
+1096  2  C0 0F    RRC  R0F 
+1098  2  00 10    DEC R10 
+109A  1  1E       INC  r01 
+109B  3  56 21 1D AND  R21,#1D 
+109E  2  20 D4    INC  RD4 
+10A0  1  1F       ------- 
+10A1  3  14 22 3F ADC  R3F,R22 
+10A4  1  1E       INC  r01 
+10A5  1  0E       INC  r00 
+10A6  2  22 25    SUB  r02,r05 
+10A8  2  C0 0F    RRC  R0F 
+10AA  1  1F       ------- 
+10AB  2  19 22    LD  R22,r01 
+10AD  2  AA 00    DJNZ  r0A,rel00  ; 10AF ; ???
+10AF  2  10 1E    RLC  R1E 
+10B1  3  56 21 1D AND  R21,#1D 
+10B4  2  22 D3    SUB  r0D,P3 
+10B6  2  21 14    INC  @R14 
+10B8  2  22 B8    SUB  r0B,r08 
+10BA  2  20 0E    INC  R0E 
+10BC  2  22 9A    SUB  r09,r0A 
+10BE  2  C0 0F    RRC  R0F 
+10C0  2  00 10    DEC R10 
+10C2  1  1E       INC  r01 
+10C3  3  56 21 1D AND  R21,#1D 
+10C6  2  22 D3    SUB  r0D,r03 
+10C8  2  21 14    INC  @R14 
+10CA  2  22 B8    SUB  r0B,r08 
+10CC  2  20 0E    INC  R0E 
+10CE  2  22 A4    SUB  r0A,r04 
+10D0  2  C0 0F    RRC  R0F 
+10D2  2  21 1D    INC  @R1D 
+10D4  2  20 D4    INC  RD4 
+10D6  2  00 10    DEC R10 
+10D8  1  1E       INC  r01 
+10D9  3  56 21 13 AND  R21,#13 
+10DC  2  20 DE    INC  RDE 
+10DE  2  19 14    LD  R14,r01 
+10E0  2  20 F3    INC  RF3 
+10E2  2  C0 0F    RRC  R0F 
+10E4  2  22 13    SUB  r01,r03 
+10E6  3  24 56 02 SUB  R02,R56 
+10E9  1  0F       ------- 
+10EA  3  24 30 
+10EC     23 14
+10EE     24 56
+10F0  2  02 0F    ADD  r00,r0F 
+10F2  3  24 30 24 SUB  R24,R30 
+10F5  2  12 24    ADC  r02,r04 
+10F7  1  5E       INC  r05 
+10F8  2  02 0F    ADD  r00,r0F 
+10FA  3  24 30 
+
+; Lookup procedure
+; in: r0A=area number
+;     r0B=position number from selected region
+; out: r0C, r0D - data from selected position
+L10FC:  2  70 EB    PUSH REB
+  10FE  2  CC 11    LD   r0C,#11 ; HIGH L111D
+  1100  2  DC 1D    LD   r0D,#1D ; LOW L111D
+  1102  3  90 EA    RL   REA
+  1104  2  02 DA    ADD  r0D,r0A 
+  1106  3  16 EC 00 ADC  REC,#00 
+  1109  2  C2 AC    LDC  r0A,@rr0C ; ok
+  110B  2  A0 EC    INCW REC 
+  110D  2  C2 BC    LDC  r0B,@rr0C ; ok
+  110F  2  50 EC    POP  REC 
+  1111  2  02 BC    ADD  r0B,r0C 
+  1113  3  16 EA 00 ADC  REA,#00 
+  1116  2  C2 CA    LDC  r0C,@rr0A  ; ok
+  1118  2  A0 EA    INCW REA 
+  111A  2  C2 DA    LDC  r0D,@rr0A ; ok
+;-----------------IRQ 2,3--------------------------
+L111C:  1  AF       RET 
+
+; ROM DATA AREA !!!
+L111D:  2  11 39   ; #00 L1139 - set of digits
+ 111F  2  11 F3    ; #01 L11F3
+ 1121  2  12 59    ; #02 L1259
+ 1123  2  12 0F    ; #03 L120F
+ 1125  2  11 99    ; #04 L1199
+ 1127  2  11 D7    ; #05 L11D7
+ 1129  2  11 E1    ; #06 RLC  @RE1 
+ 112B  2  11 E3    ; #07 RLC  @RE3 
+ 112D  2  11 E5    ; #08 RLC  @RE5 
+ 112F  2  11 E7    ; #09 L11E7
+ 1131  2  00 00    ; #0A ????
+ 1133  2  11 59    ; #0B L1159
+ 1135  2  11 49    ; #0C L1149 - set of hex digits for LED
+ 1137  2  12 03    ; #0D L1203
+
+; INDEXED ADDRESSING TABLE #00
+L1139:  3F    ; '0'
+ 113A  30    ; '1'
+ 113B  5B    ; '2'
+ 113C  79    ; '3'
+ 113D  74    ; '4'
+ 113E  6D    ; '5'
+ 113F  6F    ; '6'
+ 1140  38    ; '7'
+ 1141  7F    ; '8'
+ 1142  7D    ; '9'
+ 1143  0F    ; 'C'
+ 1144  5C    ; 'o' (upper)
+ 1145  00    ; ' '
+ 1146  40    ; '-'
+ 1147  7E    ; 'A'
+ 1148  5E    ; 'P'
+
+; INDEXED ADDRESSING TABLE #0C
+L1149:  3F  ; '0'
+ 114A  30  ; '1'
+ 114B  5B  ; '2'
+ 114C  79  ; '3'
+ 114D  74  ; '4'
+ 114E  6D  ; '5'
+ 114F  6F  ; '6'
+ 1150  38  ; '7'
+ 1151  7F  ; '8'
+ 1152  7D  ; '9'
+ 1153  7E  ; 'A'
+ 1154  67  ; 'b'
+ 1155  0F  ; 'C'
+ 1156  73  ; 'd'
+ 1157  4F  ; 'E' 
+ 1158  4E  ; 'F'
+
+; INDEXED ADDRESSING
+L1159:  00  ; ' '
+ 115A  6D  ; '5'
+ 115B  23  ; 'u'
+ 115C  62  ; 'n'
+ 115D  1E  ; far similar to big 'R'
+ 115E  3C  ;
+ 115F  63    LD   P3,#63 
+1160  2  62
+ 08    TCM  r00,r08 
+1162  1  0E       INC  r00 
+1163  2  23 
+1164 4F  ; 'E'
+1165  3  27 33 
+1167 4F  ; 'E'
+1168  2  73 08    TM   r00,@r08 
+116A  1  0E       INC  r00 
+116B  3  66 23 00 TCM  R23,#00 
+116E  4E  ; 'F'
+116F  42  ; 'r'
+1170  02  ; lower part of 'l'
+1171  00  ; ' '
+1172  6D  ; '5'
+1173  2  7B 47    JR  C,47  ; 11BC ; ???
+1175  2  00 7E    DEC R7E 
+1177  07  ; 'L'
+1178  07  ; 'L'
+1179  00  ; ' '
+117A  1  7E       INC  r07 
+117B  2  62 62    TCM  r06,r02 
+117D  2  00 5E    DEC R5E 
+117F  2  62 62    TCM  r06,r02 
+1181  1  4F       WDH 
+1182  2  40 00    DA  R00 
+1184  2  00 0F    DEC R0F 
+1186  3  66 00 00 TCM  R00,#00 
+1189  2  00 00    DEC R00 
+118B  3  76 06 4E TM   R06,#4E 
+118E  3  37 07 07 SBC  @R07,#07 
+1191  1  0F       ------- 
+1192  2  42 73    OR   r07,r03 
+1194  3  47 5E 4F OR  @R5E,#4F 
+1197  2  00 00    DEC R00 
+
+; INDEXED ADDRESSING TABLE #04
+L1199:  01  ; '_'
+119A  66  ; 'h'
+119B  01  ; '_'
+119C  AB  ; 'u.' ??
+119D  2  02 0D    ADD  r00,r0D 
+119F  2  02 90    ; L0290
+11A1  2  02 90    
+11A3  2  02 90     
+11A5  2  02 90    
+11A7  2  02 90     
+11A9  2  02 90     
+11AB  2  02 90     
+11AD  2  02 90     
+11AF  2  02 90     
+11B1  2  11 1C    RLC  @R1C 
+11B3  2  11 1C    RLC  @R1C 
+11B5  2  11 1C    RLC  @R1C 
+11B7  3  05 F5 11 ADD  @R11,PRE0 
+11BA  2  1C 04    LD   r01,#04 
+11BC  2  6B 04    JR  Z,04  ; 11C2 
+11BE  2  68 04    LD  r06,R04 
+11C0  1  6E       INC  r06 
+11C1  1  0E       INC  r00 
+11C2  1  8E       INC  r08 
+11C3  3  04 65 0E ADD  R0E,R65 
+11C6  3  86 03 B0 ------- 
+11C9  2  03 D1    ADD  r0D,@r01 
+11CB  2  11 1C    RLC  @R1C 
+11CD  3  04 2C 04 ADD  R04,R2C 
+11D0  2  41 0E    DA  @R0E 
+11D2  2  40 0E    DA  R0E 
+11D4  1  6E       INC  r06 
+11D5  1  0E       INC  r00 
+11D6  3  75 
+
+; INDEXED ADDRESSING TABLE #5
+L11D7: 02 B0
+ 11D9  2  20 6E
+ 11DB  2  20 73    
+ 11DD  2  20 81    
+ 11DF  2  20 99    
+
+; INDEXED ADDRESSING
+L11E1:  2  20 C9
+; INDEXED ADDRESSING
+L11E3:  2  1C F7
+; INDEXED ADDRESSING
+L11E5:  3  06 53 
+
+; INDEXED ADDRESSING
+L11E7: 00
+11E8  2  FC 07    LD   r0F,#07 
+11EA  2  E2 07    ------- 
+11EC  2  EB 08    JR  NZ,08  ; 11F6 ???
+11EE  3  07 08 45 ADD @08,#45 
+11F1  2  08 85    LD  r00,R85 
+
+; INDEXED ADDRESSING TABLE #01
+L11F3:  2  0B 96   ; L0B96
+11F5  2  08 AB    ; L08AB
+11F7  2  1A DF    ; L1ADF
+11F9  2  20 6E    ; L206E
+11FB  2  20 3E    ; L203E
+11FD  3  24 36    ; L2436
+11FF     1E SUB  R1E,R36 
+1200  2  1E F2 00    ------- 
+1201    0C 
+
+; INDEXED ADDRESSIND
+L1203: 07
+ 1204 32 
+ 1205 07
+ 1206 37
+ 1207 07
+ 1208 37
+ 1209 07
+ 120A 70
+ 120B 11
+ 120C 1C
+ 120D 07
+ 120E B6 
+
+; INDEXED ADDRESSING
+L120F: 0E C2 XOR  R0E,#C2 
+1211  1  0E       INC  r00 
+1212  3  D4 0E DE CALL @rr0E 
+1215  1  0F       ------- 
+1216  2  0C 0F    LD   r00,#0F 
+1218  3  14 0F 1C ADC  R1C,R0F 
+121B  1  0F       ------- 
+121C  3  24 0F 2C SUB  R2C,R0F 
+121F  1  0F       ------- 
+1220  2  2C 0F    LD   r02,#0F 
+1222  2  4A 0F    DJNZ  r04,rel0F  ; 1233 ; ???
+1224  3  56 0F 6A AND  R0F,#6A 
+1227  1  0F       ------- 
+1228  3  84 0F 94 ------- 
+122B  1  0F       ------- 
+122C  2  9C 0F    LD   r09,#0F 
+122E  3  A4 0F AC CP  RAC,R0F 
+1231  1  0F       ------- 
+1232  2  BC 0F    LD   r0B,#0F 
+1234  3  C4 0F E0 ------- 
+1237  1  0F       ------- 
+1238  2  E8 0F    LD  r0E,R0F 
+123A  3  F6 10 08 ------- 
+123D  2  10 1A    RLC  R1A 
+123F  2  10 2C    RLC  R2C 
+1241  2  10 3E    RLC  R3E 
+1243  2  10 50    RLC  R50 
+1245  2  10 62    RLC  R62 
+1247  2  10 74    RLC  R74 
+1249  2  10 86    RLC  R86 
+124B  2  10 98    RLC  R98 
+124D  2  10 AA    RLC  RAA 
+124F  2  10 C0    RLC  RC0 
+1251  2  10 D2    RLC  RD2 
+1253  2  10 E4    RLC  RE4 
+1255  2  10 EC    RLC  REC 
+1257  2  10 F4    RLC  RF4 
+
+; INDEXED ADDRESSING
+1259  1  FF       NOP 
+125A  2  03 11    ADD  r01,@r01 
+125C  2  09 1B    LD  R1B,r00 
+125E  3  06 14 10 ADD 14,#10 
+1261  2  18 01    LD  r01,R01 
+1263  3  16 07 1D ADC  R07,#1D 
+1266  3  04 13 15 ADD  R15,R13 
+1269  2  19 02    LD  R02,r01 
+126B  3  17 08 1A ADC  @R08,#1A 
+126E  3  05 12 00 ADD  @R00,R12 
+1271  2  90 9B    RL  R9B 
+1273  2  9A FF    DJNZ  r09,relFF  ; 1274  ???
+1275  2  1C FF    LD   r01,#FF 
+1277  1  FF       NOP 
+1278  1  FF       NOP 
+
+;-----------------IRQ 1--------------------------
+; Encoded data processing
+
+L1279:  3  56 F1 03 AND  TMR,#03 
+127C  3  56 FB FD AND  IMR,#FD ; disable IRQ1
+127F  3  E6 F3 12 LD   PRE1,#12 
+1282  3  76 66 02 TM   R66,#02 
+1285  3  ED 24 FF JP  NZ,L24FF 
+1288  3  E6 F2 41 LD   T1,#41 
+128B  3  46 F1 0C OR   TMR,#0C 
+128E  2  8B 1B    JR  1B  ; L12AB 
+
+;-----------------IRQ 5--------------------------
+; T1 Timer interrupt handler
+L1290:  3  56 F1 03 AND  TMR,#03 
+1293  2  31 00    SRP  #00 ; select registers 00..0F
+1295  1  FF       NOP 
+1296  1  FF       NOP 
+1297  2  30 56    JP  @rr56 
+
+; IRQ 1 handler
+L1299:  3  D6 15 42 CALL L1542 
+129C  3  E6 F2 D0 LD   T1,#D0 
+129F  3  46 F1 0C OR   TMR,#0C 
+12A2  3  46 36 04 OR   R36,#04 
+12A5  3  E6 55 14 LD   R55,#14 
+12A8  3  8D 13 D3 JP  L13D3 
+
+; IRQ 1 handler (continued)
+L12AB:  3  D6 15 42 CALL L1542 
+12AE  2  9C 09    LD   r09,#09 
+12B0  3  E6 F3 12 LD   PRE1,#12 
+12B3  3  E6 F2 48 LD   T1,#48 
+12B6  3  56 FA DB AND  IRQ,#DB ; reset IRQ5, IRQ2
+12B9  3  46 F1 2C OR   TMR,#2C 
+L12BC:  3  76 FA 04 TM   IRQ,#04 ; check for IRQ2
+12BF  2  EB 0B    JR  NZ,0B  ; L12CC 
+12C1  2  9A F9    DJNZ  r09,relF9  ; L12BC 
+12C3  3  56 F1 03 AND  TMR,#03 
+12C6  3  E6 F2 40 LD   T1,#40 
+12C9  3  46 F1 0C OR   TMR,#0C 
+L12CC:  3  66 3A 30 TCM  R3A,#30 
+12CF  2  EB 05    JR  NZ,05  ; L12D6 
+12D1  3  46 02 04 OR   R02,#04 
+12D4  2  8B 03    JR  03  ; L12D9 
+
+L12D6:  3  56 02 FB AND  R02,#FB 
+L12D9:  3  D6 15 42 CALL L1542 
+12DC  3  56 FA DB AND  IRQ,#DB ; reset IRQ5, IRQ2
+12DF  3  76 39 01 TM   R39,#01 
+12E2  2  6B 19    JR  Z,19  ; L12FD 
+12E4  3  66 3A 30 TCM  R3A,#30 
+12E7  2  EB 14    JR  NZ,14  ; L12FD 
+12E9  3  56 39 FE AND  R39,#FE 
+12EC  3  E6 F2 2B LD   T1,#2B 
+12EF  3  46 F1 0C OR   TMR,#0C 
+12F2  3  46 35 C0 OR   R35,#C0 
+12F5  3  46 33 40 OR   R33,#40 
+12F8  2  B0 32    CLR  R32 
+12FA  3  8D 13 DC JP  L13DC 
+
+L12FD:  3  E6 F3 07 LD   PRE1,#07 
+1300  3  E6 F2 34 LD   T1,#34 
+1303  3  46 F1 AC OR   TMR,#AC 
+1306  2  9C 08    LD   r09,#08 
+L1308:  3  76 FA 04 TM   IRQ,#04 ; check for IRQ2
+130B  2  EB 0E    JR  NZ,0E  ; L131B 
+130D  2  9A F9    DJNZ  r09,relF9  ; L1308 
+130F  3  56 F1 03 AND  TMR,#03 
+1312  3  E6 F2 AA LD   T1,#AA 
+1315  3  46 F1 0C OR   TMR,#0C 
+1318  3  8D 13 D3 JP  L13D3 
+
+L131B:  3  46 E8 08 OR   RE8,#08 
+131E  2  92 8E    LDE  @rr0E,r08 ;
+1320  3  E4 51 45 LD   R45,R51 
+1323  2  AC 46    LD   r0A,#46 
+1325  2  48 FB    LD  r04,IMR 
+1327  3  E6 FB 20 LD   IMR,#20 ; enable IRQ5
+132A  2  98 02    LD  r09,R02 
+132C  3  E6 56 13 LD   R56,#13 
+132F  3  E6 57 39 LD   R57,#39 
+1332  2  CC 80    LD   r0C,#80 
+1334  2  DC 03    LD   r0D,#03 
+1336  1  9F       EI 
+L1337:  2  8B FE    JR  FE  ; L1337 ; Waiting for IRQ5
+1339  2  C3 AC    LDCI @r0A,@rr0C ; ok
+133B  2  00 ED    DEC RED 
+133D  1  EF       CCF 
+133E  2  C3 AC    LDCI @r0A,@rr0C ; ok
+1340  3  46 02 01 OR   R02,#01 
+1343  2  00 ED    DEC RED 
+1345  2  C3 AC    LDCI @r0A,@rr0C ; ok
+1347  2  00 ED    DEC RED 
+1349  1  FF       NOP 
+134A  2  C3 AC    LDCI @r0A,@rr0C ; ok
+134C  2  00 ED    DEC RED 
+134E  2  99 02    LD  R02,r09 
+1350  2  C3 AC    LDCI @r0A,@rr0C ; ok
+1352  2  00 ED    DEC RED 
+1354  3  56 F1 03 AND  TMR,#03 
+1357  2  C3 AC    LDCI @r0A,@rr0C ; ok
+1359  3  06 FF 03 ADD FF,#03 
+135C  2  49 FB    LD  IMR,r04 ; enable/disable IRQs
+135E  3  E6 F2 5D LD   T1,#5D 
+1361  3  46 F1 0C OR   TMR,#0C 
+1364  2  CC 40    LD   r0C,#40 
+1366  2  DC 5A    LD   r0D,#5A 
+1368  2  82 BC    LDE  r0B,@rr0C 
+136A  3  B6 EB A0 XOR  REB,#A0 
+136D  2  48 46    LD  r04,R46 
+136F  2  B2 4B    XOR  r04,r0B 
+1371  3  76 E4 E0 TM   RE4,#E0 
+1374  2  EB 5B    JR  NZ,5B  ; L13D1 
+1376  2  48 4B    LD  r04,R4B 
+1378  2  F0 E4    SWAP RE4 
+137A  2  10 E4    RLC  RE4 
+137C  2  10 32    RLC  R32 
+137E  2  48 49    LD  r04,R49 
+1380  2  60 E4    COM  RE4 
+1382  3  A4 47 E4 CP  RE4,R47 
+1385  2  EB 4C    JR  NZ,4C  ; L13D3 
+1387  2  48 4A    LD  r04,R4A 
+1389  2  60 E4    COM  RE4 
+138B  3  A4 48 E4 CP  RE4,R48 
+138E  2  EB 43    JR  NZ,43  ; L13D3 
+1390  2  48 46    LD  r04,R46 
+1392  2  F0 E4    SWAP RE4 
+1394  3  B4 46 E4 XOR  RE4,R46 
+1397  3  B4 4B E4 XOR  RE4,R4B 
+139A  3  56 E4 F0 AND  RE4,#F0 
+139D  2  EB 05    JR  NZ,05  ; L13A4 
+139F  3  56 5E 7F AND  R5E,#7F 
+13A2  2  8B 28    JR  28  ; L13CC 
+
+L13A4:  2  DC 5C    LD   r0D,#5C 
+13A6  2  82 9C    LDE  r09,@rr0C 
+13A8  2  B2 49    XOR  r04,r09 
+13AA  3  56 E4 F0 AND  RE4,#F0 
+13AD  2  F0 E4    SWAP RE4 
+13AF  2  AC 15    LD   r0A,#15 
+13B1  2  BC 5A    LD   r0B,#5A 
+13B3  2  02 B4    ADD  r0B,r04 
+13B5  3  16 EA 00 ADC  REA,#00 
+13B8  2  82 4A    LDE  r04,@rr0A 
+13BA  3  76 E4 FC TM   RE4,#FC 
+13BD  2  EB 14    JR  NZ,14  ; L13D3 
+13BF  2  49 10    LD  R10,r04 
+13C1  3  46 33 04 OR   R33,#04 
+
+L13C4:  3  76 10 03 TM   R10,#03 
+13C7  2  EB 13    JR  NZ,13  ; L13DC 
+13C9  3  B6 35 C0 XOR  R35,#C0 
+L13CC:  3  56 33 FB AND  R33,#FB 
+13CF  2  8B 0B    JR  0B  ; L13DC 
+
+L13D1:  2  B0 32    CLR  R32 
+L13D3:  3  76 33 04 TM   R33,#04 
+13D6  2  6B 04    JR  Z,04  ; L13DC 
+13D8  2  00 10    DEC R10 
+13DA  2  8B E8    JR  E8  ; L13C4 
+; IRQ 1 handler
+L13DC:  3  D6 15 42 CALL L1542 
+13DF  3  46 03 40 OR   P3,#40 
+13E2  3  56 FA DB AND  IRQ,#DB ; reset IRQ5, IRQ2
+13E5  3  E6 F3 07 LD   PRE1,#07 
+13E8  3  E6 F2 32 LD   T1,#32 
+13EB  2  5C 2C    LD   r05,#2C 
+13ED  3  66 3A 30 TCM  R3A,#30 
+13F0  2  EB 0A    JR  NZ,0A  ; L13FC 
+13F2  3  46 E5 80 OR   RE5,#80 
+13F5  2  82 4E    LDE  r04,@rr0E 
+13F7  3  46 E8 40 OR   RE8,#40 
+13FA  2  92 8E    LDE  @rr0E,r08 ;
+
+L13FC:  3  44 E5 F1 OR   TMR,RE5 
+13FF  2  9C 08    LD   r09,#08 
+L1401:  3  76 FA 04 TM   IRQ,#04 ; check for IRQ2
+1404  2  EB 0B    JR  NZ,0B  ; L1411 
+1406  2  9A F9    DJNZ  r09,relF9  ; L1401 
+1408  3  56 F1 83 AND  TMR,#83 
+140B  3  E6 F2 08 LD   T1,#08 
+140E  3  46 F1 0C OR   TMR,#0C 
+L1411:  3  56 FA FB AND  IRQ,#FB ; reset IRQ2
+1414  2  82 4E    LDE  r04,@rr0E 
+1416  3  56 E8 57 AND  RE8,#57 
+1419  3  76 33 40 TM   R33,#40 
+141C  2  6B 08    JR  Z,08  ; L1426 
+141E  3  76 35 40 TM   R35,#40 
+1421  2  6B 03    JR  Z,03  ; L1426 
+1423  3  46 E8 20 OR   RE8,#20 
+L1426:  2  92 8E    LDE  @rr0E,r08 ;
+L1428:  3  76 FA 20 TM   IRQ,#20 ; check for IRQ5
+142B  2  6B FB    JR  Z,FB  ; L1428 
+142D  2  98 02    LD  r09,R02 
+142F  3  56 F1 03 AND  TMR,#03 
+1432  3  56 FA DF AND  IRQ,#DF ; reset IRQ5
+1435  2  48 FA    LD  r04,IRQ 
+1437  3  E6 F3 E2 LD   PRE1,#E2 
+143A  3  E4 58 11 LD   R11,R58 
+143D  3  D6 15 63 CALL L1563 
+1440  2  A9 F2    LD  T1,r0A 
+1442  3  46 F1 0C OR   TMR,#0C 
+1445  3  76 E4 04 TM   RE4,#04 
+1448  2  6B 0E    JR  Z,0E  ; L1458 
+144A  3  76 3A 10 TM   R3A,#10 
+144D  2  6B 15    JR  Z,15  ; L1464 
+144F  2  00 55    DEC R55 
+1451  2  EB 14    JR  NZ,14  ; L1467 
+1453  3  56 3A EF AND  R3A,#EF 
+1456  2  8B 0C    JR  0C  ; L1464 
+
+L1458:  3  76 3A 10 TM   R3A,#10 
+145B  2  EB 07    JR  NZ,07  ; L1464 
+145D  2  00 55    DEC R55 
+145F  2  EB 06    JR  NZ,06  ; L1467 
+1461  3  46 3A 10 OR   R3A,#10 
+L1464:  3  E6 55 14 LD   R55,#14 
+L1467:  3  76 E8 60 TM   RE8,#60 
+146A  2  6B 03    JR  Z,03  ; L146F 
+146C  3  56 02 DF AND  R02,#DF 
+L146F:  3  D6 1B 34 CALL L1B34 
+1472  2  58 3A    LD  r05,R3A 
+1474  3  56 E5 03 AND  RE5,#03 
+1477  3  56 E7 10 AND  RE7,#10 
+147A  2  D0 E7    SRA  RE7 
+147C  2  D0 E7    SRA  RE7 
+147E  2  42 57    OR   r05,r07 
+1480  2  82 4E    LDE  r04,@rr0E 
+1482  3  56 E8 F8 AND  RE8,#F8 
+1485  2  42 85    OR   r08,r05 
+1487  2  92 8E    LDE  @rr0E,r08 
+1489  3  76 03 10 TM   P3,#10 
+148C  2  EB 0C    JR  NZ,0C  ; L149A 
+148E  3  E6 F6 D0 LD   P2M,#D0 
+1491  1  FF       NOP 
+1492  1  FF       NOP 
+1493  1  FF       NOP 
+1494  3  E4 02 FE LD   SPH,R02 
+1497  3  E6 F6 10 LD   P2M,#10 
+L149A:  3  D6 15 42 CALL L1542 
+149D  2  AC 83    LD   r0A,#83 
+149F  3  D6 15 49 CALL L1549 
+14A2  3  D6 15 3D CALL L153D 
+14A5  3  D6 15 63 CALL L1563 
+14A8  3  D6 15 3D CALL L153D 
+14AB  2  AC 6D    LD   r0A,#6D 
+14AD  3  D6 15 49 CALL L1549 
+14B0  2  20 51    INC  R51 
+14B2  3  D6 15 3D CALL L153D 
+14B5  3  56 FA D9 AND  IRQ,#D9 ; reset IRQ5, IRQ2, IRQ1
+14B8  3  E6 F3 07 LD   PRE1,#07 
+14BB  3  E6 F2 B0 LD   T1,#B0 
+14BE  3  46 F1 AC OR   TMR,#AC 
+14C1  2  82 4E    LDE  r04,@rr0E 
+14C3  3  76 E8 20 TM   RE8,#20 
+14C6  2  6B 05    JR  Z,05  ; L14CD 
+14C8  3  56 E8 9F AND  RE8,#9F 
+14CB  2  92 8E    LDE  @rr0E,r08 
+L14CD:  2  9C 0A    LD   r09,#0A 
+L14CF:  3  76 FA 04 TM   IRQ,#04 ; check for IRQ2
+14D2  2  EB 22    JR  NZ,22  ; 14F6 
+14D4  2  9A F9    DJNZ  r09,relF9  ; L14CF 
+L14D6:  2  EC 80    LD   r0E,#80 
+14D8  2  FC 00    LD   r0F,#00 
+14DA  2  82 4E    LDE  r04,@rr0E 
+14DC  3  56 E8 9F AND  RE8,#9F 
+14DF  2  92 8E    LDE  @rr0E,r08 
+14E1  3  46 FB 02 OR   IMR,#02 ; enable IRQ1
+14E4  3  56 F1 03 AND  TMR,#03 
+14E7  3  E6 F3 12 LD   PRE1,#12 
+14EA  3  E6 F2 3C LD   T1,#3C 
+14ED  3  46 F1 0C OR   TMR,#0C 
+14F0  3  46 02 20 OR   R02,#20 
+14F3  3  8D 12 99 JP  L1299 
+
+14F6  3  76 3A 10 TM   R3A,#10 
+14F9  2  6B DB    JR  Z,DB  ; L14D6 
+14FB  2  98 32    LD  r09,R32 
+14FD  3  56 E9 07 AND  RE9,#07 
+1500  3  A6 E9 03 CP  RE9,#03 
+1503  2  6B 05    JR  Z,05  ; L150A 
+1505  3  A6 E9 04 CP  RE9,#04 
+1508  2  EB CC    JR  NZ,CC  ; L14D6 
+L150A:  3  56 FB FD AND  IMR,#FD ; disable IRQ1
+150D  2  82 4E    LDE  r04,@rr0E 
+150F  3  46 E8 80 OR   RE8,#80 
+1512  3  56 E8 9F AND  RE8,#9F 
+1515  2  92 8E    LDE  @rr0E,r08 ;
+1517  2  AC 78    LD   r0A,#78 
+L1519:  3  76 FA 20 TM   IRQ,#20 ; check for IRQ5
+151C  2  6B FB    JR  Z,FB  ; L1519 
+151E  3  76 03 02 TM   P3,#02 
+1521  2  6B 02    JR  Z,02  ; L1525 
+1523  2  AC 6A    LD   r0A,#6A 
+
+L1525:  3  56 FA DF AND  IRQ,#DF ; reset IRQ5
+1528  3  D6 15 42 CALL L1542 
+152B  3  E6 F3 12 LD   PRE1,#12 
+152E  2  A9 F2    LD  T1,r0A 
+1530  3  46 F1 0C OR   TMR,#0C 
+1533  2  82 4E    LDE  r04,@rr0E 
+1535  3  56 E8 7F AND  RE8,#7F 
+1538  2  92 8E    LDE  @rr0E,r08 ;
+153A  3  8D 12 CC JP  L12CC 
+
+L153D:  2  A9 F2    LD  T1,r0A 
+153F  3  46 F1 0C OR   TMR,#0C 
+L1542:  2  50 56    POP  R56 
+1544  2  50 57    POP  R57 
+1546  2  31 20    SRP  #20 ; select registers 20..2F
+1548  1  BF       IRET 
+
+L1549:  3  56 03 DF AND  P3,#DF 
+154C  2  48 11    LD  r04,R11 
+154E  3  76 11 C0 TM   R11,#C0 
+1551  2  6B 02    JR  Z,02  ; L1555 
+1553  2  4C 01    LD   r04,#01 
+L1555:  2  22 A4    SUB  r0A,r04 
+1557  2  22 A4    SUB  r0A,r04 
+1559  1  AF       RET 
+
+; ???
+155A  1  FF       NOP 
+155B  2  00 01    DEC R01 
+155D  1  FF       NOP 
+155E  2  02 FF    ADD  r0F,r0F 
+1560  1  FF       NOP 
+1561  1  FF       NOP 
+1562  2  03 
+
+L1563:   82 AE    LDE r0A,@rr0E
+1565  3  46 E8 10 OR   RE8,#10 
+1568  2  92 8E    LDE  @rr0E,r08 ;
+156A  3  56 E8 EF AND  RE8,#EF 
+156D  2  92 8E    LDE  @rr0E,r08 ;
+156F  3  46 03 20 OR   P3,#20 
+1572  2  A8 11    LD  r0A,R11 
+1574  3  76 11 C0 TM   R11,#C0 
+1577  2  6B 02    JR  Z,02  ; L157B 
+1579  2  AC 01    LD   r0A,#01 
+L157B:  2  90 EA    RL  REA 
+157D  1  AF       RET 
+
+;-----------------IRQ 0--------------------------
+; Infrared port interrupt handle
+
+L157E:  3  56 FB EE AND  IMR,#EE ; disable IRQ0 and IRQ4
+1581  1  9F       EI 
+1582  2  00 52    DEC R52 
+1584  2  6B 45    JR  Z,45  ; L15CB 
+1586  3  A6 52 0E CP  R52,#0E 
+1589  2  EB 0F    JR  NZ,0F  ; L159A 
+158B  3  56 F1 FC AND  TMR,#FC 
+158E  3  56 FA EF AND  IRQ,#EF ; reset IRQ4
+1591  3  E6 F5 10 LD   PRE0,#10 
+1594  3  E6 F4 9D LD   T0,#9D 
+1597  3  46 F1 03 OR   TMR,#03 
+L159A:  1  8F       DI 
+159B  3  46 FB 11 OR   IMR,#11 ; enable IRQ0 and IRQ4
+159E  1  BF       IRET 
+
+;-----------------IRQ 4--------------------------
+L159F:  3  56 FB EE AND  IMR,#EE ; disable IRQ0 and IRQ4
+15A2  1  9F       EI 
+15A3  2  00 50    DEC R50 
+15A5  2  6B 1C    JR  Z,1C  ; L15C3 
+15A7  3  A6 50 08 CP  R50,#08 
+15AA  2  7B 0D    JR  C,0D  ; L15B9 
+15AC  3  56 F1 FC AND  TMR,#FC 
+15AF  3  E6 F5 2D LD   PRE0,#2D 
+15B2  3  E6 F4 82 LD   T0,#82 
+15B5  3  46 F1 03 OR   TMR,#03 
+15B8  1  DF       SCF 
+L15B9:  3  76 03 04 TM   P3,#04 
+15BC  2  EB 01    JR  NZ,01  ; L15BF 
+15BE  1  EF       CCF 
+L15BF:  2  10 54    RLC  R54 
+15C1  2  8B D7    JR  D7  ; L159A 
+L15C3:  3  56 5B 7F AND  R5B,#7F 
+15C6  3  76 03 04 TM   P3,#04 
+15C9  2  EB 03    JR  NZ,03  ; L15CE 
+L15CB:  3  E6 5B 05 LD   R5B,#05 
+L15CE:  3  56 F1 FC AND  TMR,#FC 
+15D1  3  56 FA EF AND  IRQ,#EF ; reset IRQ4
+15D4  2  B0 F4    CLR  T0 
+15D6  2  B0 F5    CLR  PRE0 
+15D8  3  46 F1 03 OR   TMR,#03 
+15DB  1  BF       IRET 
+
+L15DC:  3  76 02 10 TM   R02,#10 
+15DF  2  EB 03    JR  NZ,03  ; L15E4 
+15E1  3  56 30 FD AND  R30,#FD 
+L15E4:  1  AF       RET 
+
+L15E5:  3  76 30 02 TM   R30,#02 
+15E8  2  EB F2    JR  NZ,F2  ; L15DC 
+15EA  3  76 02 10 TM   R02,#10 
+15ED  2  6B F5    JR  Z,F5  ; L15E4 
+15EF  3  46 30 02 OR   R30,#02 
+15F2  3  76 30 40 TM   R30,#40 
+15F5  2  EB 07    JR  NZ,07  ; L15FE 
+15F7  3  56 02 7F AND  R02,#7F 
+15FA  2  8C 4E    LD   r08,#4E 
+15FC  2  8B 0C    JR  0C  ; L160A 
+
+L15FE:  2  8C 4C    LD   r08,#4C 
+1600  3  76 02 80 TM   R02,#80 
+1603  2  6B 02    JR  Z,02  ; L1607 
+1605  1  8E       INC  r08 
+1606  1  8E       INC  r08 
+L1607:  3  B6 02 80 XOR  R02,#80 
+L160A:  2  6C 80    LD   r06,#80 
+160C  2  7C 01    LD   r07,#01 
+160E  2  93 86    LDEI @r06,@rr08 
+1610  2  93 86    LDEI @r06,@rr08 
+1612  3  76 30 80 TM   R30,#80 
+1615  2  6B 05    JR  Z,05  ; L161C 
+1617  3  46 02 40 OR   R02,#40 
+161A  2  8B 03    JR  03  ; L161F 
+
+L161C:  3  56 02 BF AND  R02,#BF 
+L161F:  3  D6 1B 87 CALL L1B87 
+1622  3  D6 0B 80 CALL L0B80 
+1625  2  20 64    INC  R64 
+1627  3  76 64 07 TM   R64,#07 
+162A  2  EB 03    JR  NZ,03  ; L162F 
+162C  3  E6 5D 01 LD   R5D,#01 
+L162F:  3  76 33 18 TM   R33,#18 
+1632  3  ED 17 6E JP  NZ,176E 
+1635  3  76 3A 01 TM   R3A,#01 
+1638  2  EB 29    JR  NZ,29  ; L1663 
+163A  3  76 30 10 TM   R30,#10 
+163D  2  6B 09    JR  Z,09  ; L1648 
+163F  3  76 3E 10 TM   R3E,#10 
+1642  2  6B 1F    JR  Z,1F  ; L1663 
+1644  2  5C 00    LD   r05,#00 
+1646  2  8B 18    JR  18  ; L1660 
+
+L1648:  2  5C CC    LD   r05,#CC 
+164A  3  76 30 04 TM   R30,#04 
+164D  2  EB 11    JR  NZ,11  ; L1660 
+164F  3  56 30 7F AND  R30,#7F 
+1652  2  0C 40    LD   r00,#40 
+1654  2  1C 57    LD   r01,#57 
+1656  2  82 20    LDE  r02,@rr00 
+1658  3  76 E2 40 TM   RE2,#40 
+165B  2  6B 03    JR  Z,03  ; L1660 
+165D  3  46 30 80 OR   R30,#80 
+L1660:  3  8D 17 3B JP  L173B 
+
+L1663:  3  76 36 80 TM   R36,#80 
+1666  2  EB E0    JR  NZ,E0  ; L1648 
+1668  3  D6 1B 42 CALL L1B42 
+166B  2  6B 17    JR  Z,17  ; L1684 
+166D  3  56 30 3B AND  R30,#3B 
+1670  3  76 33 20 TM   R33,#20 
+1673  3  ED 17 39 JP  NZ,L1739 
+1676  2  0C FF    LD   r00,#FF 
+L1678:  1  0E       INC  r00 
+1679  2  C0 E5    RRC  RE5 
+167B  2  FB FB    JR  UGE,FB  ; L1678 
+167D  3  46 E0 B0 OR   RE0,#B0 
+1680  2  58 E0    LD  r05,RE0 
+1682  2  8B DC    JR  DC  ; L1660 
+
+L1684:  3  76 36 20 TM   R36,#20 
+1687  2  6B 0A    JR  Z,0A  ; L1693 
+1689  2  58 3D    LD  r05,R3D 
+168B  3  46 E5 C0 OR   RE5,#C0 
+168E  3  56 30 3F AND  R30,#3F 
+1691  2  8B CD    JR  CD  ; L1660 
+
+L1693:  3  76 36 40 TM   R36,#40 
+1696  2  6B 10    JR  Z,10  ; L16A8 
+1698  3  76 3E 80 TM   R3E,#80 
+169B  2  EB 0B    JR  NZ,0B  ; L16A8 
+169D  3  76 3E 40 TM   R3E,#40 
+16A0  3  6D 17 32 JP  Z,L1732 
+16A3  2  5C FD    LD   r05,#FD 
+16A5  3  8D 17 3B JP  L173B 
+
+L16A8:  3  76 36 08 TM   R36,#08 
+16AB  3  6D 16 CD JP  Z,L16CD 
+16AE  3  A6 61 13 CP  R61,#13 
+16B1  3  6D 1A 13 JP  Z,L1A13 
+16B4  3  A6 61 23 CP  R61,#23 
+16B7  3  6D 24 65 JP  Z,L2465 
+16BA  3  A6 61 22 CP  R61,#22 
+16BD  3  6D 24 6C JP  Z,L246C 
+16C0  3  A6 61 24 CP  R61,#24 
+16C3  3  6D 09 C4 JP  Z,L09C4 
+16C6  3  56 30 3F AND  R30,#3F 
+16C9  2  5C CC    LD   r05,#CC 
+16CB  2  8B 67    JR  67  ; L1734 
+
+L16CD:  3  A6 61 13 CP  R61,#13 
+16D0  3  6D 1A 13 JP  Z,L1A13 
+16D3  3  A6 61 23 CP  R61,#23 
+16D6  3  6D 24 65 JP  Z,L2465 
+16D9  3  A6 61 22 CP  R61,#22 
+16DC  3  6D 24 6C JP  Z,L246C 
+16DF  3  A6 61 24 CP  R61,#24 
+16E2  3  6D 09 C4 JP  Z,L09C4 
+16E5  3  76 3A 40 TM   R3A,#40 
+16E8  2  6B 43    JR  Z,43  ; L172D 
+16EA  3  76 33 01 TM   R33,#01 
+16ED  2  6B 05    JR  Z,05  ; L16F4 
+16EF  3  56 30 3F AND  R30,#3F 
+16F2  2  8B 45    JR  45  ; L1739 
+
+L16F4:  3  46 30 40 OR   R30,#40 
+16F7  3  76 65 01 TM   R65,#01 
+16FA  2  EB 0C    JR  NZ,0C  ; L1708 
+16FC  3  D6 0B 06 CALL L0B06 
+16FF  2  EB 07    JR  NZ,07  ; L1708 
+1701  2  BC 34    LD   r0B,#34 
+1703  3  56 36 EF AND  R36,#EF 
+1706  2  8B 0A    JR  0A  ; L1712 
+
+L1708:  3  76 30 08 TM   R30,#08 
+170B  2  6B 08    JR  Z,08  ; L1715 
+170D  2  BC 38    LD   r0B,#38 
+170F  3  56 36 EF AND  R36,#EF 
+L1712:  3  8D 23 D0 JP  L23D0 
+
+L1715:  2  5C CC    LD   r05,#CC 
+1717  3  76 36 10 TM   R36,#10 
+171A  2  EB 1F    JR  NZ,1F  ; L173B 
+171C  2  BC 3C    LD   r0B,#3C 
+171E  3  76 12 40 TM   R12,#40 
+1721  2  EB EF    JR  NZ,EF  ; L1712 
+1723  2  48 1B    LD  r04,R1B 
+1725  3  56 E4 03 AND  RE4,#03 
+1728  2  58 1F    LD  r05,R1F 
+172A  3  8D 09 F5 JP  L09F5 
+
+L172D:  3  56 30 3F AND  R30,#3F 
+1730  2  8B 07    JR  07  ; L1739 
+
+L1732:  2  5C FC    LD   r05,#FC 
+L1734:  3  76 33 01 TM   R33,#01 
+1737  2  EB 02    JR  NZ,02  ; L173B 
+L1739:  2  58 3C    LD  r05,R3C 
+
+L173B:  3  76 30 04 TM   R30,#04 
+ 173E  2  6B 0B    JR  Z,0B  ; L174B 
+ 1740  3  46 30 40 OR   R30,#40 
+ 1743  3  E6 4D 47 LD   R4D,#47 
+ 1746  3  E6 4C 40 LD   R4C,#40 
+ 1749  2  8B 0B    JR  0B  ; L1756 
+
+
+; Get LED values (' ',' ') from table
+; in: r05 = hhhh llll - first and second LED digit code from table #00
+L174B:  2  70 E5    PUSH RE5 
+  174D  2  6C 4C    LD   r06,#4C ; where to put LED code (beginning area)
+  174F  2  5C CC    LD   r05,#CC ; ' ',' '
+  1751  3  D6 17 58 CALL L1758 ; get LED codes for r05 and put them @r06
+  1754  2  50 E5    POP  RE5 
+L1756:  2  6C 4E    LD   r06,#4E 
+; 
+; Get LED codes and place it from memory @r06
+; in: r05: hhhh llll
+; out: @r06, @(r06+1)
+L1758:  2  70 E5    PUSH RE5 
+  175A  3  D6 17 61 CALL L1761 
+  175D  2  50 E5    POP  RE5 
+  175F  2  F0 E5    SWAP RE5 
+L1761:  3  56 E5 0F AND  RE5,#0F 
+  1764  2  AC 00    LD   r0A,#00  ; set LED table #00
+  1766  2  B8 E5    LD  r0B,RE5 
+  1768  3  D6 10 FC CALL L10FC  ; LED lookup
+  176B  2  F3 6C    LD  @r06,r0C 
+  176D  1  6E       INC  r06    ; set pointer to next position for LED code
+  176E  1  AF       RET 
+
+L176F:  2  70 E9    PUSH RE9 
+1771  2  4C 40    LD   r04,#40 
+1773  2  5C F5    LD   r05,#F5 
+1775  2  92 14    LDE  @rr04,r01 ;
+1777  3  D6 19 FE CALL L19FE 
+177A  3  76 33 10 TM   R33,#10 
+177D  2  EB 1C    JR  NZ,1C  ; L179B      
+177F  2  4C 40    LD   r04,#40 
+1781  2  5C 57    LD   r05,#57 
+1783  2  82 74    LDE  r07,@rr04 
+1785  3  76 E7 02 TM   RE7,#02 
+1788  2  6B 11    JR  Z,11  ; L179B 
+178A  3  A6 E1 53 CP  RE1,#53 
+178D  2  FB 0C    JR  UGE,0C  ; L179B 
+178F  2  5C 5C    LD   r05,#5C 
+1791  2  02 51    ADD  r05,r01 
+1793  2  82 74    LDE  r07,@rr04 
+1795  2  42 77    OR   r07,r07 
+1797  2  6B 02    JR  Z,02  ; L179B 
+1799  2  18 E7    LD  r01,RE7 
+L179B:  3  76 65 08 TM   R65,#08 
+179E  2  EB 0D    JR  NZ,0D  ; L17AD 
+17A0  3  76 E1 80 TM   RE1,#80 
+17A3  2  EB 05    JR  NZ,05  ; L17AA 
+17A5  3  56 3A FD AND  R3A,#FD 
+17A8  2  8B 03    JR  03  ; L17AD 
+
+L17AA:  3  46 3A 02 OR   R3A,#02 
+L17AD:  3  76 66 04 TM   R66,#04 
+17B0  3  ED 1A 45 JP  NZ,1A45 
+17B3  3  56 EF FD AND  REF,#FD 
+17B6  3  46 03 10 OR   P3,#10 
+17B9  3  E6 F6 10 LD   P2M,#10 
+17BC  3  56 02 3F AND  R02,#3F 
+17BF  2  2C 19    LD   r02,#19 
+17C1  2  3C 34    LD   P3,#34 
+17C3  3  76 66 01 TM   R66,#01 
+17C6  2  6B 04    JR  Z,04  ; L17CC 
+17C8  2  2C 19    LD   r02,#19 
+17CA  2  3C 64    LD   P3,#64 
+L17CC:  3  76 66 01 TM   R66,#01 
+17CF  3  6D 18 38 JP  Z,L1838 
+17D2  2  48 E1    LD  r04,RE1 
+17D4  2  08 E1    LD  r00,RE1 
+17D6  3  56 E0 7F AND  RE0,#7F 
+17D9  3  A6 E0 5F CP  RE0,#5F 
+17DC  3  7D 18 38 JP  C,L1838 
+17DF  3  56 E1 7F AND  RE1,#7F 
+17E2  3  26 E1 5F SUB  RE1,#5F 
+17E5  2  2C 40    LD   r02,#40 
+17E7  2  3C F6    LD   P3,#F6 
+L17E9:  2  82 02    LDE  r00,@rr02 
+17EB  3  56 E0 3F AND  RE0,#3F 
+17EE  3  A6 E0 00 CP  RE0,#00 
+17F1  2  6B 11    JR  Z,11  ; L1804 
+17F3  2  A2 10    CP  r01,r00 
+17F5  2  7B 1E    JR  C,1E  ; L1815 
+17F7  2  22 10    SUB  r01,r00 
+17F9  3  06 E3 03 ADD E3,#03 
+17FC  3  16 E2 00 ADC  RE2,#00 
+17FF  3  A6 E3 FF CP  RE3,#FF 
+1802  2  EB E5    JR  NZ,E5  ; L17E9 
+L1804:  2  2C 19    LD   r02,#19 
+1806  2  3C 64    LD   P3,#64 
+1808  2  18 E4    LD  r01,RE4 
+180A  3  8D 18 38 JP  L1838 
+
+; NO ENTRY ???
+180D  3  24 D1 12 SUB  R12,RD1 
+1810  2  11 08    RLC  @R08 
+1812  2  39 00    LD  R00,r03 
+1814  2  00 
+L1815: 46
+1816  1  EF       CCF 
+1817  2  02 82    ADD  r08,r02 
+1819  2  02 56    ADD  r05,r06 
+181B  2  E0 C0    RR   RC0 
+181D  2  4C 
+T181E:   78 A6    LD  r07,RA6
+181F  3  E0 00    RR  R00 
+1822  2  6B 10    JR  Z,10  ; L1834 
+1824  2  4C 8C    LD   r04,#8C 
+1826  3  A6 E0 40 CP  RE0,#40 
+1829  2  6B 09    JR  Z,09  ; L1834 
+182B  2  4C A0    LD   r04,#A0 
+182D  3  A6 E0 80 CP  RE0,#80 
+1830  2  6B 02    JR  Z,02  ; L1834 
+1832  2  4C 00    LD   r04,#00 
+L1834:  2  B0 E0    CLR  RE0 
+1836  2  8B 52    JR  52  ; L188A 
+
+L1838:  2  82 02    LDE  r00,@rr02 
+183A  2  A2 10    CP  r01,r00 
+183C  2  FB 08    JR  UGE,08  ; L1846 
+183E  3  06 E3 03 ADD E3,#03 
+1841  3  16 E2 00 ADC  RE2,#00 
+1844  2  8B F2    JR  F2  ; L1838 
+
+L1846:  2  6C 10    LD   r06,#10 
+1848  2  A0 E2    INCW RE2 
+184A  2  82 42    LDE  r04,@rr02 
+184C  2  90 E4    RL  RE4 
+184E  2  90 E4    RL  RE4 
+1850  3  56 E4 03 AND  RE4,#03 
+1853  2  6B 04    JR  Z,04  ; L1859 
+L1855:  2  90 E6    RL  RE6 
+1857  2  4A FC    DJNZ  r04,relFC  ; L1855 
+L1859:  2  22 10    SUB  r01,r00 
+185B  2  B0 E0    CLR  RE0 
+185D  3  76 66 01 TM   R66,#01 
+1860  2  EB 16    JR  NZ,16  ; L1878 
+1862  2  4C 05    LD   r04,#05 
+L1864:  1  CF       RCF 
+1865  2  10 E1    RLC  RE1 
+1867  2  10 E0    RLC  RE0 
+1869  2  4A F9    DJNZ  r04,relF9  ; L1864 
+186B  2  58 E1    LD  r05,RE1 
+186D  2  48 E0    LD  r04,RE0 
+186F  1  CF       RCF 
+1870  2  10 E5    RLC  RE5 
+1872  2  10 E4    RLC  RE4 
+1874  2  02 15    ADD  r01,r05 
+1876  2  12 04    ADC  r00,r04 
+L1878:  2  A0 E2    INCW RE2 
+187A  2  82 72    LDE  r07,@rr02 
+187C  3  76 66 01 TM   R66,#01 
+187F  2  6B 5A    JR  Z,5A  ; L18DB 
+1881  2  4C 8C    LD   r04,#8C 
+1883  3  76 E7 01 TM   RE7,#01 
+1886  2  6B 02    JR  Z,02  ; L188A 
+1888  2  4C A0    LD   r04,#A0 
+L188A:  2  88 E0    LD  r08,RE0 
+188C  2  98 E1    LD  r09,RE1 
+188E  2  B0 E0    CLR  RE0 
+1890  2  B0 E1    CLR  RE1 
+1892  2  5C 08    LD   r05,#08 
+L1894:  2  C0 E4    RRC  RE4 
+1896  2  FB 04    JR  UGE,04  ; L189C 
+1898  2  02 19    ADD  r01,r09 
+189A  2  12 08    ADC  r00,r08 
+L189C:  1  CF       RCF 
+189D  2  10 E9    RLC  RE9 
+189F  2  10 E8    RLC  RE8 
+18A1  2  5A F1    DJNZ  r05,relF1  ; L1894 
+18A3  3  76 EF 02 TM   REF,#02 
+18A6  2  6B 30    JR  Z,30  ; L18D8 
+18A8  2  A0 E2    INCW RE2 
+18AA  2  82 42    LDE  r04,@rr02 
+18AC  2  A0 E2    INCW RE2 
+18AE  2  82 52    LDE  r05,@rr02 
+18B0  2  02 15    ADD  r01,r05 
+18B2  2  12 04    ADC  r00,r04 
+18B4  2  8C 18    LD   r08,#18 
+18B6  2  9C 0D    LD   r09,#0D 
+18B8  2  6C 80    LD   r06,#80 
+L18BA:  2  82 48    LDE  r04,@rr08 
+18BC  2  A0 E8    INCW RE8 
+18BE  2  A2 04    CP  r00,r04 
+18C0  2  BB 0E    JR  UGT,0E  ; L18D0 
+18C2  2  EB 06    JR  NZ,06  ; L18CA 
+18C4  2  82 58    LDE  r05,@rr08 
+18C6  2  A2 15    CP  r01,r05 
+18C8  2  FB 06    JR  UGE,06  ; L18D0 
+L18CA:  2  A0 E8    INCW RE8 
+18CC  2  E0 E6    RR   RE6 
+18CE  2  8B EA    JR  EA  ; L18BA 
+
+L18D0:  3  06 E1 0A ADD E1,#0A 
+18D3  3  16 E0 03 ADC  RE0,#03 
+18D6  2  8B 0E    JR  0E  ; L18E6 
+
+L18D8:  3  46 E7 01 OR   RE7,#01 
+L18DB:  2  02 17    ADD  r01,r07 
+18DD  2  80 E2    DECW rrE2 
+18DF  2  82 42    LDE  r04,@rr02 
+18E1  3  56 E4 3F AND  RE4,#3F 
+18E4  2  12 04    ADC  r00,r04 
+L18E6:  2  10 E1    RLC  RE1 
+18E8  2  10 E0    RLC  RE0 
+18EA  3  76 66 01 TM   R66,#01 
+18ED  2  EB 04    JR  NZ,04  ; L18F3 
+18EF  2  10 E1    RLC  RE1 
+18F1  2  10 E0    RLC  RE0 
+L18F3:  2  2C 26    LD   r02,#26 
+18F5  2  3C 04    LD   P3,#04 
+18F7  3  D6 19 13 CALL L1913 		; tuning ???
+18FA  2  2C 20    LD   r02,#20 
+18FC  3  76 66 01 TM   R66,#01 
+18FF  2  6B 04    JR  Z,04  ; L1905 
+1901  2  3C 0F    LD   P3,#0F 
+1903  2  8B 02    JR  02  ; L1907 
+L1905:  2  3C 0E    LD   P3,#0E 
+L1907:  3  D6 19 13 CALL L1913 		; tuning ???
+190A  3  56 03 EF AND  P3,#EF 
+190D  3  E6 F6 10 LD   P2M,#10 
+1910  2  50 E9    POP  RE9 
+1912  1  AF       RET 
+
+;------------- tuning ??? ------------
+L1913:  3  56 02 BF AND  R02,#BF 
+1916  1  2E       INC  r02 
+1917  2  11 E2    RLC  @RE2 
+1919  2  00 E2    DEC RE2 
+191B  2  11 E2    RLC  @RE2 
+191D  2  FB 03    JR  UGE,03  ; L1922 
+191F  3  46 02 40 OR   R02,#40 
+L1922  1  FF       NOP 
+1923  1  FF       NOP 
+1924  1  FF       NOP 
+1925  3  46 02 80 OR   R02,#80 
+1928  1  FF       NOP 
+1929  1  FF       NOP 
+192A  1  FF       NOP 
+192B  3  56 02 7F AND  R02,#7F 
+192E  1  FF       NOP 
+192F  1  FF       NOP 
+1930  1  FF       NOP 
+1931  2  3A E0    DJNZ  r03,relE0  ; L1913 
+1933  1  AF       RET 
+
+1934  3  E4 E4 10 LD   R10,RE4 
+1937  1  DF       SCF 
+1938  2  08 90    LD  r00,R90 
+193A  3  DD 0A 30 JP  PL,0A30 
+193D  2  D3 E0    LDCI @r0E,@rr00 
+193F  2  50 B0    POP  RB0 
+1941  2  D9 D0    LD  RD0,r0D 
+1943  3  97 50 70 ------- 
+1946  2  90 4B    RL  R4B 
+1948  2  30 8E    JP  @rr8E 
+194A  2  0A 70    DJNZ  r00,rel70  ; 19BC 
+194C  3  87 4D D0 ------- 
+194F  3  85 07 B0 ------- 
+1952  2  82 06    LDE  r00,@rr06 
+1954  2  50 0E    POP  R0E 
+1956  2  E0 50    RR   R50 
+1958  3  07 4D D0 ADD @4D,#D0 
+195B  3  05 07 B0 ADD  @RB0,R07 
+195E  2  02 06    ADD  r00,r06 
+1960  2  50 00    POP  R00 
+1962  2  00 00    DEC R00 
+1964  1  DF       SCF 
+1965  2  E8 7A    LD  r0E,R7A 
+1967  2  D8 96    LD  r0D,R96 
+1969  1  5E       INC  r05 
+196A  3  D7 52 C2 LD r2,x,R1 
+196D  3  D6 52 0E CALL 520E 
+1970  3  D5 51 64 ------- 
+1973  3  D4 09 76 CALL @rr09 
+1976  2  D3 07    LDCI @r00,@rr07 
+1978  2  3C CE    LD   r03,#CE 
+197A  2  08 72    LD  r00,R72 
+197C  3  CD 06 7E JP  NOV,067E 
+197F  3  C7 51 5B LD r1,x,R2 
+1982  3  C4 09 13 ------- 
+1985  2  C3 07    LDCI @rr00,@r07 
+1987  2  AA C2    DJNZ  r0A,relC2  ; 194B 
+1989  3  06 EC BC ADD EC,#BC 
+198C  3  95 BB B6 ------- 
+198F  2  4C FB    LD   r04,#FB 
+1991  3  B5 4B BA XOR  @RBA,R4B 
+1994  3  AD 50 BA JP  GT,50BA 
+1997  2  AA 06    DJNZ  r0A,rel06  ; 199F 
+1999  1  CE       INC  r0C 
+199A  3  95 9A BB ------- 
+199D  2  8B 95    JR  95  ; 1934 
+199F  2  1A 81    DJNZ  r01,rel81  ; L1922 
+19A1  2  4B 42    JR  OV,42  ; L19E5 
+19A3  2  51 4B    POP  @R4B 
+19A5  2  42 4B    OR   r04,r0B 
+19A7  2  51 5B    POP  @R5B 
+19A9  2  48 09    LD  r04,R09 
+19AB  2  13 47    ADC  r04,@r07 
+19AD  3  07 AA 46 ADD @AA,#46 
+19B0  3  06 EC 15 ADD EC,#15 
+19B3  3  E7 DB 14 LD   @RDB,#14 
+19B6  3  95 1A 13 ------- 
+19B9  3  06 7E 12 ADD 7E,#12 
+19BC  3  96 5E 11 ------- 
+19BF  2  52 C2    AND  r0C,r02 
+19C1  2  10 52    RLC  R52 
+19C3  1  0E       INC  r00 
+19C4  1  0F       ------- 
+19C5  2  51 64    POP  @R64 
+19C7  1  0E       INC  r00 
+19C8  2  09 76    LD  R76,r00 
+19CA  3  0D 07 3C JP  073C 
+19CD  3  05 50 BA ADD  @RBA,R50 
+19D0  2  02 06    ADD  r00,r06 
+19D2  1  CE       INC  r0C 
+19D3  2  01 06    DEC @R06 
+19D5  2  92 00    LDE  @rr00,r00 ;???
+19D7  2  00 00    DEC R00 
+L19D9:  3  E6 5E 81 LD   R5E,#81 
+19DC  3  56 36 94 AND  R36,#94 
+19DF  3  46 36 04 OR   R36,#04 
+19E2  3  56 3E 1F AND  R3E,#1F 
+L19E5:  3  E6 14 06 LD   R14,#06 
+19E8  3  56 3A C7 AND  R3A,#C7 
+19EB  3  56 35 C0 AND  R35,#C0 
+19EE  3  56 33 BF AND  R33,#BF 
+19F1  3  46 3A 80 OR   R3A,#80 
+19F4  3  56 39 EF AND  R39,#EF 
+L19F7:  3  46 02 03 OR   R02,#03 
+19FA  3  46 58 80 OR   R58,#80 
+19FD  1  AF       RET 
+
+L19FE:  2  08 E1    LD  r00,RE1 
+1A00  3  56 E1 0F AND  RE1,#0F 
+1A03  3  56 E0 F0 AND  RE0,#F0 
+1A06  2  28 E0    LD  r02,RE0 
+1A08  2  F0 E0    SWAP RE0 
+1A0A  2  90 E0    RL  RE0 
+1A0C  2  E0 E2    RR   RE2 
+1A0E  2  02 02    ADD  r00,r02 
+1A10  2  02 10    ADD  r01,r00 
+1A12  1  AF       RET 
+
+L1A13:  2  9C B1    LD   r09,#B1 
+1A15  3  0D 9C 02 JP  9C02 	; ?????????
+1A18  3  46 30 80 OR   R30,#80 
+1A1B  2  8C 40    LD   r08,#40 
+1A1D  2  82 68    LDE  r06,@rr08 
+1A1F  3  56 E6 0F AND  RE6,#0F 
+1A22  2  58 E6    LD  r05,RE6 
+1A24  3  A6 E6 0A CP  RE6,#0A 
+1A27  2  7B 07    JR  C,07  ; L1A30 
+1A29  2  5C 10    LD   r05,#10 
+1A2B  3  26 E6 0A SUB  RE6,#0A 
+1A2E  2  42 56    OR   r05,r06 
+L1A30:  3  76 E5 F0 TM   RE5,#F0 
+1A33  2  EB 03    JR  NZ,03  ; L1A38 
+1A35  3  46 E5 C0 OR   RE5,#C0 
+L1A38:  2  6C 4C    LD   r06,#4C 
+1A3A  3  D6 17 58 CALL L1758 ; get LED codes for r05 and put them @r06
+1A3D  1  9E       INC  r09 
+1A3E  2  82 58    LDE  r05,@rr08 ; get display code
+1A40  2  6C 4E    LD   r06,#4E 
+1A42  3  8D 17 58 JP  L1758 ; get LED codes for r05 and put them @r06
+
+L1A45:  3  56 E1 7F AND  RE1,#7F 
+1A48  3  D6 1B 34 CALL L1B34 
+1A4B  3  56 E7 0C AND  RE7,#0C 
+1A4E  2  2C 1A    LD   r02,#1A 
+1A50  2  3C DF    LD   P3,#DF 
+L1A52:  3  26 E3 05 SUB  RE3,#05 
+1A55  3  36 E2 00 SBC  RE2,#00 
+1A58  2  C2 02    LDC  @rr00,r02 
+1A5A  2  A2 10    CP  r01,r00 
+1A5C  2  7B F4    JR  C,F4  ; L1A52 
+1A5E  2  E0 E7    RR   RE7 
+1A60  2  E0 E7    RR   RE7 
+1A62  2  02 37    ADD  P3,r07 
+1A64  3  16 E2 00 ADC  RE2,#00 
+1A67  2  A0 E2    INCW RE2 
+1A69  2  C2 52    LDC  @rr05,r02 
+1A6B  2  22 10    SUB  r01,r00 
+1A6D  2  B0 E0    CLR  RE0 
+1A6F  1  CF       RCF 
+1A70  2  10 E1    RLC  RE1 
+1A72  2  38 E1    LD  P3,RE1 
+1A74  2  10 E1    RLC  RE1 
+1A76  2  10 E0    RLC  RE0 
+1A78  2  02 13    ADD  r01,P3 
+1A7A  3  16 E0 00 ADC  RE0,#00 
+1A7D  3  06 E1 EE ADD E1,#EE 
+1A80  3  16 E0 02 ADC  RE0,#02 
+1A83  2  AC 07    LD   r0A,#07 
+1A85  2  BC 28    LD   r0B,#28 
+1A87  3  76 E7 02 TM   RE7,#02 
+1A8A  2  6B 0F    JR  Z,0F  ; L1A9B 
+1A8C  3  06 E1 00 ADD E1,#00 
+1A8F  3  16 E0 01 ADC  RE0,#01 
+1A92  2  AC 09    LD   r0A,#09 
+1A94  2  BC 8B    LD   r0B,#8B 
+1A96  2  02 13    ADD  r01,P3 
+1A98  3  16 E0 00 ADC  RE0,#00 
+L1A9B:  2  02 15    ADD  r01,r05 
+1A9D  3  16 E0 00 ADC  RE0,#00 
+1AA0  2  6C 80    LD   r06,#80 
+1AA2  2  7C 04    LD   r07,#04 
+1AA4  2  92 16    LDE  @rr06,r01 ;
+1AA6  1  7E       INC  r07 
+1AA7  2  92 06    LDE  @rr06,r00 ;
+1AA9  1  7E       INC  r07 
+1AAA  2  92 B6    LDE  @rr06,r0B ;
+1AAC  1  7E       INC  r07 
+1AAD  2  92 A6    LDE  @rr06,r0A ;
+1AAF  2  50 E9    POP  RE9 
+1AB1  1  AF       RET 
+
+; ???
+1AB2  2  00 00    DEC R00 
+1AB4  2  18 18    LD  r01,R18 
+1AB6  2  18 01    LD  r01,R01 
+1AB8  2  00 18    DEC R18 
+1ABA  2  18 18    LD  r01,R18 
+1ABC  2  02 06    ADD  r00,r06 
+1ABE  3  06 00 00 ADD 00,#00 
+1AC1  3  05 1C 1E ADD  @R1E,R1C 
+1AC4  2  20 20    INC  R20 
+1AC6  3  07 7E 7E ADD @7E,#7E 
+1AC9  2  A0 A0    INCW RA0 
+1ACB  1  0E       INC  r00 
+1ACC  2  48 48    LD  r04,R48 
+1ACE  2  58 58    LD  r05,R58 
+1AD0  3  17 A8 A8 ADC  @RA8,#A8 
+1AD3  2  D8 D8    LD  r0D,RD8 
+1AD5  3  5D 44 54 JP  MI,4454 
+1AD8  3  54 54 5F AND  R5F,R54 
+1ADB  2  2A 2A    DJNZ  r02,rel2A  ; L1B07 
+1ADD  2  30 30    JP  @rr30 
+
+L1ADF:  3  E6 16 FF LD   R16,#FF 
+1AE2  3  D6 1B 67 CALL L1B67 
+1AE5  2  EB 0C    JR  NZ,0C  ; L1AF3 ;???
+1AE7  2  42 66    OR   r06,r06 
+1AE9  2  6B 08    JR  Z,08  ; L1AF3 
+1AEB  3  D6 1B 4B CALL L1B4B 
+1AEE  2  EB 08    JR  NZ,08  ; L1AF8 
+1AF0  2  5C 40    LD   r05,#40 
+1AF2  3  0D JP 5C20 ; ???
+L1AF3:	5C 20     LD  r05,#20 ; ???
+1AF5  3  D6 1B 15 CALL L1B15 
+L1AF8:  3  D6 1B 34 CALL L1B34 
+1AFB  3  76 E7 02 TM   RE7,#02 
+1AFE  2  6B 41    JR  Z,41  ; L1B41 
+1B00  2  4C 40    LD   r04,#40 
+1B02  2  5C AF    LD   r05,#AF 
+1B04  2  82 24    LDE  r02,@rr04 
+1B06  1  5E       INC  r05 
+L1B07:  2  82 34    LDE  P3,@rr04 
+1B09  2  80 E2    DECW rrE2 
+1B0B  2  92 34    LDE  @rr04,r03 ;
+1B0D  2  5C AF    LD   r05,#AF 
+1B0F  2  92 24    LDE  @rr04,r02 ;
+1B11  2  EB 2E    JR  NZ,2E  ; L1B41 
+1B13  2  5C 10    LD   r05,#10 
+L1B15:  2  2C 40    LD   r02,#40 
+1B17  2  3C 01    LD   P3,#01 
+1B19  2  82 62    LDE  r06,@rr02 
+1B1B  2  42 65    OR   r06,r05 
+1B1D  2  92 62    LDE  @rr02,r06 ;
+1B1F  3  76 33 10 TM   R33,#10 
+1B22  2  EB 1D    JR  NZ,1D  ; L1B41 
+1B24  3  76 E6 40 TM   RE6,#40 
+1B27  2  EB 18    JR  NZ,18  ; L1B41 
+
+; 
+L1B29:  2  6C 40    LD   r06,#40 
+1B2B  2  7C 0B    LD   r07,#0B 
+1B2D  2  82 56    LDE  r05,@rr06 ; (400B)
+1B2F  2  59 3D    LD  R3D,r05 
+1B31  3  8D 1F 06 JP  L1F06 
+
+L1B34:  2  B0 E7    CLR  RE7 
+1B36  3  76 33 10 TM   R33,#10 
+1B39  2  EB 06    JR  NZ,06  ; L1B41 
+1B3B  2  4C 40    LD   r04,#40 
+1B3D  2  5C 0C    LD   r05,#0C 
+1B3F  2  82 74    LDE  r07,@rr04 
+L1B41:  1  AF       RET 
+
+L1B42:  2  6C 40    LD   r06,#40 
+1B44  2  7C 01    LD   r07,#01 
+1B46  2  82 56    LDE  r05,@rr06 
+1B48  2  42 55    OR   r05,r05 
+1B4A  1  AF       RET 
+
+L1B4B:  2  4C 40    LD   r04,#40 
+1B4D  2  5C 09    LD   r05,#09 
+1B4F  2  82 84    LDE  r08,@rr04 
+1B51  3  56 E8 F0 AND  RE8,#F0 
+1B54  2  EB 10    JR  NZ,10  ; L1B66 
+1B56  2  00 E5    DEC RE5 
+1B58  2  82 84    LDE  r08,@rr04 
+1B5A  3  A6 E8 FE CP  RE8,#FE 
+1B5D  2  EB 07    JR  NZ,07  ; L1B66 
+1B5F  2  00 E5    DEC RE5 
+1B61  2  82 84    LDE  r08,@rr04 
+1B63  3  A6 E8 FF CP  RE8,#FF 
+L1B66:  1  AF       RET 
+
+L1B67:  2  7C 05    LD   r07,#05 
+1B69  2  4C 40    LD   r04,#40 
+1B6B  2  5C 0A    LD   r05,#0A 
+1B6D  2  B0 E6    CLR  RE6 
+1B6F  2  B0 E8    CLR  RE8 
+L1B71:  2  82 94    LDE  r09,@rr04 
+1B73  2  42 69    OR   r06,r09 
+1B75  2  B2 89    XOR  r08,r09 
+1B77  2  80 E4    DECW rrE4 
+1B79  2  7A F6    DJNZ  r07,relF6  ; L1B71 
+1B7B  2  42 88    OR   r08,r08 
+1B7D  1  AF       RET 
+
+L1B7E:  3  D6 1B 67 CALL L1B67 
+1B81  2  B2 89    XOR  r08,r09 
+1B83  1  5E       INC  r05 
+1B84  2  92 84    LDE  @rr04,r08 ;
+1B86  1  AF       RET 
+
+L1B87:  2  88 1C    LD  r08,R1C 
+1B89  2  98 1D    LD  r09,R1D 
+1B8B  2  80 E8    DECW rrE8 
+1B8D  2  6B 05    JR  Z,05  ; L1B94 
+1B8F  2  89 1C    LD  R1C,r08 
+1B91  2  99 1D    LD  R1D,r09 
+1B93  1  AF       RET 
+
+L1B94:  3  76 5F 80 TM   R5F,#80 
+1B97  2  6B 12    JR  Z,12  ; L1BAB 
+1B99  3  56 03 7F AND  P3,#7F 
+1B9C  1  FF       NOP 
+1B9D  1  FF       NOP 
+1B9E  1  FF       NOP 
+1B9F  1  FF       NOP 
+1BA0  1  FF       NOP 
+1BA1  1  FF       NOP 
+1BA2  1  FF       NOP 
+1BA3  1  FF       NOP 
+1BA4  1  FF       NOP 
+1BA5  1  FF       NOP 
+1BA6  1  FF       NOP 
+1BA7  1  FF       NOP 
+1BA8  3  46 03 80 OR   P3,#80 
+L1BAB:  3  44 31 31 OR   R31,R31 
+1BAE  2  6B 07    JR  Z,07  ; L1BB7 
+1BB0  2  00 31    DEC R31 
+1BB2  2  EB 03    JR  NZ,03  ; L1BB7 
+1BB4  3  D6 24 DD CALL L24DD 
+L1BB7:  2  8C 19    LD   r08,#19 
+1BB9  2  9C 9B    LD   r09,#9B 
+1BBB  2  4C 40    LD   r04,#40 
+1BBD  2  5C B2    LD   r05,#B2 
+1BBF  2  82 64    LDE  r06,@rr04 
+1BC1  3  06 E6 01 ADD E6,#01 
+1BC4  2  40 E6    DA  RE6 
+1BC6  3  A6 E6 60 CP  RE6,#60 
+1BC9  2  7B 06    JR  C,06  ; L1BD1 
+1BCB  2  B0 E6    CLR  RE6 
+1BCD  2  8C 19    LD   r08,#19 
+1BCF  2  9C AE    LD   r09,#AE 
+L1BD1:  2  92 64    LDE  @rr04,r06 ;
+1BD3  2  7B 29    JR  C,29  ; L1BFE 
+1BD5  2  00 E5    DEC RE5 
+1BD7  2  82 64    LDE  r06,@rr04 
+1BD9  1  6E       INC  r06 
+1BDA  2  78 E6    LD  r07,RE6 
+1BDC  3  56 E7 0F AND  RE7,#0F 
+1BDF  3  A6 E7 0D CP  RE7,#0D 
+1BE2  2  EB 08    JR  NZ,08  ; L1BEC 
+1BE4  3  56 E6 F0 AND  RE6,#F0 
+1BE7  3  06 E6 01 ADD E6,#01 
+1BEA  2  8B 10    JR  10  ; L1BFC 
+
+L1BEC:  3  A6 E7 0C CP  RE7,#0C 
+1BEF  2  EB 0B    JR  NZ,0B  ; L1BFC 
+1BF1  3  06 E6 10 ADD E6,#10 
+1BF4  3  66 E6 E0 TCM  RE6,#E0 
+1BF7  2  EB 03    JR  NZ,03  ; L1BFC 
+1BF9  3  56 E6 1F AND  RE6,#1F 
+L1BFC:  2  92 64    LDE  @rr04,r06 ;
+L1BFE:  2  89 1C    LD  R1C,r08 
+1C00  2  99 1D    LD  R1D,r09 
+1C02  3  D6 1B 42 CALL L1B42 
+1C05  2  6B 01    JR  Z,01  ; L1C08 
+L1C07:  1  AF       RET 
+
+L1C08:  3  D6 1B 34 CALL L1B34 
+1C0B  3  76 E7 80 TM   RE7,#80 
+1C0E  2  EB F7    JR  NZ,F7  ; L1C07 ret
+1C10  3  D6 1C 5B CALL L1C5B 
+1C13  3  76 30 04 TM   R30,#04 
+1C16  2  6B 3B    JR  Z,3B  ; L1C53 ret
+1C18  2  6C 40    LD   r06,#40 
+1C1A  2  7C B1    LD   r07,#B1 
+1C1C  2  82 46    LDE  r04,@rr06 
+1C1E  2  38 E4    LD  P3,RE4 
+1C20  3  56 E4 0F AND  RE4,#0F 
+1C23  1  7E       INC  r07 
+1C24  2  82 56    LDE  r05,@rr06 
+1C26  2  8C 40    LD   r08,#40 
+1C28  2  9C B5    LD   r09,#B5 
+1C2A  2  AC 04    LD   r0A,#04 
+L1C2C:  2  82 08    LDE  r00,@rr08 
+1C2E  2  28 E0    LD  r02,RE0 
+1C30  3  56 E0 0F AND  RE0,#0F 
+1C33  1  9E       INC  r09 
+1C34  2  82 18    LDE  r01,@rr08 
+1C36  3  76 E0 0F TM   RE0,#0F 
+1C39  2  6B 1A    JR  Z,1A  ; L1C55 
+1C3B  2  A2 04    CP  r00,r04 
+1C3D  2  EB 16    JR  NZ,16  ; L1C55 
+1C3F  2  A2 15    CP  r01,r05 
+1C41  2  EB 12    JR  NZ,12  ; L1C55 
+1C43  2  00 E9    DEC RE9 
+1C45  3  A4 38 E9 CP  RE9,R38 
+1C48  2  EB 0A    JR  NZ,0A  ; L1C54 
+1C4A  3  56 30 BB AND  R30,#BB 
+1C4D  3  76 3A 01 TM   R3A,#01 
+1C50  3  ED 1F 2A JP  NZ,L1F2A 
+L1C53:  1  AF       RET 
+
+L1C54:  1  9E       INC  r09 
+L1C55:  3  06 E9 04 ADD E9,#04 
+1C58  2  AA D2    DJNZ  r0A,relD2  ; L1C2C 
+1C5A  1  AF       RET 
+
+L1C5B:  2  6C 40    LD   r06,#40 
+1C5D  2  7C B1    LD   r07,#B1 
+1C5F  2  82 46    LDE  r04,@rr06 
+1C61  2  38 E4    LD  P3,RE4 
+1C63  3  56 E4 1F AND  RE4,#1F 
+1C66  1  7E       INC  r07 
+1C67  2  82 56    LDE  r05,@rr06 
+1C69  2  8C 40    LD   r08,#40 
+1C6B  2  9C B3    LD   r09,#B3 
+1C6D  2  AC 04    LD   r0A,#04 
+L1C6F:  2  82 08    LDE  r00,@rr08 
+1C71  2  28 E0    LD  r02,RE0 
+1C73  3  56 E0 1F AND  RE0,#1F 
+1C76  1  9E       INC  r09 
+1C77  2  82 18    LDE  r01,@rr08 
+1C79  3  76 E0 0F TM   RE0,#0F 
+1C7C  2  6B 24    JR  Z,24  ; L1CA2 
+1C7E  2  A2 04    CP  r00,r04 
+1C80  2  EB 20    JR  NZ,20  ; L1CA2 
+1C82  2  A2 15    CP  r01,r05 
+1C84  2  EB 1C    JR  NZ,1C  ; L1CA2 
+1C86  3  56 E2 E0 AND  RE2,#E0 
+1C89  3  56 E3 E0 AND  RE3,#E0 
+1C8C  3  A6 E2 E0 CP  RE2,#E0 
+1C8F  2  6B 04    JR  Z,04  ; L1C95 
+1C91  2  A2 23    CP  r02,P3 
+1C93  2  EB 0D    JR  NZ,0D  ; L1CA2 
+L1C95:  2  70 E9    PUSH RE9 
+1C97  3  06 E9 03 ADD E9,#03 
+1C9A  2  82 58    LDE  r05,@rr08 
+1C9C  2  50 E9    POP  RE9 
+1C9E  2  42 55    OR   r05,r05 
+1CA0  2  EB 06    JR  NZ,06  ; L1CA8 
+L1CA2:  3  06 E9 04 ADD E9,#04 
+1CA5  2  AA C8    DJNZ  r0A,relC8  ; L1C6F 
+L1CA7:  1  AF       RET
+
+L1CA8:  1  9E       INC  r09 
+1CA9  2  99 38    LD  R38,r09 
+1CAB  3  A6 61 00 CP  R61,#00 
+1CAE  2  6B 0C    JR  Z,0C  ; L1CBC 
+1CB0  3  76 3A 01 TM   R3A,#01 
+1CB3  2  EB 0E    JR  NZ,0E  ; L1CC3 
+1CB5  2  70 E9    PUSH RE9 
+1CB7  3  D6 1E 56 CALL L1E56 
+1CBA  2  50 E9    POP  RE9 
+L1CBC:  2  70 E9    PUSH RE9 
+1CBE  3  D6 1F 2A CALL L1F2A 
+1CC1  2  50 E9    POP  RE9 
+L1CC3:  3  56 36 BF AND  R36,#BF 
+1CC6  3  46 33 02 OR   R33,#02 
+1CC9  3  D6 1F 79 CALL L1F79 
+1CCC  3  46 30 44 OR   R30,#44 
+1CCF  2  8C 40    LD   r08,#40 
+1CD1  2  82 58    LDE  r05,@rr08 
+1CD3  3  06 E9 02 ADD E9,#02 
+1CD6  2  82 58    LDE  r05,@rr08 
+1CD8  2  59 3D    LD  R3D,r05 
+1CDA  3  D6 1E F2 CALL L1EF2 
+1CDD  2  8C 40    LD   r08,#40 
+1CDF  2  98 38    LD  r09,R38 
+1CE1  2  82 58    LDE  r05,@rr08 
+1CE3  3  76 E5 80 TM   RE5,#80 
+1CE6  2  6B BF    JR  Z,BF  ; L1CA7 
+1CE8  3  46 36 10 OR   R36,#10 
+1CEB  3  56 E5 7F AND  RE5,#7F 
+1CEE  2  92 58    LDE  @rr08,r05 ;
+1CF0  1  AF       RET 
+
+; ???
+1CF1  3  D6 1E F2 CALL L1EF2 
+1CF4  3  56 30 EF AND  R30,#EF 
+L1CF7:  2  B0 18    CLR  R18 
+1CF9  2  B0 1A    CLR  R1A 
+1CFB  3  76 30 10 TM   R30,#10 
+1CFE  2  6B 03    JR  Z,03  ; L1D03 
+1D00  3  E6 31 02 LD   R31,#02 
+L1D03:  3  A6 63 19 CP  R63,#19 
+1D06  2  6B 69    JR  Z,69  ; L1D71 
+1D08  3  A6 63 11 CP  R63,#11 
+1D0B  2  6B 64    JR  Z,64  ; L1D71 
+1D0D  3  A6 63 90 CP  R63,#90 
+1D10  2  6B 5F    JR  Z,5F  ; L1D71 
+1D12  3  A6 63 10 CP  R63,#10 
+1D15  2  6B 1B    JR  Z,1B  ; L1D32 
+1D17  3  D6 1B 42 CALL L1B42 
+1D1A  2  EB 08    JR  NZ,08  ; L1D24 
+1D1C  3  76 30 04 TM   R30,#04 
+1D1F  2  6B 06    JR  Z,06  ; L1D27 
+1D21  3  A6 63 18 CP  R63,#18 
+L1D24:  3  ED 1D A9 JP  NZ,L1DA9 
+L1D27:  3  76 36 40 TM   R36,#40 
+1D2A  2  6B 06    JR  Z,06  ; L1D32 
+1D2C  3  E6 61 08 LD   R61,#08 
+1D2F  3  56 36 DF AND  R36,#DF 
+L1D32:  3  D6 1B 34 CALL L1B34 
+1D35  3  76 E7 20 TM   RE7,#20 
+1D38  2  6B 37    JR  Z,37  ; L1D71 
+1D3A  3  76 63 80 TM   R63,#80 
+1D3D  2  EB 32    JR  NZ,32  ; L1D71 
+1D3F  3  76 30 10 TM   R30,#10 
+1D42  2  EB 2D    JR  NZ,2D  ; L1D71 
+1D44  3  A6 61 08 CP  R61,#08 
+1D47  2  EB 0A    JR  NZ,0A  ; L1D53 
+1D49  3  A6 63 14 CP  R63,#14 
+1D4C  2  6B 23    JR  Z,23  ; L1D71 
+1D4E  3  A6 62 0E CP  R62,#0E 
+1D51  2  6B 1E    JR  Z,1E  ; L1D71 
+L1D53:  3  A6 61 02 CP  R61,#02 
+1D56  2  EB 05    JR  NZ,05  ; L1D5D 
+1D58  3  A6 63 18 CP  R63,#18 
+1D5B  2  6B 14    JR  Z,14  ; L1D71 
+L1D5D:  3  A6 61 12 CP  R61,#12 
+1D60  2  EB 05    JR  NZ,05  ; L1D67 
+1D62  3  A6 63 19 CP  R63,#19 
+1D65  2  6B 0A    JR  Z,0A  ; L1D71 
+L1D67:  3  A6 61 00 CP  R61,#00 
+1D6A  2  EB 3D    JR  NZ,3D  ; L1DA9 
+1D6C  3  A6 63 10 CP  R63,#10 
+1D6F  2  6B 38    JR  Z,38  ; L1DA9 
+L1D71:  2  AC 03    LD   r0A,#03 
+1D73  2  B8 61    LD  r0B,R61 
+1D75  2  90 EB    RL  REB 
+1D77  3  D6 10 FC CALL L10FC ; lookup
+1D7A  2  A0 EC    INCW REC 
+L1D7C:  2  C2 0C    LDC  @rr00,r0C 
+1D7E  3  A6 E0 0F CP  RE0,#0F 
+1D81  2  6B 0F    JR  Z,0F  ; L1D92 
+1D83  3  76 E0 40 TM   RE0,#40 
+1D86  2  EB 25    JR  NZ,25  ; L1DAD 
+1D88  3  76 E0 80 TM   RE0,#80 
+1D8B  2  6B 20    JR  Z,20  ; L1DAD 
+1D8D  3  A4 63 E0 CP  RE0,R63 
+1D90  2  EB 20    JR  NZ,20  ; 1DB2 
+L1D92:  2  80 EC    DECW rrEC 
+1D94  2  C2 0C    LDC  @rr00,r0C 
+1D96  3  A6 E0 C0 CP  RE0,#C0 
+1D99  2  6B 0E    JR  Z,0E  ; L1DA9
+1D9B  2  09 61    LD  R61,r00 
+1D9D  2  A0 EC    INCW REC 
+1D9F  2  A0 EC    INCW REC 
+1DA1  2  0C 22    LD   r00,#22 
+1DA3  2  C3 0C    LDCI @rr00,@r0C 
+1DA5  2  C3 0C    LDCI @rr00,@r0C 
+1DA7     D4 E2    CALL @rrE2
+L1DA9:	 E6 5C 81 LD   R5C,#81 
+1DAC  1  AF       RET 
+
+L1DAD:  3  A4 62 E0 CP  RE0,R62 
+1DB0  2  6B E0    JR  Z,E0  ; L1D92 
+1DB2  3  06 ED 04 ADD ED,#04 
+1DB5  3  16 EC 00 ADC  REC,#00 
+1DB8  2  8B C2    JR  C2  ; L1D7C 
+1DBA  3  D6 1E 75 CALL L1E75 
+1DBD  2  6B 0C    JR  Z,0C  ; L1DCB 
+1DBF  3  D6 1B 34 CALL L1B34 
+1DC2  3  76 E7 80 TM   RE7,#80 
+1DC5  2  6B 04    JR  Z,04  ; L1DCB 
+1DC7  3  E6 61 00 LD   R61,#00 
+1DCA  1  AF       RET 
+
+L1DCB:  3  46 30 10 OR   R30,#10 
+1DCE  3  D6 1E 99 CALL L1E99 
+1DD1  3  46 33 08 OR   R33,#08 
+1DD4  3  56 3E 1F AND  R3E,#1F 
+1DD7  2  8B 15    JR  15  ; L1DEE 
+1DD9  3  D6 1E 75 CALL L1E75 
+1DDC  2  6B 04    JR  Z,04  ; L1DE2 
+1DDE  3  E6 61 0A LD   R61,#0A 
+1DE1  1  AF       RET 
+
+L1DE2:  3  D6 1E 99 CALL L1E99 
+1DE5  3  56 3E 1F AND  R3E,#1F 
+1DE8  3  E6 37 CC LD   R37,#CC 
+1DEB  3  D6 1E 8A CALL L1E8A 
+L1DEE:  3  46 3E 40 OR   R3E,#40 
+1DF1  2  6C 40    LD   r06,#40 
+1DF3  2  7C 02    LD   r07,#02 
+1DF5  2  82 86    LDE  r08,@rr06 
+1DF7  1  7E       INC  r07 
+1DF8  2  82 96    LDE  r09,@rr06 
+1DFA  2  F0 E9    SWAP RE9 
+1DFC  2  58 E9    LD  r05,RE9 
+1DFE  3  56 E9 F0 AND  RE9,#F0 
+1E01  3  44 63 E9 OR   RE9,R63 
+1E04  2  F0 E8    SWAP RE8 
+1E06  3  56 E8 F0 AND  RE8,#F0 
+1E09  3  56 E5 0F AND  RE5,#0F 
+1E0C  2  42 85    OR   r08,r05 
+1E0E  2  92 96    LDE  @rr06,r09 ;
+1E10  2  00 E7    DEC RE7 
+1E12  2  92 86    LDE  @rr06,r08 ;
+1E14  1  AF       RET 
+
+; ???
+1E15  3  56 36 BF AND  R36,#BF 
+1E18  3  76 3E 40 TM   R3E,#40 
+1E1B  2  EB 03    JR  NZ,03  ; L1E20 
+1E1D  3  46 3E 80 OR   R3E,#80 
+L1E20:  3  D6 1E A6 CALL L1EA6 
+1E23  2  EB 03    JR  NZ,03  ; L1E28 ret
+1E25  3  46 33 02 OR   R33,#02 
+L1E28:  1  AF       RET 
+
+; NO ENTRY ???
+1E29  3  D6 1E A6 CALL L1EA6 
+1E2C  2  EB 2B    JR  NZ,2B  ; L1E59 
+L1E2E:  3  E6 61 0A LD   R61,#0A 
+1E31  2  5C FA    LD   r05,#FA 
+1E33  2  8B 13    JR  13  ; L1E48 
+1E35  3  D6 1E 7F CALL L1E7F 
+1E38  2  DC 04    LD   r0D,#04 
+1E3A  3  D6 05 CF CALL L05CF 
+1E3D  3  D6 1E 99 CALL L1E99 
+1E40  3  E6 37 CC LD   R37,#CC 
+1E43  3  56 3E 1F AND  R3E,#1F 
+1E46  2  5C EA    LD   r05,#EA 
+L1E48:  3  8D 17 3B JP  L173B 
+
+1E4B  3  D6 1E B2 CALL L1EB2 
+1E4E  2  EB DE    JR  NZ,DE  ; L1E2E 
+1E50  3  D6 1E 7F CALL L1E7F 
+1E53  3  D6 05 CF CALL L05CF 
+L1E56:  3  D6 1B 29 CALL L1B29 
+L1E59:  3  E6 61 00 LD   R61,#00 
+1E5C  3  56 33 F7 AND  R33,#F7 
+1E5F  3  56 30 AF AND  R30,#AF 
+1E62  3  56 30 7F AND  R30,#7F 
+1E65  1  AF       RET 
+
+; NO ENTRY ???
+1E66  3  D6 1E 75 CALL L1E75 
+1E69  2  6B 04    JR  Z,04  ; L1E6F 
+1E6B  3  E6 61 0A LD   R61,#0A 
+1E6E  1  AF       RET 
+
+L1E6F:  3  56 33 F7 AND  R33,#F7 
+1E72  3  8D 1C F7 JP  L1CF7 
+
+L1E75:  2  6C 40    LD   r06,#40 
+1E77  2  7C 0D    LD   r07,#0D 
+1E79  2  82 96    LDE  r09,@rr06 
+1E7B  3  76 E9 0F TM   RE9,#0F 
+1E7E  1  AF       RET 
+
+L1E7F:  2  AC 02    LD   r0A,#02 
+1E81  2  CC 40    LD   r0C,#40 
+1E83  2  DC 55    LD   r0D,#55 
+1E85  2  EC 40    LD   r0E,#40 
+1E87  2  FC 02    LD   r0F,#02 
+1E89  1  AF       RET 
+
+L1E8A:  2  F0 37    SWAP R37 
+1E8C  3  56 37 F0 AND  R37,#F0 
+1E8F  3  44 63 37 OR   R37,R63 
+1E92  2  58 37    LD  r05,R37 
+1E94  2  8B B2    JR  B2  ; L1E48 
+
+L1E96:  2  4C 00    LD   r04,#00 
+1E98  3  0D 		; ???? JP 4CFF  ???
+
+L1E99:    4C FF    LD   r04,#FF 
+ 1E9B  2  2C 40    LD   r02,#40 
+ 1E9D  2  3C 02    LD   P3,#02 
+ 1E9F  2  92 42    LDE  @rr02,r04 ;
+ 1EA1  1  3E       INC  P3 
+ 1EA2  2  92 42    LDE  @rr02,r04 ;
+ 1EA4  1  3E       INC  P3 
+ 1EA5  1  AF       RET 
+
+L1EA6:  3  D6 1E 7F CALL L1E7F 
+1EA9  3  D6 1E 75 CALL L1E75 
+1EAC  2  6B 09    JR  Z,09  ; L1EB7 
+1EAE  2  DC 11    LD   r0D,#11 
+1EB0  2  8B 05    JR  05  ; L1EB7 
+
+L1EB2:  3  D6 1E 7F CALL L1E7F 
+1EB5  2  DC 04    LD   r0D,#04 
+L1EB7:  2  82 4C    LDE  r04,@rr0C 
+1EB9  2  82 5E    LDE  r05,@rr0E 
+1EBB  2  A2 45    CP  r04,r05 
+1EBD  2  EB 06    JR  NZ,06  ; L1EC5 ret
+1EBF  1  DE       INC  r0D 
+1EC0  1  FE       INC  r0F 
+1EC1  2  AA F4    DJNZ  r0A,relF4  ; L1EB7 
+1EC3  2  B2 44    XOR  r04,r04 
+L1EC5:  1  AF       RET 
+
+; ???
+1EC6  3  D6 1B 34 CALL L1B34 
+1EC9  3  76 E7 80 TM   RE7,#80 
+1ECC  2  EB 11    JR  NZ,11  ; L1EDF ret
+1ECE  3  D6 1E 96 CALL L1E96 
+1ED1  3  D6 1E A6 CALL L1EA6 
+1ED4  2  EB 09    JR  NZ,09  ; L1EDF ret
+1ED6  3  E6 61 14 LD   R61,#14 
+1ED9  3  46 30 10 OR   R30,#10 
+1EDC  3  46 33 08 OR   R33,#08 
+L1EDF:  1  AF       RET 
+
+; ???
+1EE0  3  56 3E EF AND  R3E,#EF 
+1EE3  3  46 36 20 OR   R36,#20 
+1EE6  3  E4 63 3D LD   R3D,R63 
+1EE9  3  E6 1A 25 LD   R1A,#25 
+1EEC  1  AF       RET 
+
+; ???
+1EED  2  F0 3D    SWAP R3D 
+1EEF  3  44 63 3D OR   R3D,R63 
+L1EF2:  3  D6 20 3E CALL L203E 
+1EF5  3  56 36 DF AND  R36,#DF 
+1EF8  3  44 3D 3D OR   R3D,R3D 
+1EFB  2  EB 03    JR  NZ,03  ; L1F00 
+1EFD  3  E4 3B 3D LD   R3D,R3B 
+L1F00:  3  E4 3C 3B LD   R3B,R3C 
+1F03  3  56 36 EF AND  R36,#EF 
+L1F06:  3  56 30 5F AND  R30,#5F 
+1F09  3  A6 61 1F CP  R61,#1F 
+1F0C  2  6B 08    JR  Z,08  ; L1F16 
+1F0E  3  A6 61 20 CP  R61,#20 
+1F11  2  6B 03    JR  Z,03  ; L1F16 
+1F13  3  56 30 BF AND  R30,#BF 
+L1F16:  3  56 3A BF AND  R3A,#BF 
+1F19  3  E4 3D 3C LD   R3C,R3D 
+1F1C  2  18 3D    LD  r01,R3D 
+1F1E  3  D6 17 6F CALL L176F 
+1F21  3  8D 19 D9 JP  L19D9 
+
+; ???
+1F24  3  56 33 EF AND  R33,#EF 
+1F27  3  46 36 04 OR   R36,#04 
+; enrty point
+L1F2A:  3  56 30 AB AND  R30,#AB 
+1F2D  2  B0 31    CLR  R31 
+1F2F  3  56 33 F5 AND  R33,#F5 
+1F32  3  56 36 EF AND  R36,#EF 
+1F35  3  B6 3A 01 XOR  R3A,#01 
+1F38  3  76 3A 01 TM   R3A,#01 
+1F3B  2  6B 14    JR  Z,14  ; L1F51 
+1F3D  3  56 02 FE AND  R02,#FE 
+1F40  3  46 33 20 OR   R33,#20 
+1F43  3  E6 61 02 LD   R61,#02 
+1F46  3  56 58 BF AND  R58,#BF 
+1F49  3  D6 1F 79 CALL L1F79 
+1F4C  3  46 58 80 OR   R58,#80 
+1F4F  2  8B 09    JR  09  ; L1F5A 
+
+L1F51:  3  46 02 01 OR   R02,#01 
+1F54  3  E6 61 00 LD   R61,#00 
+1F57  3  E4 3C 3B LD   R3B,R3C 
+L1F5A:  3  8D 1B 29 JP  L1B29 
+1F5D  3  B6 58 40 XOR  R58,#40 
+1F60  1  AF       RET 
+
+; ???
+1F61  3  56 58 BF AND  R58,#BF 
+1F64  2  08 58    LD  r00,R58 
+1F66  3  56 E0 3F AND  RE0,#3F 
+1F69  2  1C 36    LD   r01,#36 
+1F6B  3  76 66 02 TM   R66,#02 
+1F6E  2  6B 02    JR  Z,02  ; L1F72 
+1F70  2  1C 3E    LD   r01,#3E 
+L1F72:  2  A2 01    CP  r00,r01 
+1F74  2  6B 1B    JR  Z,1B  ; L1F91 
+1F76  2  20 58    INC  R58 
+1F78  1  AF       RET 
+
+L1F79:  3  E6 58 29 LD   R58,#29 
+1F7C  3  76 66 02 TM   R66,#02 
+1F7F  2  6B 03    JR  Z,03  ; L1F84 
+1F81  3  E6 58 31 LD   R58,#31 
+L1F84:  1  AF       RET 
+
+1F85  2  08 58    LD  r00,R58 
+1F87  3  56 E0 3F AND  RE0,#3F 
+1F8A  3  A6 E0 01 CP  RE0,#01 
+1F8D  2  6B 02    JR  Z,02  ; L1F91 
+1F8F  2  00 58    DEC R58 
+L1F91:  1  AF       RET 
+
+1F92  3  56 3E EF AND  R3E,#EF 
+1F95  3  E6 18 2D LD   R18,#2D 
+1F98  1  AF       RET 
+1F99  2  8C 48    LD   r08,#48 
+1F9B  2  8B 02    JR  02  ; L1F9F 
+1F9D  2  8C 3B    LD   r08,#3B 
+L1F9F:  3  46 36 80 OR   R36,#80 
+1FA2  3  46 1B 08 OR   R1B,#08 
+1FA5  3  D6 1F DA CALL L1FDA 
+1FA8  2  B2 04    XOR  r00,r04 
+1FAA  2  92 06    LDE  @rr06,r00 ;
+1FAC  1  AF       RET 
+
+; ???
+1FAD  3  56 3E EF AND  R3E,#EF 
+1FB0  2  8C 48    LD   r08,#48 
+1FB2  2  8B 02    JR  02  ; L1FB6 
+
+L1FB4:  2  8C 3B    LD   r08,#3B 
+L1FB6:  2  38 3C    LD  P3,R3C 
+L1FB8:  3  06 E3 01 ADD E3,#01 
+1FBB  2  40 E3    DA  RE3 
+1FBD  2  EB 01    JR  NZ,01  ; L1FC0 
+1FBF  1  3E       INC  P3 
+L1FC0:  3  D6 1F DC CALL L1FDC 
+1FC3  2  72 04    TM   r00,r04 
+1FC5  2  6B 0A    JR  Z,0A  ; L1FD1 
+1FC7  3  A4 3C E3 CP  RE3,R3C 
+1FCA  2  6B 2F    JR  Z,2F  ; L1FFB ret
+1FCC  2  39 3D    LD  R3D,P3 
+1FCE  3  8D 20 3B JP  L203B 
+
+L1FD1:  3  A4 3C E3 CP  RE3,R3C 
+1FD4  2  EB E2    JR  NZ,E2  ; L1FB8 
+1FD6  3  46 3E 10 OR   R3E,#10 
+1FD9  1  AF       RET 
+
+L1FDA:  2  38 3C    LD  P3,R3C 
+L1FDC:  2  18 E3    LD  r01,RE3 
+1FDE  3  D6 19 FE CALL L19FE 
+1FE1  2  78 E1    LD  r07,RE1 
+1FE3  3  56 E7 F8 AND  RE7,#F8 
+1FE6  2  F0 E7    SWAP RE7 
+1FE8  2  90 E7    RL  RE7 
+1FEA  2  02 78    ADD  r07,r08 
+1FEC  3  56 E1 07 AND  RE1,#07 
+1FEF  1  1E       INC  r01 
+1FF0  2  B0 E4    CLR  RE4 
+1FF2  1  DF       SCF 
+L1FF3:  2  10 E4    RLC  RE4 
+1FF5  2  1A FC    DJNZ  r01,relFC  ; L1FF3 
+1FF7  2  6C 40    LD   r06,#40 
+1FF9  2  82 06    LDE  r00,@rr06 
+L1FFB:  1  AF       RET 
+
+; ???
+1FFC  3  56 3E EF AND  R3E,#EF 
+1FFF  3  E6 37 FF LD   R37,#FF 
+2002  3  E6 38 F7 LD   R38,#F7 
+2005  3  E6 18 05 LD   R18,#05 
+2008  3  76 63 80 TM   R63,#80 
+200B  2  6B 03    JR  Z,03  ; L2010 
+200D  3  E6 18 02 LD   R18,#02 
+L2010:  3  44 38 38 OR   R38,R38 
+2013  2  6B 09    JR  Z,09  ; L201E 
+2015  2  20 37    INC  R37 
+2017  2  EB 30    JR  NZ,30  ; L2049 
+2019  3  E6 37 FB LD   R37,#FB 
+201C  2  20 38    INC  R38 
+L201E:  3  E4 3C 3D LD   R3D,R3C 
+2021  3  A6 62 1A CP  R62,#1A 
+2024  2  EB 0B    JR  NZ,0B  ; L2031 
+2026  3  06 3D 01 ADD 3D,#01 
+2029  2  40 3D    DA  R3D 
+202B  2  EB 0E    JR  NZ,0E  ; L203B 
+202D  2  20 3D    INC  R3D 
+202F  2  8B 0A    JR  0A  ; L203B 
+
+L2031:  3  26 3D 01 SUB  R3D,#01 
+2034  2  40 3D    DA  R3D 
+2036  2  EB 03    JR  NZ,03  ; L203B 
+2038  3  E6 3D 99 LD   R3D,#99 
+L203B:  3  8D 1F 00 JP  L1F00 
+
+L203E:  3  E6 61 02 LD   R61,#02 
+2041  3  76 3A 01 TM   R3A,#01 
+2044  2  EB 03    JR  NZ,03  ; L2049 
+2046  3  E6 61 0B LD   R61,#0B 
+L2049:  1  AF       RET 
+
+;
+T204A:  3  56 30 BF AND  R30,#BF 
+204D  3  46 33 18 OR   R33,#18 
+2050  3  46 3A 01 OR   R3A,#01 
+2053  3  E6 3D 03 LD   R3D,#03 
+2056  3  E6 4F 41 LD   R4F,#41 
+2059  3  E6 4E 5B LD   R4E,#5B 
+205C  3  8D 1F 06 JP  L1F06 
+
+205F  1  AF       RET 
+2060  2  0C 40    LD   r00,#40 
+2062  2  1C 5A    LD   r01,#5A 
+2064  2  B0 E2    CLR  RE2 
+2066  2  92 20    LDE  @rr00,r02 ;
+2068  2  1C 57    LD   r01,#57 
+206A  3  56 66 EF AND  R66,#EF 
+206D  1  AF       RET 
+
+L206E:  3  E6 5B 82 LD   R5B,#82 
+2071  2  8B 1A    JR  1A  ; L208D 
+2073  3  B6 54 40 XOR  R54,#40 
+2076  3  76 54 E0 TM   R54,#E0 
+2079  2  EB 4E    JR  NZ,4E  ; L20C9 
+207B  3  E4 54 53 LD   R53,R54 
+207E  3  E6 5B 03 LD   R5B,#03 
+2081  3  76 FA 10 TM   IRQ,#10 ; check for IRQ4
+2084  2  EB 01    JR  NZ,01  ; L2087 
+2086  1  AF       RET 
+
+L2087:  3  E6 17 03 LD   R17,#03 
+208A  3  E6 5B 84 LD   R5B,#84 
+L208D:  3  E6 50 09 LD   R50,#09 
+2090  3  E6 52 0F LD   R52,#0F 
+2093  1  8F       DI 
+2094  3  46 FB 01 OR   IMR,#01 ; enable IRQ0
+2097  1  9F       EI 
+2098  1  AF       RET 
+
+; ???
+2099  2  B0 17    CLR  R17 
+209B  3  76 FA 10 TM   IRQ,#10 ; check for IRQ4
+209E  2  EB 01    JR  NZ,01  ; L20A1 
+20A0  1  AF       RET 
+
+L20A1:  3  B6 54 40 XOR  R54,#40 
+20A4  3  76 54 E0 TM   R54,#E0 
+20A7  2  EB C5    JR  NZ,C5  ; L206E 
+20A9  3  A4 54 53 CP  R53,R54 
+20AC  2  EB C0    JR  NZ,C0  ; L206E 
+L20AE:  2  B8 54    LD  r0B,R54 
+20B0  2  AC 02    LD   r0A,#02 
+20B2  3  D6 10 FC CALL L10FC ; lookup
+20B5  2  C9 63    LD  R63,r0C 
+20B7  2  C9 62    LD  R62,r0C 
+20B9  3  56 62 7F AND  R62,#7F 
+20BC  3  76 EC 10 TM   REC,#10 
+20BF  2  EB 03    JR  NZ,03  ; L20C4 
+20C1  3  E6 62 0E LD   R62,#0E 
+L20C4:  3  E6 5C 01 LD   R5C,#01 
+20C7  2  8B A5    JR  A5  ; L206E 
+
+; INDEXED ADDRESSING incl.
+L20C9:  3  E6 5B 05 LD   R5B,#05 
+20CC  2  B0 17    CLR  R17 
+20CE  3  76 FA 10 TM   IRQ,#10 ; check for IRQ4
+20D1  2  EB 9B    JR  NZ,9B  ; L206E 
+20D3  1  AF       RET 
+
+L20D4:  3  56 30 7F AND  R30,#7F 
+20D7  3  46 30 40 OR   R30,#40 
+20DA  2  B0 44    CLR  R44 
+20DC  2  8B 05    JR  05  ; L20E3 
+
+20DE  2  20 44    INC  R44 
+20E0  3  56 44 03 AND  R44,#03 
+L20E3:  2  BC 28    LD   r0B,#28 
+20E5  3  D6 21 E1 CALL L21E1 
+20E8  2  58 44    LD  r05,R44 
+20EA  1  5E       INC  r05 
+20EB  3  8D 17 56 JP  L1756 
+
+L20EE:  2  6C 40    LD   r06,#40 
+20F0  2  7C 02    LD   r07,#02 
+20F2  1  AF       RET 
+
+20F3  2  9C B3    LD   r09,#B3 
+20F5  3  D6 22 E3 CALL L22E3 
+20F8  3  D6 20 EE CALL L20EE 
+20FB  2  82 B8    LDE  r0B,@rr08 
+20FD  2  92 B6    LDE  @rr06,r0B ;
+20FF  2  8B 0A    JR  0A  ; L210B 
+2101  3  D6 20 EE CALL L20EE 
+2104  2  82 B6    LDE  r0B,@rr06 
+2106  3  06 EB 20 ADD EB,#20 
+2109  2  92 B6    LDE  @rr06,r0B ;
+L210B:  2  F0 EB    SWAP REB 
+210D  2  90 EB    RL  REB 
+210F  3  56 EB 1C AND  REB,#1C 
+2112  3  8D 21 E1 JP  L21E1 
+
+2115  2  9C B3    LD   r09,#B3 
+2117  3  D6 22 E3 CALL L22E3 
+211A  3  D6 20 EE CALL L20EE 
+211D  2  82 B8    LDE  r0B,@rr08 
+211F  3  56 EB 1F AND  REB,#1F 
+2122  2  82 A6    LDE  r0A,@rr06 
+2124  3  56 EA E0 AND  REA,#E0 
+2127  2  42 BA    OR   r0B,r0A 
+2129  2  92 B8    LDE  @rr08,r0B 
+L212B:  3  46 30 80 OR   R30,#80 
+212E  2  9C B3    LD   r09,#B3 
+2130  3  D6 22 E3 CALL L22E3 
+2133  3  D6 20 EE CALL L20EE 
+2136  2  82 48    LDE  r04,@rr08 
+2138  3  56 E4 0F AND  RE4,#0F 
+213B  2  58 E4    LD  r05,RE4 
+213D  3  A6 E4 0A CP  RE4,#0A 
+2140  2  7B 07    JR  C,07  ; L2149 
+2142  2  5C 10    LD   r05,#10 
+2144  3  26 E4 0A SUB  RE4,#0A 
+2147  2  42 54    OR   r05,r04 
+L2149:  2  92 56    LDE  @rr06,r05 ;
+214B  1  7E       INC  r07 
+214C  1  9E       INC  r09 
+214D  2  82 48    LDE  r04,@rr08 
+214F  2  92 46    LDE  @rr06,r04 ;
+2151  2  00 E7    DEC RE7 
+2153  2  82 56    LDE  r05,@rr06 
+2155  3  76 E5 F0 TM   RE5,#F0 
+2158  2  EB 03    JR  NZ,03  ; L215D 
+215A  3  46 E5 C0 OR   RE5,#C0 
+L215D:  2  6C 4C    LD   r06,#4C 
+215F  3  D6 17 58 CALL L1758 ; get LED codes for r05 and put them @r06
+2162  2  6C 40    LD   r06,#40 
+2164  2  7C 03    LD   r07,#03 
+2166  2  82 56    LDE  r05,@rr06 
+2168  3  8D 17 56 JP  L1756 
+216B  3  E6 37 CC LD   R37,#CC 
+216E  3  E6 38 CC LD   R38,#CC 
+2171  3  D6 20 EE CALL L20EE 
+2174  2  B0 E4    CLR  RE4 
+2176  2  92 46    LDE  @rr06,r04 
+2178  1  7E       INC  r07 
+2179  2  92 46    LDE  @rr06,r04 
+217B  3  D6 24 9F CALL L249F 
+217E  3  D6 20 EE CALL L20EE 
+2181  2  82 46    LDE  r04,@rr06 
+2183  1  7E       INC  r07 
+2184  2  82 56    LDE  r05,@rr06 
+2186  3  D6 24 C8 CALL L24C8 
+2189  2  92 56    LDE  @rr06,r05 ;
+218B  2  00 E7    DEC RE7 
+218D  2  92 46    LDE  @rr06,r04 ;
+218F  1  AF       RET 
+2190  3  D6 20 EE CALL L20EE 
+2193  2  82 16    LDE  r01,@rr06 
+2195  2  42 11    OR   r01,r01 
+2197  2  6B 0F    JR  Z,0F  ; L21A8 
+2199  3  A6 E1 13 CP  RE1,#13 
+219C  2  FB 2A    JR  UGE,2A  ; L21C8 
+219E  1  7E       INC  r07 
+219F  2  82 46    LDE  r04,@rr06 
+21A1  3  A6 E4 60 CP  RE4,#60 
+21A4  2  FB 22    JR  UGE,22  ; L21C8 
+21A6  2  00 E7    DEC RE7 
+L21A8:  3  D6 19 FE CALL L19FE 
+21AB  2  9C B3    LD   r09,#B3 
+21AD  3  D6 22 E3 CALL L22E3 
+21B0  2  82 58    LDE  r05,@rr08 
+21B2  3  56 E5 F0 AND  RE5,#F0 
+21B5  2  42 15    OR   r01,r05 
+21B7  2  92 16    LDE  @rr06,r01 ;
+21B9  2  92 18    LDE  @rr08,r01 ;
+21BB  1  7E       INC  r07 
+21BC  1  9E       INC  r09 
+21BD  2  82 46    LDE  r04,@rr06 
+21BF  2  92 48    LDE  @rr08,r04 ;
+21C1  2  48 E1    LD  r04,RE1 
+21C3  3  56 30 7F AND  R30,#7F 
+21C6  2  8B 10    JR  10  ; L21D8 
+
+L21C8:  3  E6 61 1A LD   R61,#1A 
+21CB  3  8D 21 2B JP  L212B 
+21CE  3  D6 20 EE CALL L20EE 
+21D1  2  82 46    LDE  r04,@rr06 
+21D3  3  B6 E4 10 XOR  RE4,#10 
+21D6  2  92 46    LDE  @rr06,r04 ;
+L21D8:  2  BC 20    LD   r0B,#20 
+21DA  3  76 E4 10 TM   RE4,#10 
+21DD  2  6B 02    JR  Z,02  ; L21E1 
+21DF  2  BC 24    LD   r0B,#24 
+L21E1:  2  AC 0B    LD   r0A,#0B ;
+21E3  3  D6 10 FC CALL L10FC ; lookup
+21E6  2  6C 4C    LD   r06,#4C 
+21E8  2  F3 6D    LD  @r06,r0D 
+21EA  1  6E       INC  r06 
+21EB  2  F3 6C    LD  @r06,r0C 
+21ED  1  6E       INC  r06 
+21EE  2  A0 EA    INCW REA 
+21F0  1  6E       INC  r06 
+21F1  2  82 5A    LDE  r05,@rr0A 
+21F3  2  F3 65    LD  @r06,r05 
+21F5  2  A0 EA    INCW REA 
+21F7  2  00 E6    DEC RE6 
+21F9  2  82 5A    LDE  r05,@rr0A 
+21FB  2  F3 65    LD  @r06,r05 
+21FD  1  AF       RET 
+
+; ???
+21FE  3  D6 20 EE CALL L20EE 
+2201  2  82 B6    LDE  r0B,@rr06 
+2203  2  7C B3    LD   r07,#B3 
+2205  3  D6 22 F4 CALL L22F4 
+2208  2  92 B6    LDE  @rr06,r0B ;
+220A  3  46 30 80 OR   R30,#80 
+220D  2  9C B5    LD   r09,#B5 
+220F  3  D6 22 E3 CALL L22E3 
+2212  3  8D 21 33 JP  2133 
+2215  3  E6 37 CC LD   R37,#CC 
+2218  3  E6 38 CC LD   R38,#CC 
+221B  3  D6 20 EE CALL L20EE 
+221E  2  B0 E4    CLR  RE4 
+2220  2  92 46    LDE  @rr06,r04 ;
+2222  1  7E       INC  r07 
+2223  2  92 46    LDE  r06,@rr04 
+2225  3  D6 24 9F CALL L249F 
+2228  3  D6 20 EE CALL L20EE 
+222B  2  82 46    LDE  r04,@rr06 
+222D  1  7E       INC  r07 
+222E  2  82 56    LDE  r05,@rr06 
+2230  3  D6 24 C8 CALL L24C8 
+2233  2  92 56    LDE  @rr06,r05 ;
+2235  2  00 E7    DEC RE7 
+2237  2  92 46    LDE  @rr06,r04 ;
+2239  1  AF       RET 
+
+L223A:  3  E6 61 1D LD   R61,#1D 
+223D  2  8B CB    JR  CB  ; 220A 
+223F  3  D6 20 EE CALL L20EE 
+2242  2  82 16    LDE  r01,@rr06 
+2244  2  42 11    OR   r01,r01 
+2246  2  6B 0F    JR  Z,0F  ; L2257 
+2248  3  A6 E1 13 CP  RE1,#13 
+224B  2  FB ED    JR  UGE,ED  ; L223A 
+224D  1  7E       INC  r07 
+224E  2  82 46    LDE  r04,@rr06 
+2250  3  A6 E4 60 CP  RE4,#60 
+2253  2  FB E5    JR  UGE,E5  ; L223A 
+2255  2  00 E7    DEC RE7 
+L2257:  3  D6 19 FE CALL L19FE 
+225A  2  9C B5    LD   r09,#B5 
+225C  3  D6 22 E3 CALL L22E3 
+225F  2  82 58    LDE  r05,@rr08 
+2261  3  56 E5 F0 AND  RE5,#F0 
+2264  2  42 15    OR   r01,r05 
+2266  2  92 18    LDE  @rr08,r01 ;
+2268  1  7E       INC  r07 
+2269  1  9E       INC  r09 
+226A  2  82 46    LDE  r04,@rr06 
+226C  2  92 48    LDE  @rr08,r04 ;
+226E  3  56 30 7F AND  R30,#7F 
+L2271:  2  BC 2C    LD   r0B,#2C 
+2273  2  7C B5    LD   r07,#B5 
+2275  3  D6 22 F4 CALL L22F4 
+2278  2  82 56    LDE  r05,@rr06 
+227A  3  76 E5 80 TM   RE5,#80 
+227D  2  6B 02    JR  Z,02  ; L2281 
+227F  2  BC 3C    LD   r0B,#3C 
+L2281:  3  D6 21 E1 CALL L21E1 
+2284  2  7C B7    LD   r07,#B7 
+2286  3  D6 22 F4 CALL L22F4 
+2289  2  82 56    LDE  r05,@rr06 
+228B  2  7C 03    LD   r07,#03 
+228D  2  92 56    LDE  @rr06,r05 ;
+228F  3  D6 17 56 CALL L1756 
+2292  3  E6 38 CC LD   R38,#CC 
+2295  2  7C B5    LD   r07,#B5 
+2297  3  8D 22 F4 JP  L22F4 
+
+; ???
+229A  3  D6 20 EE CALL L20EE 
+229D  2  B0 E4    CLR  RE4 
+229F  2  92 46    LDE  @rr06,r04 ;
+22A1  1  7E       INC  r07 
+22A2  2  92 46    LDE  @rr06,r04 ;
+22A4  3  D6 22 D6 CALL 22D6 
+22A7  3  8D 21 7E JP  217E 
+22AA  2  7C B5    LD   r07,#B5 
+22AC  3  D6 22 F4 CALL L22F4 
+22AF  2  82 56    LDE  r05,@rr06 
+22B1  3  B6 E5 80 XOR  RE5,#80 
+22B4  2  92 56    LDE  @rr06,r05 ;
+22B6  2  8B B9    JR  B9  ; L2271 
+22B8  2  6C 40    LD   r06,#40 
+22BA  2  7C 03    LD   r07,#03 
+22BC  2  82 56    LDE  r05,@rr06 
+22BE  2  7C B7    LD   r07,#B7 
+22C0  3  D6 22 F4 CALL L22F4 
+22C3  2  92 56    LDE  @rr06,r05 ;
+22C5  2  00 E7    DEC RE7 
+22C7  2  00 E7    DEC RE7 
+22C9  2  82 56    LDE  r05,@rr06 
+22CB  3  56 E5 DF AND  RE5,#DF 
+22CE  2  92 56    LDE  @rr06,r05 ;
+22D0  3  8D 20 E3 JP  L20E3 
+
+22D3  3  8D 20 D4 JP  L20D4 
+22D6  2  F0 38    SWAP R38 
+22D8  3  56 38 F0 AND  R38,#F0 
+22DB  3  44 63 38 OR   R38,R63 
+22DE  2  58 38    LD  r05,R38 
+22E0  3  8D 17 56 JP  L1756 
+
+L22E3:  2  8C 40    LD   r08,#40 
+22E5  2  90 44    RL  R44 
+22E7  2  90 44    RL  R44 
+22E9  3  04 44 E9 ADD  RE9,R44 
+22EC  2  E0 44    RR   R44 
+22EE  2  E0 44    RR   R44 
+22F0  3  04 44 E9 ADD  RE9,R44 
+22F3  1  AF       RET 
+
+L22F4:  2  6C 40    LD   r06,#40 
+22F6  2  90 44    RL  R44 
+22F8  2  90 44    RL  R44 
+22FA  3  04 44 E7 ADD  RE7,R44 
+22FD  2  E0 44    RR   R44 
+22FF  2  E0 44    RR   R44 
+2301  3  04 44 E7 ADD  RE7,R44 
+2304  1  AF       RET 
+
+2305  3  D6 1B 34 CALL L1B34 
+2308  3  76 E7 80 TM   RE7,#80 
+230B  2  6B 03    JR  Z,03  ; L2310 
+230D  3  E6 61 0A LD   R61,#0A 
+L2310:  1  AF       RET 
+
+2311  3  56 30 FE AND  R30,#FE 
+2314  3  46 30 40 OR   R30,#40 
+2317  2  8C 40    LD   r08,#40 
+2319  2  9C B1    LD   r09,#B1 
+231B  2  6C 40    LD   r06,#40 
+231D  2  7C 02    LD   r07,#02 
+231F  2  82 48    LDE  r04,@rr08 
+2321  2  92 46    LDE  @rr06,r04 ;
+2323  1  7E       INC  r07 
+2324  1  9E       INC  r09 
+2325  2  82 48    LDE  r04,@rr08 
+2327  2  92 46    LDE  @rr06,r04 ;
+L2329:  3  D6 1A 16 CALL 1A16 
+232C  2  8C 40    LD   r08,#40 
+232E  2  9C 02    LD   r09,#02 
+2330  2  82 48    LDE  r04,@rr08 
+2332  3  56 E4 0F AND  RE4,#0F 
+2335  2  58 E4    LD  r05,RE4 
+2337  3  A6 E4 0A CP  RE4,#0A 
+233A  2  7B 07    JR  C,07  ; L2343 
+233C  2  5C 10    LD   r05,#10 
+233E  3  26 E4 0A SUB  RE4,#0A 
+2341  2  42 54    OR   r05,r04 
+L2343:  2  6C 40    LD   r06,#40 
+2345  2  7C 04    LD   r07,#04 
+2347  2  92 56    LDE  @rr06,r05 ;
+2349  1  7E       INC  r07 
+234A  1  9E       INC  r09 
+234B  2  82 48    LDE  r04,@rr08 
+234D  2  92 46    LDE  @rr06,r04 ;
+234F  1  AF       RET 
+
+2350  3  E6 37 CC LD   R37,#CC 
+2353  3  E6 38 CC LD   R38,#CC 
+2356  2  6C 40    LD   r06,#40 
+2358  2  7C 04    LD   r07,#04 
+235A  2  B0 E4    CLR  RE4 
+235C  2  92 46    LDE  @rr06,r04 ;
+235E  1  7E       INC  r07 
+235F  2  92 46    LDE  @rr06,r04 ;
+2361  3  46 30 01 OR   R30,#01 
+2364  3  D6 24 9F CALL L249F 
+2367  2  6C 40    LD   r06,#40 
+2369  2  7C 04    LD   r07,#04 
+236B  2  82 46    LDE  r04,@rr06 
+236D  1  7E       INC  r07 
+236E  2  82 56    LDE  r05,@rr06 
+2370  3  D6 24 C8 CALL L24C8 
+2373  2  92 56    LDE  @rr06,r05 ;
+2375  2  00 E7    DEC RE7 
+2377  2  92 46    LDE  @rr06,r04 ;
+2379  1  AF       RET 
+
+L237A:  2  6C 40    LD   r06,#40 
+237C  2  7C 05    LD   r07,#05 
+237E  2  82 46    LDE  r04,@rr06 
+2380  3  A6 E4 60 CP  RE4,#60 
+2383  2  FB 2E    JR  UGE,2E  ; L23B3 
+2385  2  00 E7    DEC RE7 
+2387  2  82 46    LDE  r04,@rr06 
+2389  2  42 44    OR   r04,r04 
+238B  2  6B 26    JR  Z,26  ; L23B3 
+238D  3  A6 E4 13 CP  RE4,#13 
+2390  2  FB 21    JR  UGE,21  ; L23B3 
+2392  2  18 E4    LD  r01,RE4 
+2394  3  D6 19 FE CALL L19FE 
+2397  2  8C 40    LD   r08,#40 
+2399  2  9C 02    LD   r09,#02 
+239B  2  82 58    LDE  r05,@rr08 
+239D  3  56 E5 F0 AND  RE5,#F0 
+23A0  2  42 15    OR   r01,r05 
+23A2  2  92 18    LDE  @rr08,r01 ;
+23A4  2  9C 03    LD   r09,#03 
+23A6  2  7C 05    LD   r07,#05 
+23A8  2  82 46    LDE  r04,@rr06 
+23AA  2  92 48    LDE  @rr08,r04 ;
+23AC  2  48 E1    LD  r04,RE1 
+23AE  3  56 30 7F AND  R30,#7F 
+23B1  2  8B 14    JR  14  ; L23C7 
+L23B3:  3  E6 61 15 LD   R61,#15 
+23B6  3  8D 23 29 JP  L2329 
+
+; ???
+23B9  3  46 30 01 OR   R30,#01 
+23BC  2  6C 40    LD   r06,#40 
+23BE  2  7C 02    LD   r07,#02 
+23C0  2  82 46    LDE  r04,@rr06 
+23C2  3  B6 E4 10 XOR  RE4,#10 
+23C5  2  92 46    LDE  @rr06,r04 ;
+L23C7:  2  BC 20    LD   r0B,#20 
+23C9  3  76 E4 10 TM   RE4,#10 
+23CC  2  6B 02    JR  Z,02  ; L23D0 
+23CE  2  BC 24    LD   r0B,#24 
+L23D0:  2  AC 0B    LD   r0A,#0B 
+23D2  3  D6 10 FC CALL L10FC ; lookup
+23D5  2  6C 4C    LD   r06,#4C 
+23D7  2  F3 6D    LD  @r06,r0D 
+23D9  1  6E       INC  r06 
+23DA  2  F3 6C    LD  @r06,r0C 
+23DC  1  6E       INC  r06 
+23DD  2  A0 EA    INCW REA 
+23DF  1  6E       INC  r06 
+23E0  2  82 5A    LDE  r05,@rr0A 
+23E2  2  F3 65    LD  @r06,r05 
+23E4  2  A0 EA    INCW REA 
+23E6  2  00 E6    DEC RE6 
+23E8  2  82 5A    LDE  r05,@rr0A 
+23EA  2  F3 65    LD  @r06,r05 
+23EC  1  AF       RET 
+
+; ???
+23ED  2  6C 40    LD   r06,#40 
+23EF  2  7C 02    LD   r07,#02 
+23F1  2  82 B6    LDE  r0B,@rr06 
+23F3  2  8B 16    JR  16  ; L240B 
+23F5  3  46 30 01 OR   R30,#01 
+23F8  2  6C 40    LD   r06,#40 
+23FA  2  7C 02    LD   r07,#02 
+23FC  2  82 B6    LDE  r0B,@rr06 
+23FE  3  06 EB 20 ADD EB,#20 
+2401  3  66 EB E0 TCM  REB,#E0 
+2404  2  EB 03    JR  NZ,03  ; L2409 
+2406  3  56 EB 1F AND  REB,#1F 
+L2409:  2  92 B6    LDE  @rr06,r0B ;
+L240B:  2  F0 EB    SWAP REB 
+240D  2  90 EB    RL  REB 
+240F  3  56 EB 1C AND  REB,#1C 
+2412  2  8B BC    JR  BC  ; L23D0 
+2414  3  D6 1B 34 CALL L1B34 
+2417  3  76 E7 80 TM   RE7,#80 
+241A  2  EB 0A    JR  NZ,0A  ; L2426 
+241C  3  46 30 C0 OR   R30,#C0 
+241F  3  E6 44 FF LD   R44,#FF 
+2422  3  E6 19 46 LD   R19,#46 
+2425  1  AF       RET 
+
+L2426:  3  E6 61 02 LD   R61,#02 
+2429  1  AF       RET 
+242A  2  B0 19    CLR  R19 
+242C  3  D6 1F 79 CALL L1F79 
+242F  1  AF       RET
+ 
+; INDEXED ADDRESSING
+2430  3  D6 24 39 CALL L2439 
+2433  3  8D 1C F7 JP  L1CF7 
+
+L2436:  3  E6 61 02 LD   R61,#02 
+L2439:  3  56 33 F7 AND  R33,#F7 
+243C  3  56 30 7F AND  R30,#7F 
+243F  3  76 30 04 TM   R30,#04 
+2442  2  EB 03    JR  NZ,03  ; L2447 
+2444  3  56 30 BF AND  R30,#BF 
+L2447:  2  B0 19    CLR  R19 
+2449  1  AF       RET 
+
+; INDEXED ADDRESSING
+244A  2  B0 19    CLR  R19 
+244C  3  56 33 FD AND  R33,#FD 
+244F  3  56 30 3B AND  R30,#3B 
+2452  3  56 36 F7 AND  R36,#F7 
+2455  1  AF       RET 
+2456  2  20 44    INC  R44 
+2458  3  46 36 80 OR   R36,#80 
+245B  3  46 1B 08 OR   R1B,#08 
+245E  3  E6 19 64 LD   R19,#64 
+2461  3  46 30 40 OR   R30,#40 
+2464  1  AF       RET 
+
+L2465:  2  5C CB    LD   r05,#CB 
+2467  3  A6 44 14 CP  R44,#14 
+246A  2  8B 05    JR  05  ; L2471 
+
+L246C:  2  5C 17    LD   r05,#17 
+246E  3  A6 44 04 CP  R44,#04 
+L2471:  2  FB C3    JR  UGE,C3  ; L2436 
+2473  3  56 30 7F AND  R30,#7F 
+2476  2  4C 40    LD   r04,#40 
+2478  3  04 44 E5 ADD  RE5,R44 
+247B  3  04 44 E5 ADD  RE5,R44 
+247E  2  82 34    LDE  P3,@rr04 
+2480  2  6C 4C    LD   r06,#4C 
+2482  3  D6 24 88 CALL L2488 
+2485  1  5E       INC  r05 
+2486  2  82 34    LDE  P3,@rr04 
+L2488:  2  70 E3    PUSH RE3 
+248A  3  D6 24 91 CALL L2491 
+248D  2  50 E3    POP  RE3 
+248F  2  F0 E3    SWAP RE3 
+L2491:  3  56 E3 0F AND  RE3,#0F 
+2494  2  AC 0C    LD   r0A,#0C ; select area of hex. digits
+2496  2  B8 E3    LD  r0B,RE3 
+2498  3  D6 10 FC CALL L10FC ; lookup
+249B  2  F3 6C    LD  @r06,r0C 
+249D  1  6E       INC  r06 
+249E  1  AF       RET 
+
+L249F:  2  F0 38    SWAP R38 
+24A1  2  58 38    LD  r05,R38 
+24A3  3  56 38 F0 AND  R38,#F0 
+24A6  3  44 63 38 OR   R38,R63 
+24A9  2  F0 37    SWAP R37 
+24AB  3  56 37 F0 AND  R37,#F0 
+24AE  3  56 E5 0F AND  RE5,#0F 
+24B1  3  44 E5 37 OR   R37,RE5 
+24B4  2  58 37    LD  r05,R37 
+24B6  3  76 E5 F0 TM   RE5,#F0 
+24B9  2  EB 03    JR  NZ,03  ; L24BE 
+24BB  3  46 E5 C0 OR   RE5,#C0 
+L24BE:  2  6C 4C    LD   r06,#4C 
+24C0  3  D6 17 58 CALL L1758 ; get LED codes for r05 and put them @r06
+24C3  2  58 38    LD  r05,R38 
+24C5  3  8D 17 56 JP  L1756 ; get LED codes for r05 and put them @r06 (sets #4e there)
+
+L24C8:  2  F0 E5    SWAP RE5 
+24CA  2  38 E5    LD  P3,RE5 
+24CC  3  56 E5 F0 AND  RE5,#F0 
+24CF  3  44 63 E5 OR   RE5,R63 
+24D2  2  F0 E4    SWAP RE4 
+24D4  3  56 E4 F0 AND  RE4,#F0 
+24D7  3  56 E3 0F AND  RE3,#0F 
+24DA  2  42 43    OR   r04,P3 
+24DC  1  AF       RET 
+
+L24DD:  3  76 30 01 TM   R30,#01 
+24E0  3  6D 1E 56 JP  Z,L1E56 
+24E3  3  A6 61 16 CP  R61,#16 
+24E6  2  EB 03    JR  NZ,03  ; L24EB 
+24E8  3  D6 23 7A CALL L237A 
+L24EB:  3  D6 1E 7F CALL L1E7F 
+24EE  2  DC B1    LD   r0D,#B1 
+24F0  3  D6 05 CF CALL L05CF 
+24F3  3  E6 1C 19 LD   R1C,#19 
+24F6  3  E6 1D 9B LD   R1D,#9B 
+24F9  3  56 30 FE AND  R30,#FE 
+24FC  3  8D 1E 56 JP  L1E56 
+
+; CALLED FROM IRQ1 handler
+L24FF:  3  76 66 10 TM   R66,#10 
+2502  3  ED 27 F8 JP  NZ,L27F8 
+2505  3  E6 F2 39 LD   T1,#39 
+2508  3  46 F1 0C OR   TMR,#0C 
+250B  2  8B 12    JR  12  ; L251F 
+
+L250D:  3  D6 27 BC CALL L27BC ; POP R56,R57 & IRET
+2510  3  E6 F2 D0 LD   T1,#D0 
+2513  3  46 F1 0C OR   TMR,#0C 
+2516  3  46 36 04 OR   R36,#04 
+2519  3  E6 55 14 LD   R55,#14 
+251C  3  8D 26 4D JP  L264D 
+
+L251F:  3  D6 27 BC CALL L27BC ; POP R56,R57 & IRET
+2522  2  9C 09    LD   r09,#09 
+2524  3  E6 F3 12 LD   PRE1,#12 
+2527  3  E6 F2 56 LD   T1,#56 
+252A  3  56 FA DB AND  IRQ,#DB ; reset IRQ5, IRQ2
+252D  3  46 F1 2C OR   TMR,#2C 
+L2530:  3  76 FA 04 TM   IRQ,#04 ; check for IRQ2
+2533  2  EB 0B    JR  NZ,0B  ; L2540 
+2535  2  9A F9    DJNZ  r09,relF9  ; L2530 
+2537  3  56 F1 03 AND  TMR,#03 
+253A  3  E6 F2 6B LD   T1,#6B 
+253D  3  46 F1 0C OR   TMR,#0C 
+L2540:  3  66 3A 30 TCM  R3A,#30 
+2543  2  EB 05    JR  NZ,05  ; L254A 
+2545  3  46 02 04 OR   R02,#04 
+2548  2  8B 03    JR  03  ; L254D 
+
+L254A:  3  56 02 FB AND  R02,#FB 
+L254D:  3  D6 27 BC CALL L27BC ; POP R56,R57 & IRET
+2550  3  56 FA DB AND  IRQ,#DB ; reset IRQ5, IRQ2
+2553  3  76 39 01 TM   R39,#01 
+2556  2  6B 19    JR  Z,19  ; L2571 
+2558  3  66 3A 30 TCM  R3A,#30 
+255B  2  EB 14    JR  NZ,14  ; L2571 
+255D  3  56 39 FE AND  R39,#FE 
+2560  3  E6 F2 2B LD   T1,#2B 
+2563  3  46 F1 0C OR   TMR,#0C 
+2566  3  46 35 C0 OR   R35,#C0 
+2569  3  46 33 40 OR   R33,#40 
+256C  2  B0 32    CLR  R32 
+256E  3  8D 26 56 JP  L2656 
+
+L2571:  3  E6 F3 07 LD   PRE1,#07 
+2574  3  E6 F2 34 LD   T1,#34 
+2577  3  46 F1 AC OR   TMR,#AC 
+257A  2  9C 08    LD   r09,#08 
+L257C:  3  76 FA 04 TM   IRQ,#04 ; check for IRQ2
+257F  2  EB 0E    JR  NZ,0E  ; L258F 
+2581  2  9A F9    DJNZ  r09,relF9  ; L257C 
+2583  3  56 F1 03 AND  TMR,#03 
+2586  3  E6 F2 AA LD   T1,#AA 
+2589  3  46 F1 0C OR   TMR,#0C 
+258C  3  8D 26 4D JP  L264D 
+
+L258F:  3  46 E8 08 OR   RE8,#08 
+2592  2  92 8E    LDE  @rr0E,r08 ;
+2594  3  E4 51 45 LD   R45,R51 
+2597  2  AC 46    LD   r0A,#46 
+2599  2  48 FB    LD  r04,IMR 
+259B  3  E6 FB 20 LD   IMR,#20 ; enable IRQ5
+259E  2  98 02    LD  r09,R02 
+25A0  3  E6 56 25 LD   R56,#25 
+25A3  3  E6 57 AD LD   R57,#AD 
+25A6  2  CC 80    LD   r0C,#80 
+25A8  2  DC 03    LD   r0D,#03 
+25AA  1  9F       EI 
+L25AB:  2  8B FE    JR  FE  ; L25AB ; Waiting for INT
+25AD  2  C3 AC    LDCI @rr0A,@r0C 
+25AF  2  00 ED    DEC RED 
+25B1  1  EF       CCF 
+25B2  2  C3 AC    LDCI @rr0A,@r0C 
+25B4  3  46 02 01 OR   R02,#01 
+25B7  2  00 ED    DEC RED 
+25B9  2  C3 AC    LDCI @rr0A,@r0C 
+25BB  2  00 ED    DEC RED 
+25BD  1  FF       NOP 
+25BE  2  C3 AC    LDCI @rr0A,@r0C 
+25C0  2  00 ED    DEC RED 
+25C2  2  99 02    LD  R02,r09 
+25C4  2  C3 AC    LDCI @rr0A,@r0C 
+25C6  2  00 ED    DEC RED 
+25C8  3  56 F1 03 AND  TMR,#03 
+25CB  2  C3 AC    LDCI @rr0A,@r0C 
+25CD  3  06 FF 03 ADD FF,#03 
+25D0  2  49 FB    LD  IMR,r04 ; enable/disable IRQs
+25D2  3  E6 F3 13 LD   PRE1,#13 
+25D5  3  E6 F2 55 LD   T1,#55 
+25D8  3  46 F1 0C OR   TMR,#0C 
+25DB  2  CC 40    LD   r0C,#40 
+25DD  2  DC 5A    LD   r0D,#5A 
+25DF  2  82 BC    LDE  r0B,@rr0C 
+25E1  3  B6 EB A0 XOR  REB,#A0 
+25E4  2  48 46    LD  r04,R46 
+25E6  2  B2 4B    XOR  r04,r0B 
+25E8  3  76 E4 E0 TM   RE4,#E0 
+25EB  2  EB 5E    JR  NZ,5E  ; L264B 
+25ED  2  48 4B    LD  r04,R4B 
+25EF  2  F0 E4    SWAP RE4 
+25F1  2  10 E4    RLC  RE4 
+25F3  2  10 32    RLC  R32 
+25F5  2  48 49    LD  r04,R49 
+25F7  2  60 E4    COM  RE4 
+25F9  3  A4 47 E4 CP  RE4,R47 
+25FC  2  EB 4F    JR  NZ,4F  ; L264D 
+25FE  2  48 4A    LD  r04,R4A 
+2600  2  60 E4    COM  RE4 
+2602  3  A4 48 E4 CP  RE4,R48 
+2605  2  EB 46    JR  NZ,46  ; L264D 
+2607  3  46 39 00 OR   R39,#00 
+260A  2  48 46    LD  r04,R46 
+260C  2  F0 E4    SWAP RE4 
+260E  3  B4 46 E4 XOR  RE4,R46 
+2611  3  B4 4B E4 XOR  RE4,R4B 
+2614  3  56 E4 F0 AND  RE4,#F0 
+2617  2  EB 05    JR  NZ,05  ; L261E 
+2619  3  56 5E 7F AND  R5E,#7F 
+261C  2  8B 28    JR  28  ; L2646 
+
+L261E:  2  DC 5C    LD   r0D,#5C 
+2620  2  82 9C    LDE  r09,@rr0C 
+2622  2  B2 49    XOR  r04,r09 
+2624  3  56 E4 F0 AND  RE4,#F0 
+2627  2  F0 E4    SWAP RE4 
+2629  2  AC 27    LD   r0A,#27  ; L27D4
+262B  2  BC D4    LD   r0B,#D4 
+262D  2  02 B4    ADD  r0B,r04 
+262F  3  16 EA 00 ADC  REA,#00 
+2632  2  82 4A    LDE  r04,@rr0A 
+2634  3  76 E4 FC TM   RE4,#FC 
+2637  2  EB 14    JR  NZ,14  ; L264D 
+2639  2  49 10    LD  R10,r04 
+263B  3  46 33 04 OR   R33,#04 
+L263E:  3  76 10 03 TM   R10,#03 
+2641  2  EB 13    JR  NZ,13  ; L2656 
+2643  3  B6 35 C0 XOR  R35,#C0 
+L2646:  3  56 33 FB AND  R33,#FB 
+2649  2  8B 0B    JR  0B  ; L2656 
+
+L264B:  2  B0 32    CLR  R32 
+L264D:  3  76 33 04 TM   R33,#04 
+2650  2  6B 04    JR  Z,04  ; L2656 
+2652  2  00 10    DEC R10 
+2654  2  8B E8    JR  E8  ; L263E 
+
+L2656:  3  D6 27 BC CALL L27BC ; POP R56,R57 & IRET
+2659  3  46 03 40 OR   P3,#40 
+265C  3  56 FA DB AND  IRQ,#DB ; reset IRQ5, IRQ2
+265F  3  E6 F3 07 LD   PRE1,#07 
+2662  3  E6 F2 32 LD   T1,#32 
+2665  2  5C 2C    LD   r05,#2C 
+2667  3  66 3A 30 TCM  R3A,#30 
+266A  2  EB 0A    JR  NZ,0A  ; L2676 
+266C  3  46 E5 80 OR   RE5,#80 
+266F  2  82 4E    LDE  r04,@rr0E 
+2671  3  46 E8 40 OR   RE8,#40 
+2674  2  92 8E    LDE  @rr0E,r08 ;
+L2676:  3  44 E5 F1 OR   TMR,RE5 
+2679  2  9C 08    LD   r09,#08 
+L267B:  3  76 FA 04 TM   IRQ,#04 ; check for IRQ2
+267E  2  EB 0B    JR  NZ,0B  ; L268B 
+2680  2  9A F9    DJNZ  r09,relF9  ; L267B 
+2682  3  56 F1 83 AND  TMR,#83 
+2685  3  E6 F2 08 LD   T1,#08 
+2688  3  46 F1 0C OR   TMR,#0C 
+L268B:  3  56 FA FB AND  IRQ,#FB ; reset IRQ2
+268E  2  82 4E    LDE  r04,@rr0E 
+2690  3  56 E8 57 AND  RE8,#57 
+2693  3  76 33 40 TM   R33,#40 
+2696  2  6B 08    JR  Z,08  ; L26A0 
+2698  3  76 35 40 TM   R35,#40 
+269B  2  6B 03    JR  Z,03  ; L26A0 
+269D  3  46 E8 20 OR   RE8,#20 
+L26A0:  2  92 8E    LDE  @rr0E,r08 ;
+L26A2:  3  76 FA 20 TM   IRQ,#20 ; check for IRQ5
+26A5  2  6B FB    JR  Z,FB  ; L26A2 
+26A7  2  98 02    LD  r09,R02 
+26A9  3  56 F1 03 AND  TMR,#03 
+26AC  3  56 FA DF AND  IRQ,#DF ; reset IRQ5
+26AF  2  48 FA    LD  r04,IRQ 
+26B1  3  E6 F3 E2 LD   PRE1,#E2 
+26B4  3  E4 58 11 LD   R11,R58 
+26B7  3  D6 27 DD CALL L27DD 
+26BA  2  A9 F2    LD  T1,r0A 
+26BC  3  46 F1 0C OR   TMR,#0C 
+26BF  3  76 E4 04 TM   RE4,#04 
+26C2  2  6B 0E    JR  Z,0E  ; L26D2 
+26C4  3  76 3A 10 TM   R3A,#10 
+26C7  2  6B 15    JR  Z,15  ; L26DE 
+26C9  2  00 55    DEC R55 
+26CB  2  EB 14    JR  NZ,14  ; L26E1 
+26CD  3  56 3A EF AND  R3A,#EF 
+26D0  2  8B 0C    JR  0C  ; L26DE 
+
+L26D2:  3  76 3A 10 TM   R3A,#10 
+26D5  2  EB 07    JR  NZ,07  ; L26DE 
+26D7  2  00 55    DEC R55 
+26D9  2  EB 06    JR  NZ,06  ; L26E1 
+26DB  3  46 3A 10 OR   R3A,#10 
+L26DE:  3  E6 55 14 LD   R55,#14 
+L26E1:  3  76 E8 60 TM   RE8,#60 
+26E4  2  6B 03    JR  Z,03  ; L26E9 
+26E6  3  56 02 DF AND  R02,#DF 
+L26E9:  3  D6 1B 34 CALL L1B34 
+26EC  2  58 3A    LD  r05,R3A 
+26EE  3  56 E5 03 AND  RE5,#03 
+26F1  3  56 E7 10 AND  RE7,#10 
+26F4  2  D0 E7    SRA  RE7 
+26F6  2  D0 E7    SRA  RE7 
+26F8  2  42 57    OR   r05,r07 
+26FA  2  82 4E    LDE  r04,@rr0E 
+26FC  3  56 E8 F8 AND  RE8,#F8 
+26FF  2  42 85    OR   r08,r05 
+2701  2  92 8E    LDE  @rr0E,r08 ;
+2703  3  76 03 10 TM   P3,#10 
+2706  2  EB 0C    JR  NZ,0C  ; L2714 
+2708  3  E6 F6 D0 LD   P2M,#D0 
+270B  1  FF       NOP 
+270C  1  FF       NOP 
+270D  1  FF       NOP 
+270E  3  E4 02 FE LD   SPH,R02 
+2711  3  E6 F6 10 LD   P2M,#10 
+L2714:  3  D6 27 BC CALL L27BC ; POP R56,R57 & IRET
+2717  2  AC 9E    LD   r0A,#9E 
+2719  3  D6 27 C3 CALL L27C3 
+271C  3  D6 27 B7 CALL L27B7 
+271F  3  D6 27 DD CALL L27DD 
+2722  3  D6 27 B7 CALL L27B7 
+2725  2  AC 83    LD   r0A,#83 
+2727  3  D6 27 C3 CALL L27C3 
+272A  2  20 51    INC  R51 
+272C  3  D6 27 B7 CALL L27B7 
+272F  3  56 FA D9 AND  IRQ,#D9 ; reset IRQ5, IRQ2, IRQ1
+2732  3  E6 F3 07 LD   PRE1,#07 
+2735  3  E6 F2 B0 LD   T1,#B0 
+2738  3  46 F1 AC OR   TMR,#AC 
+273B  2  82 4E    LDE  r04,@rr0E 
+273D  3  76 E8 20 TM   RE8,#20 
+2740  2  6B 05    JR  Z,05  ; L2747 
+2742  3  56 E8 9F AND  RE8,#9F 
+2745  2  92 8E    LDE  @rr0E,r08 ;
+L2747:  2  9C 0A    LD   r09,#0A 
+L2749:  3  76 FA 04 TM   IRQ,#04 ; check for IRQ2
+274C  2  EB 22    JR  NZ,22  ; L2770 
+274E  2  9A F9    DJNZ  r09,relF9  ; L2749 
+L2750:  2  EC 80    LD   r0E,#80 
+2752  2  FC 00    LD   r0F,#00 
+2754  2  82 4E    LDE  r04,@rr0E 
+2756  3  56 E8 9F AND  RE8,#9F 
+2759  2  92 8E    LDE  @rr0E,r08 ;
+275B  3  46 FB 02 OR   IMR,#02 ; enable IRQ1
+275E  3  56 F1 03 AND  TMR,#03 
+2761  3  E6 F3 12 LD   PRE1,#12 
+2764  3  E6 F2 69 LD   T1,#69 
+2767  3  46 F1 0C OR   TMR,#0C 
+276A  3  46 02 20 OR   R02,#20 
+276D  3  8D 25 0D JP  L250D 
+
+L2770:  3  76 3A 10 TM   R3A,#10 
+2773  2  6B DB    JR  Z,DB  ; L2750 
+2775  2  98 32    LD  r09,R32 
+2777  3  56 E9 07 AND  RE9,#07 
+277A  3  A6 E9 03 CP  RE9,#03 
+277D  2  6B 05    JR  Z,05  ; L2784 
+277F  3  A6 E9 04 CP  RE9,#04 
+2782  2  EB CC    JR  NZ,CC  ; L2750 
+L2784:  3  56 FB FD AND  IMR,#FD ; disable IRQ1
+2787  2  82 4E    LDE  r04,@rr0E 
+2789  3  46 E8 80 OR   RE8,#80 
+278C  3  56 E8 9F AND  RE8,#9F 
+278F  2  92 8E    LDE  @rr0E,r08 ;
+2791  2  AC 78    LD   r0A,#78 
+L2793:  3  76 FA 20 TM   IRQ,#20 ; check for IRQ5
+2796  2  6B FB    JR  Z,FB  ; L2793 
+2798  3  76 03 02 TM   P3,#02 
+279B  2  6B 02    JR  Z,02  ; L279F 
+279D  2  AC 6A    LD   r0A,#6A 
+L279F:  3  56 FA DF AND  IRQ,#DF ; reset IRQ5
+27A2  3  D6 27 BC CALL L27BC ; POP R56,R57 & IRET
+27A5  3  E6 F3 12 LD   PRE1,#12 
+27A8  2  A9 F2    LD  T1,r0A 
+27AA  3  46 F1 0C OR   TMR,#0C 
+27AD  2  82 4E    LDE  r04,@rr0E 
+27AF  3  56 E8 7F AND  RE8,#7F 
+27B2  2  92 8E    LDE  @rr0E,r08 ;
+27B4  3  8D 25 40 JP  L2540 
+
+L27B7:  2  A9 F2    LD  T1,r0A 
+27B9  3  46 F1 0C OR   TMR,#0C 
+L27BC:  2  50 56    POP  R56 
+27BE  2  50 57    POP  R57 
+27C0  2  31 20    SRP  #20 ; select registers 20..2F
+27C2  1  BF       IRET 
+
+L27C3:  3  56 03 DF AND  P3,#DF 
+27C6  2  48 11    LD  r04,R11 
+27C8  3  76 11 C0 TM   R11,#C0 
+27CB  2  6B 02    JR  Z,02  ; L27CF 
+27CD  2  4C 01    LD   r04,#01 
+L27CF:  2  22 A4    SUB  r0A,r04 
+27D1  2  22 A4    SUB  r0A,r04 
+27D3  1  AF       RET 
+
+; some data
+L27D4:  1  FF       NOP 
+27D5  2  00 01    DEC R01 
+27D7  1  FF       NOP 
+27D8  2  02 FF    ADD  r0F,r0F 
+27DA  1  FF       NOP 
+27DB  1  FF       NOP 
+27DC  2  03 
+
+L27DD:	82 AE     LDE   r0A,@rr0E
+27DF  3  46 E8 10 OR   RE8,#10 
+27E2  2  92 8E    LDE  @rr0E,r08 ;
+27E4  3  56 E8 EF AND  RE8,#EF 
+27E7  2  92 8E    LDE  @rr0E,r08 ;
+27E9  3  46 03 20 OR   P3,#20 
+27EC  2  A8 11    LD  r0A,R11 
+27EE  3  76 11 C0 TM   R11,#C0 
+27F1  2  6B 02    JR  Z,02  ; L27F5 
+27F3  2  AC 01    LD   r0A,#01 
+L27F5:  2  90 EA    RL  REA 
+27F7  1  AF       RET 
+
+L27F8:  3  E6 F2 95 LD   T1,#95 
+27FB  3  46 F1 0C OR   TMR,#0C 
+27FE  3  D6 27 BC CALL L27BC ; POP R56,R57 & IRET
+2801  2  9C 09    LD   r09,#09 
+2803  3  E6 F3 12 LD   PRE1,#12 
+2806  3  E6 F2 56 LD   T1,#56 
+2809  3  56 FA DB AND  IRQ,#DB ; reset IRQ5, IRQ2
+280C  3  46 F1 2C OR   TMR,#2C 
+L280F:  3  76 FA 04 TM   IRQ,#04 ; check for IRQ2
+2812  2  EB 0B    JR  NZ,0B  ; L281F 
+2814  2  9A F9    DJNZ  r09,relF9  ; L280F 
+2816  3  56 F1 03 AND  TMR,#03 
+2819  3  E6 F2 6B LD   T1,#6B 
+281C  3  46 F1 0C OR   TMR,#0C 
+L281F:  3  66 3A 30 TCM  R3A,#30 
+2822  2  EB 05    JR  NZ,05  ; L2829 
+2824  3  46 02 04 OR   R02,#04 
+2827  2  8B 03    JR  03  ; L282C 
+
+L2829:  3  56 02 FB AND  R02,#FB 
+L282C:  3  D6 27 BC CALL L27BC ; POP R56,R57 & IRET
+282F  3  56 FA DB AND  IRQ,#DB ; reset IRQ5, IRQ2
+2832  3  76 39 01 TM   R39,#01 
+2835  2  6B 19    JR  Z,19  ; L2850 
+2837  3  66 3A 30 TCM  R3A,#30 
+283A  2  EB 14    JR  NZ,14  ; L2850 
+283C  3  56 39 FE AND  R39,#FE 
+283F  3  E6 F2 2B LD   T1,#2B 
+2842  3  46 F1 0C OR   TMR,#0C 
+2845  3  46 35 C0 OR   R35,#C0 
+2848  3  46 33 40 OR   R33,#40 
+284B  2  B0 32    CLR  R32 
+284D  3  8D 29 35 JP  L2935 
+
+L2850:  3  E6 F3 07 LD   PRE1,#07 
+2853  3  E6 F2 34 LD   T1,#34 
+2856  3  46 F1 AC OR   TMR,#AC 
+2859  2  9C 08    LD   r09,#08 
+L285B:  3  76 FA 04 TM   IRQ,#04 ; check for IRQ2
+285E  2  EB 0E    JR  NZ,0E  ; L286E 
+2860  2  9A F9    DJNZ  r09,relF9  ; L285B 
+2862  3  56 F1 03 AND  TMR,#03 
+2865  3  E6 F2 AA LD   T1,#AA 
+2868  3  46 F1 0C OR   TMR,#0C 
+286B  3  8D 29 2C JP  L292C 
+
+L286E:  3  46 E8 08 OR   RE8,#08 
+2871  2  92 8E    LDE  r0E,@rr08 
+2873  3  E4 51 45 LD   R45,R51 
+2876  2  AC 46    LD   r0A,#46 
+2878  2  48 FB    LD  r04,IMR 
+287A  3  E6 FB 20 LD   IMR,#20 ; enable IRQ5
+287D  2  98 02    LD  r09,R02 
+287F  3  E6 56 28 LD   R56,#28 
+2882  3  E6 57 8C LD   R57,#8C 
+2885  2  CC 80    LD   r0C,#80 
+2887  2  DC 03    LD   r0D,#03 
+2889  1  9F       EI 
+L288A:  2  8B FE    JR  FE  ; L288A ; wait for INT ???
+288C  2  C3 AC    LDCI @rr0A,@r0C 
+288E  2  00 ED    DEC RED 
+2890  1  EF       CCF 
+2891  2  C3 AC    LDCI @rr0A,@r0C 
+2893  3  46 02 01 OR   R02,#01 
+2896  2  00 ED    DEC RED 
+2898  2  C3 AC    LDCI @rr0A,@r0C 
+289A  2  00 ED    DEC RED 
+289C  1  FF       NOP 
+289D  2  C3 AC    LDCI @rr0A,@r0C 
+289F  2  00 ED    DEC RED 
+28A1  2  99 02    LD  R02,r09 
+28A3  2  C3 AC    LDCI @rr0A,@r0C 
+28A5  2  00 ED    DEC RED 
+28A7  3  56 F1 03 AND  TMR,#03 
+28AA  2  C3 AC    LDCI @rr0A,@r0C 
+28AC  3  06 FF 03 ADD FF,#03 
+28AF  2  49 FB    LD  IMR,r04 ; enable/disable IRQs
+28B1  3  E6 F3 07 LD   PRE1,#07 
+28B4  3  E6 F2 5D LD   T1,#5D 
+28B7  3  46 F1 0C OR   TMR,#0C 
+28BA  2  CC 40    LD   r0C,#40 
+28BC  2  DC 5A    LD   r0D,#5A 
+28BE  2  82 BC    LDE  r0B,@rr0C 
+28C0  3  B6 EB A0 XOR  REB,#A0 
+28C3  2  48 46    LD  r04,R46 
+28C5  2  B2 4B    XOR  r04,r0B 
+28C7  3  76 E4 E0 TM   RE4,#E0 
+28CA  2  EB 5E    JR  NZ,5E  ; L292A 
+28CC  2  48 4B    LD  r04,R4B 
+28CE  2  F0 E4    SWAP RE4 
+28D0  2  10 E4    RLC  RE4 
+28D2  2  10 32    RLC  R32 
+28D4  2  48 49    LD  r04,R49 
+28D6  2  60 E4    COM  RE4 
+28D8  3  A4 47 E4 CP  RE4,R47 
+28DB  2  EB 4F    JR  NZ,4F  ; L292C 
+28DD  2  48 4A    LD  r04,R4A 
+28DF  2  60 E4    COM  RE4 
+28E1  3  A4 48 E4 CP  RE4,R48 
+28E4  2  EB 46    JR  NZ,46  ; L292C 
+28E6  3  46 39 00 OR   R39,#00 
+28E9  2  48 46    LD  r04,R46 
+28EB  2  F0 E4    SWAP RE4 
+28ED  3  B4 46 E4 XOR  RE4,R46 
+28F0  3  B4 4B E4 XOR  RE4,R4B 
+28F3  3  56 E4 F0 AND  RE4,#F0 
+28F6  2  EB 05    JR  NZ,05  ; 28FD 
+28F8  3  56 5E 7F AND  R5E,#7F 
+28FB  2  8B 28    JR  28  ; L2925 
+28FD  2  DC 5C    LD   r0D,#5C 
+28FF  2  82 9C    LDE  r09,@rr0C 
+2901  2  B2 49    XOR  r04,r09 
+2903  3  56 E4 F0 AND  RE4,#F0 
+2906  2  F0 E4    SWAP RE4 
+2908  2  AC 27    LD   r0A,#27 
+290A  2  BC D4    LD   r0B,#D4 
+290C  2  02 B4    ADD  r0B,r04 
+290E  3  16 EA 00 ADC  REA,#00 
+2911  2  82 4A    LDE  r04,@rr0A 
+2913  3  76 E4 FC TM   RE4,#FC 
+2916  2  EB 14    JR  NZ,14  ; L292C 
+2918  2  49 10    LD  R10,r04 
+291A  3  46 33 04 OR   R33,#04 
+L291D:  3  76 10 03 TM   R10,#03 
+2920  2  EB 13    JR  NZ,13  ; L2935 
+2922  3  B6 35 C0 XOR  R35,#C0 
+L2925:  3  56 33 FB AND  R33,#FB 
+2928  2  8B 0B    JR  0B  ; L2935 
+
+L292A:  2  B0 32    CLR  R32 
+L292C:  3  76 33 04 TM   R33,#04 
+292F  2  6B 04    JR  Z,04  ; L2935 
+2931  2  00 10    DEC R10 
+2933  2  8B E8    JR  E8  ; L291D 
+
+L2935:  3  D6 27 BC CALL L27BC ; POP R56,R57 & IRET
+2938  3  46 03 40 OR   P3,#40 
+293B  3  56 FA DB AND  IRQ,#DB ; reset IRQ5, IRQ2
+293E  3  E6 F3 07 LD   PRE1,#07 
+2941  3  E6 F2 32 LD   T1,#32 
+2944  2  5C 2C    LD   r05,#2C 
+2946  3  66 3A 30 TCM  R3A,#30 
+2949  2  EB 0A    JR  NZ,0A  ; L2955 
+294B  3  46 E5 80 OR   RE5,#80 
+294E  2  82 4E    LDE  r04,@rr0E 
+2950  3  46 E8 40 OR   RE8,#40 
+2953  2  92 8E    LDE  r0E,@rr08 
+L2955:  3  44 E5 F1 OR   TMR,RE5 
+2958  2  9C 08    LD   r09,#08 
+L295A:  3  76 FA 04 TM   IRQ,#04 ; check for IRQ2
+295D  2  EB 0B    JR  NZ,0B  ; L296A 
+295F  2  9A F9    DJNZ  r09,relF9  ; L295A 
+2961  3  56 F1 83 AND  TMR,#83 
+2964  3  E6 F2 08 LD   T1,#08 
+2967  3  46 F1 0C OR   TMR,#0C 
+L296A:  3  56 FA FB AND  IRQ,#FB ; reset IRQ2
+296D  2  82 4E    LDE  r04,@rr0E 
+296F  3  56 E8 57 AND  RE8,#57 
+2972  3  76 33 40 TM   R33,#40 
+2975  2  6B 08    JR  Z,08  ; L297F 
+2977  3  76 35 40 TM   R35,#40 
+297A  2  6B 03    JR  Z,03  ; L297F 
+297C  3  46 E8 20 OR   RE8,#20 
+L297F:  2  92 8E    LDE  r0E,@rr08 
+L2981:  3  76 FA 20 TM   IRQ,#20 ; check for IRQ5
+2984  2  6B FB    JR  Z,FB  ; L2981 
+2986  2  98 02    LD  r09,R02 
+2988  3  56 F1 03 AND  TMR,#03 
+298B  3  56 FA DF AND  IRQ,#DF ; reset IRQ5
+298E  2  48 FA    LD  r04,IRQ 
+2990  3  E6 F3 E2 LD   PRE1,#E2 
+2993  3  E4 58 11 LD   R11,R58 
+2996  3  D6 27 DD CALL L27DD 
+2999  2  A9 F2    LD  T1,r0A 
+299B  3  46 F1 0C OR   TMR,#0C 
+299E  3  76 E4 04 TM   RE4,#04 
+29A1  2  6B 0E    JR  Z,0E  ; L29B1 
+29A3  3  76 3A 10 TM   R3A,#10 
+29A6  2  6B 15    JR  Z,15  ; L29BD 
+29A8  2  00 55    DEC R55 
+29AA  2  EB 14    JR  NZ,14  ; L29C0 
+29AC  3  56 3A EF AND  R3A,#EF 
+29AF  2  8B 0C    JR  0C  ; L29BD 
+
+L29B1:  3  76 3A 10 TM   R3A,#10 
+29B4  2  EB 07    JR  NZ,07  ; L29BD 
+29B6  2  00 55    DEC R55 
+29B8  2  EB 06    JR  NZ,06  ; L29C0 
+29BA  3  46 3A 10 OR   R3A,#10 
+L29BD:  3  E6 55 14 LD   R55,#14 
+L29C0:  3  76 E8 60 TM   RE8,#60 
+29C3  2  6B 03    JR  Z,03  ; L29C8 
+29C5  3  56 02 DF AND  R02,#DF 
+L29C8:  3  D6 1B 34 CALL L1B34 
+29CB  2  58 3A    LD  r05,R3A 
+29CD  3  56 E5 03 AND  RE5,#03 
+29D0  3  56 E7 10 AND  RE7,#10 
+29D3  2  D0 E7    SRA  RE7 
+29D5  2  D0 E7    SRA  RE7 
+29D7  2  42 57    OR   r05,r07 
+29D9  2  82 4E    LDE  r04,@rr0E 
+29DB  3  56 E8 F8 AND  RE8,#F8 
+29DE  2  42 85    OR   r08,r05 
+29E0  2  92 8E    LDE  r0E,@rr08 
+29E2  3  76 03 10 TM   P3,#10 
+29E5  2  EB 0C    JR  NZ,0C  ; L29F3 
+29E7  3  E6 F6 D0 LD   P2M,#D0 
+29EA  1  FF       NOP 
+29EB  1  FF       NOP 
+29EC  1  FF       NOP 
+29ED  3  E4 02 FE LD   SPH,R02 
+29F0  3  E6 F6 10 LD   P2M,#10 
+L29F3:  3  D6 27 BC CALL L27BC ; POP R56,R57 & IRET
+29F6  2  AC 9E    LD   r0A,#9E 
+29F8  3  D6 27 C3 CALL L27C3 
+29FB  3  D6 27 B7 CALL L27B7 
+29FE  3  D6 27 DD CALL L27DD 
+2A01  3  D6 27 B7 CALL L27B7 
+2A04  2  AC 7F    LD   r0A,#7F 
+2A06  3  D6 27 C3 CALL L27C3 
+2A09  2  20 51    INC  R51 
+2A0B  3  D6 27 B7 CALL L27B7 
+2A0E  3  56 FA D9 AND  IRQ,#D9 ; reset IRQ5, IRQ2, IRQ1
+2A11  3  E6 F3 07 LD   PRE1,#07 
+2A14  3  E6 F2 B0 LD   T1,#B0 
+2A17  3  46 F1 AC OR   TMR,#AC 
+2A1A  2  4C 0A    LD   r04,#0A 
+2A1C  2  4A FE    DJNZ  r04,relFE  ; 2A1C 
+2A1E  3  76 E8 20 TM   RE8,#20 
+2A21  2  6B 05    JR  Z,05  ; L2A28 
+2A23  3  56 E8 9F AND  RE8,#9F 
+2A26  2  92 8E    LDE  r0E,@rr08 
+L2A28:  2  9C 0A    LD   r09,#0A 
+L2A2A:  3  76 FA 04 TM   IRQ,#04 ; check for IRQ2
+2A2D  2  EB 22    JR  NZ,22  ; L2A51 
+2A2F  2  9A F9    DJNZ  r09,relF9  ; L2A2A 
+L2A31:  2  EC 80    LD   r0E,#80 
+2A33  2  FC 00    LD   r0F,#00 
+2A35  2  82 4E    LDE  r04,@rr0E 
+2A37  3  56 E8 9F AND  RE8,#9F 
+2A3A  2  92 8E    LDE  r0E,@rr08 
+2A3C  3  46 FB 02 OR   IMR,#02 ; enable IRQ1
+2A3F  3  56 F1 03 AND  TMR,#03 
+2A42  3  E6 F3 12 LD   PRE1,#12 
+2A45  3  E6 F2 69 LD   T1,#69 
+2A48  3  46 F1 0C OR   TMR,#0C 
+2A4B  3  46 02 20 OR   R02,#20 
+2A4E  3  8D 25 0D JP  L250D 
+
+L2A51:  3  76 3A 10 TM   R3A,#10 
+2A54  2  6B DB    JR  Z,DB  ; L2A31 
+2A56  2  98 32    LD  r09,R32 
+2A58  3  56 E9 07 AND  RE9,#07 
+2A5B  3  A6 E9 03 CP  RE9,#03 
+2A5E  2  6B 05    JR  Z,05  ; L2A65 
+2A60  3  A6 E9 04 CP  RE9,#04 
+2A63  2  EB CC    JR  NZ,CC  ; L2A31 
+L2A65:  3  56 FB FD AND  IMR,#FD ; disable IRQ1
+2A68  2  82 4E    LDE  r04,@rr0E 
+2A6A  3  46 E8 80 OR   RE8,#80 
+2A6D  3  56 E8 9F AND  RE8,#9F 
+2A70  2  92 8E    LDE  r0E,@rr08 
+2A72  2  AC 78    LD   r0A,#78 
+L2A74:  3  76 FA 20 TM   IRQ,#20 ; check for IRQ5
+2A77  2  6B FB    JR  Z,FB  ; L2A74 
+2A79  3  76 03 02 TM   P3,#02 
+2A7C  2  6B 02    JR  Z,02  ; L2A80 
+2A7E  2  AC 6A    LD   r0A,#6A 
+L2A80:  3  56 FA DF AND  IRQ,#DF ; reset IRQ5
+2A83  3  D6 27 BC CALL L27BC ; POP R56,R57 & IRET
+2A86  3  E6 F3 12 LD   PRE1,#12 
+2A89  2  A9 F2    LD  T1,r0A 
+2A8B  3  46 F1 0C OR   TMR,#0C 
+2A8E  2  82 4E    LDE  r04,@rr0E 
+2A90  3  56 E8 7F AND  RE8,#7F 
+2A93  2  92 8E    LDE  r0E,@rr08 
+2A95  3  8D 28 1F JP  L281F 
+2A98  1  FF       NOP 
+2A99  1  FF       NOP 
+2A9A  1  FF       NOP 
+2A9B  1  FF       NOP 
+2A9C  1  FF       NOP 
+2A9D  1  FF       NOP 
+2A9E  1  FF       NOP 

@@ -1,0 +1,1137 @@
+; Date: 21-Apr-2000 Rev.A
+;
+;------------------- Project 'Clock with Thermometer' ------------------
+; Resonator frequency is 6400KHz
+
+#define	CLOCK_Freq	.6400000/4	; OSC/4
+; 1 command=0.625mks
+
+#include <p16F84.inc>        ; processor specific variable definitions
+	 __CONFIG   _CP_ON & _WDT_OFF & _PWRTE_ON & _XT_OSC
+
+;		TITLE	""
+		LIST P=16F84
+
+		INCLUDE	"PicReg.equ"
+		INCLUDE	"Ram.asm"
+		INCLUDE	"Pins.asm"
+		INCLUDE "Const.asm"
+
+		ORG	0000h
+
+		GOTO	Start		; 0000
+		NOP			; 0001
+		NOP			; 0002
+		NOP			; 0003
+		GOTO	IntHandle	; 0004
+
+#define DEBUG	0	; 0==FALSE
+
+Start:
+		CALL	PowerOnInit
+		MOVLW	_Init
+		CALL	SetState
+Begin:
+		CALL	Branch
+		GOTO	Begin
+
+;-------------- Branch - go to specified state ---------------------
+Branch:
+		MOVLW	_MaxNumberOfStates+1	;number of states
+		SUBWF	State,w			;W:=State-nn
+		BTFSC	STATUS,C
+		GOTO	BranchError		;C=0 if (-)
+		MOVF	State,w
+		MOVWF	Offset
+
+ 		MOVLW	LOW Branch_Table1	;
+		ADDWF	Offset,1		; Offset is [00..10h]
+		MOVLW	HIGH Branch_Table1
+		BTFSC	STATUS,C
+		ADDLW	1
+		MOVWF	PCLATH
+		MOVF	Offset,w		
+		MOVWF	PCL			; load computed offset in PCL
+BranchError:
+;		MOVLW	_StateError
+CriticalError:
+		INCF	Port_B,f
+		GOTO	CriticalError
+Branch_Table1:
+
+_Init			EQU	0
+			GOTO	Init			;0
+_ShowTemperature	EQU	1
+			GOTO	ShowTemperature
+_ShowTime		EQU	2
+			GOTO	ShowTime
+_WaitState		EQU	3
+			GOTO	WaitState
+_Pause1			EQU	4
+			GOTO	Pause1
+_Pause2			EQU	5
+			GOTO	Pause2
+			GOTO	WaitState
+_MaxNumberOfStates	EQU	6
+
+;Set the state specified in W register
+SetState:
+		MOVWF	State
+		RETURN
+
+;--------------------------------------------------------------------
+Init:
+		CALL	SetInterruptValues
+		CALL	EnableInterrupts
+		CLRF	TempCounter
+		MOVLW	_WaitState
+		CALL	SetState
+		RETURN
+
+;--------------------------------------------------------------------
+WaitState:
+; wait until any key is pressed
+; this is to avoid displaying incorrect time after power failures
+		CALL	SelectNone
+
+WaitState1:
+		CALL	SelectNone
+
+		MOVLW	0xF0
+		ANDWF	RAMportB,f
+		MOVF	RAMportB,w
+		MOVWF	PORTB
+
+;--------------------------------------------
+		CALL	Select3
+		CALL	SelectNone
+
+		CALL	Select2
+		CALL	SelectNone
+
+		CALL	Select1
+		CALL	SelectNone
+
+		CALL	Select0
+		CALL	SelectNone
+
+	CALL	CheckButtons
+	BTFSS	Flag,_Button0_Pressed
+	GOTO	ExitWaitState
+	BTFSS	Flag,_Button1_Pressed
+	GOTO	ExitWaitState
+		RETURN
+ExitWaitState:
+; change state
+		MOVLW	_ShowTime
+		CALL	SetState
+; Clear current time
+		CLRF	RT_Hour
+		CLRF	RT_Minute
+		CLRF	RT_Second
+
+		BCF	RAMportA,_Minus
+		MOVF	RAMportA,w
+		MOVWF	PORTA
+
+		CALL	SetTimeTimeout
+		CALL	ClearElapsedTime
+		RETURN
+
+;--------------------------------------------------------------------
+ShowTime:
+; set time mode
+		BCF	RAMportA,_TimeMode
+		BCF	RAMportA,_Minus	; '+'	; do not display '-'
+		MOVF	RAMportA,w
+		MOVWF	PORTA
+
+		BTFSS	Flag,_TimeUpdated	;
+		GOTO	ShowTime1
+; clear flag
+		BCF	Flag,_TimeUpdated
+
+; Convert Result (Low byte) to BCD [00.99]
+
+#if DEBUG
+		MOVF	RT_Minute,w
+#else
+		MOVF	RT_Hour,w
+
+#endif
+		CALL	Bin2BCD
+
+		SWAPF	BCD_Result,w
+		ANDLW	0Fh
+		MOVWF	DisplayDigit0
+
+		MOVF	BCD_Result,w
+		ANDLW	0Fh
+		MOVWF	DisplayDigit1
+
+#if DEBUG
+		MOVF	RT_Second,w
+#else
+		MOVF	RT_Minute,w
+#endif
+		CALL	Bin2BCD
+		SWAPF	BCD_Result,w
+		ANDLW	0Fh
+		MOVWF	DisplayDigit2
+
+		MOVF	BCD_Result,w
+		ANDLW	0Fh
+		MOVWF	DisplayDigit3
+
+ShowTime1:
+;--------------------------------------------
+		CALL	SelectNone
+
+		MOVF	DisplayDigit3,w
+		CALL	ReverseBits
+		ANDLW	0x0F
+		MOVWF	RAMportB
+		CALL	Select3
+		CALL	SelectNone
+
+		MOVF	DisplayDigit2,w
+		CALL	ReverseBits
+		ANDLW	0x0F
+		MOVWF	RAMportB
+		CALL	Select2
+		CALL	SelectNone
+
+		MOVF	DisplayDigit1,w
+		CALL	ReverseBits
+		ANDLW	0x0F
+		MOVWF	RAMportB
+		CALL	Select1
+		CALL	SelectNone
+
+		MOVF	DisplayDigit0,w
+		CALL	ReverseBits
+		ANDLW	0x0F
+		MOVWF	RAMportB
+		CALL	Select0
+		CALL	SelectNone
+
+	CALL	CheckButtons
+	BTFSS	Flag,_Button0_Pressed
+	CALL	IncMinute
+	BTFSS	Flag,_Button1_Pressed
+	CALL	IncHour
+
+	BTFSS	Flag,_Button0_Pressed
+	CALL	ClearElapsedTime
+	BTFSS	Flag,_Button1_Pressed
+	CALL	ClearElapsedTime
+
+		CALL	IncElapsedTime
+		CALL	TimeoutCheck
+		BTFSS	STATUS,Z
+		GOTO	ShowTimeRet
+#if 1
+; change state
+		CALL	SetPauseTimeout
+		MOVLW	_Pause1
+		CALL	SetState
+
+		CALL	ClearElapsedTime
+#endif
+ShowTimeRet:
+		RETURN
+
+;--------------------------------------------------------------------
+ReverseBits:
+;0<->3,1<->2
+		MOVWF	temp
+;		ANDLW	0xF0
+		CLRF	Result
+		BTFSC	temp,0
+		BSF	Result,3
+		BTFSC	temp,3
+		BSF	Result,0
+		BTFSC	temp,1
+		BSF	Result,2
+		BTFSC	temp,2
+		BSF	Result,1
+		MOVF	Result,w
+		RETURN
+
+;--------------------------------------------------------------------
+Pause1:
+#if 0
+		CALL	SelectNone
+		CALL	IncElapsedTime
+		CALL	TimeoutCheck
+		BTFSS	STATUS,Z
+		GOTO	Pause1Ret
+
+#endif
+; change state to ShowTemperature
+		CALL	SetTemperatureTimeout
+		CALL	MeasureTemperature
+		MOVLW	_ShowTemperature
+		CALL	SetState
+		CALL	ClearElapsedTime
+Pause1Ret:
+		RETURN
+
+;--------------------------------------------------------------------
+Pause2:
+#if 0
+		CALL	SelectNone
+		CALL	IncElapsedTime
+		CALL	TimeoutCheck
+		BTFSS	STATUS,Z
+		GOTO	Pause2Ret
+#endif
+; change state
+		CALL	SetTimeTimeout
+		MOVLW	_ShowTime
+		CALL	SetState
+		CALL	ClearElapsedTime
+Pause2Ret:
+		RETURN
+
+;--------------------------------------------------------------------
+MeasureTemperature:
+;Convert Result (Low byte) to BCD [00.99]
+		CALL	SelectNone
+		CALL	GetTemperature
+
+		BTFSS	DSSIGN,7	; check the sign
+		GOTO	MeasureTempPlus
+; Negative temperarture
+		MOVF	DSMAG,w
+		XORLW	0xFF
+		ADDLW	0x01
+MeasureTempPlus:
+
+		CALL	Bin2BCD
+
+		SWAPF	BCD_Result,w
+		ANDLW	0Fh
+		MOVWF	DisplayDigit0
+		MOVF	BCD_Result,w
+		ANDLW	0Fh
+		MOVWF	DisplayDigit1
+
+		MOVLW	0x00
+		MOVWF	DisplayDigit2
+
+		MOVLW	0x00
+		MOVWF	DisplayDigit3
+		RETURN
+
+;--------------------------------------------------------------------
+ShowTemperature:
+; set temperature mode
+		BSF	RAMportA,_TimeMode
+		MOVF	RAMportA,w
+		MOVWF	PORTA
+
+		MOVF	DSSIGN,f	; check the sign
+		BSF	RAMportA,_Minus	; '-' sign
+		BTFSC	STATUS,Z
+		BCF	RAMportA,_Minus	; '+'
+		MOVF	RAMportA,w
+		MOVWF	PORTA
+
+;--------------------------------------------
+		CALL	SelectNone
+		MOVF	DisplayDigit3,w
+		CALL	ReverseBits
+		ANDLW	0x0F
+		MOVWF	RAMportB
+		CALL	Select3
+		CALL	SelectNone
+
+		MOVF	DisplayDigit2,w
+		CALL	ReverseBits
+		ANDLW	0x0F
+		MOVWF	RAMportB
+		CALL	Select2
+		CALL	SelectNone
+
+		MOVF	DisplayDigit1,w
+		CALL	ReverseBits
+		ANDLW	0x0F
+		MOVWF	RAMportB
+		CALL	Select1
+		CALL	SelectNone
+
+		MOVF	DisplayDigit0,w
+		CALL	ReverseBits
+		ANDLW	0x0F
+		MOVWF	RAMportB
+		CALL	Select0
+		CALL	SelectNone
+;xxx
+		CALL	IncElapsedTime
+		CALL	TimeoutCheck
+		BTFSS	STATUS,Z
+		GOTO	ShowTemperatureRet
+; change state
+		MOVLW	_Pause2
+		CALL	SetState
+
+		CALL	SetPauseTimeout
+		CALL	ClearElapsedTime
+
+ShowTemperatureRet:
+		RETURN
+
+;--------------------------------------------------------------------
+GetTemperature:
+;	CALL	DisableInterrupts
+	CALL	NEWTEMP
+;	CALL	EnableInterrupts
+	ADDLW	0
+	BTFSC	STATUS,Z
+	GOTO	NotReady
+	RRF	DSMAG,w
+	ANDLW	7fh	
+	GOTO	Ready
+	GOTO	NotReady
+Ready:
+	MOVWF	CurrentTemperature
+	GOTO	GetTemperature1
+NotReady:
+	GOTO	GetTemperature
+;----------------
+GetTemperature1:
+	MOVF	CurrentTemperature,w
+	RETURN
+
+;--------------------------------------------------------------------
+IncMinute:
+	CLRF	RT_Second
+		INCF	Button0_CounterL,f
+		MOVF	Button0_CounterL,f
+		BTFSS	STATUS,Z
+		GOTO	IncMinuteRet
+		INCF	Button0_CounterH,f
+		MOVF	Button0_CounterH,w
+		SUBLW	.10		; max value
+		BTFSC	STATUS,C
+		GOTO	IncMinuteRet
+		CLRF	Button0_CounterL
+		CLRF	Button0_CounterH
+		INCF	RT_Minute,f
+		MOVLW	.60
+		SUBWF	RT_Minute,w
+		BTFSS	STATUS,C
+		GOTO	IncMinuteRet
+		CLRF	RT_Minute
+; Minutes overflow
+IncMinuteRet:
+		RETURN
+
+;--------------------------------------------------------------------
+IncHour:
+	CLRF	RT_Second
+		INCF	Button1_CounterL,f
+		MOVF	Button1_CounterL,f
+		BTFSS	STATUS,Z
+		GOTO	IncHourRet
+		INCF	Button1_CounterH,f
+		MOVF	Button1_CounterH,w
+		SUBLW	.10		; max value
+		BTFSC	STATUS,C
+		GOTO	IncHourRet
+		CLRF	Button1_CounterL
+		CLRF	Button1_CounterH
+		INCF	RT_Hour,f	;xxx
+		MOVLW	.24
+		SUBWF	RT_Hour,w	;xxx
+		BTFSS	STATUS,C
+		GOTO	IncHourRet
+		CLRF	RT_Hour
+; Hours overflow
+IncHourRet:
+		RETURN
+
+;--------------------------------------------------------------------
+CheckButtons:
+;		CLRF	Port_B	; ???
+
+; Reprogram port A for Input
+		BSF	STATUS,RP0
+		MOVLW	_Init_A2
+		MOVWF	TRISA		;Set data direction for Port_A
+		BCF	STATUS,RP0
+
+		BCF	Flag,_Button0_Pressed
+#if 0
+		BTFSS	Port_A,_Button0
+#else
+		BTFSC	Port_A,_Button0
+#endif
+		BSF	Flag,_Button0_Pressed
+
+		BCF	Flag,_Button1_Pressed
+#if 0
+		BTFSS	Port_A,_Button1
+#else
+		BTFSC	Port_A,_Button1
+#endif
+		BSF	Flag,_Button1_Pressed
+		
+; Reprogram port A for Output
+		BSF	STATUS,RP0
+		MOVLW	_Init_A1
+		MOVWF	TRISA		;Set data direction for Port_A
+		BCF	STATUS,RP0
+;;	MOVF	RAMportA,w
+;;	MOVWF	Port_A
+
+		RETURN
+		
+;--------------------------------------------------------------------
+;------- Update PortA based on memory mirror cell ------------
+UpdatePortA:
+		MOVWF	RAMportAtemp
+		MOVF	RAMportA,w
+		MOVWF	Port_A
+		MOVF	RAMportAtemp,w
+		RETURN
+;--------------------------------------------------------------------
+;------- Update PortB based on memory mirror cell ------------
+UpdatePortB:
+		MOVWF	RAMportBtemp
+		MOVF	RAMportB,w
+		MOVWF	Port_B
+		MOVF	RAMportBtemp,w
+		RETURN
+
+;-------------- Interrupts Handle -------------------
+IntHandle:
+; Disable Interrupts
+		BCF	INTCON,GIE	; Disable all interrupts
+
+; Keep WREG and STATUS register
+		MOVWF	KeepW
+		SWAPF	STATUS,w
+		MOVWF	KeepSTATUS
+
+; Set flag
+		BSF	Flag,_InterruptOccured
+
+		BTFSC	INTCON,RTI_Flag	;	1 if timer overflow
+		CALL	HandleIntTimerOverflow
+
+IntRet:
+		SWAPF	KeepSTATUS,w
+		MOVWF	STATUS
+		SWAPF	KeepW,f		; restore WREG
+		SWAPF	KeepW,w
+		RETFIE
+
+HandleIntTimerOverflow:
+		INCFSZ	RT_Counter0,f
+		GOTO	$+2
+		INCF	RT_Counter1,f
+
+; compare for
+_RT_Value	EQU	(CLOCK_Freq/D'256'/D'8')
+; compare higher bytes
+		MOVLW	HIGH _RT_Value
+		SUBWF	RT_Counter1,w
+		BTFSS	STATUS,Z
+		GOTO	HandleIntTimerOverflow0
+; compare lower bytes
+		MOVLW	LOW _RT_Value
+		SUBWF	RT_Counter0,w
+		BTFSS	STATUS,Z
+		GOTO	HandleIntTimerOverflow0
+
+		CLRF	RT_Counter0
+		CLRF	RT_Counter1
+
+		MOVLW	1<<_HalfSecond
+		XORWF	Flag,f
+		BTFSS	Flag,_HalfSecond
+		GOTO	HandleTime
+
+		GOTO	HandleIntTimerOverflow0
+HandleTime:
+		INCF	RT_Second,f
+		MOVLW	.60
+		SUBWF	RT_Second,w
+		BTFSS	STATUS,C
+		GOTO	HandleIntTimerOverflow0
+; seconds overflow
+		CLRF	RT_Second
+		INCF	RT_Minute,f
+		MOVLW	.60
+		SUBWF	RT_Minute,w
+		BTFSS	STATUS,C
+		GOTO	HandleIntTimerOverflow0
+; minutes overflow
+		CLRF	RT_Minute
+		INCF	RT_Hour,f
+		MOVLW	.24
+		SUBWF	RT_Hour,w
+		BTFSS	STATUS,C
+		GOTO	HandleIntTimerOverflow0
+; hours overflow
+		CLRF	RT_Hour
+HandleIntTimerOverflow0:
+; Clear timer interrupt flag
+		BCF	INTCON,RTI_Flag
+		BSF	Flag,_TimeUpdated
+		RETURN
+		
+;------------------- Disable Interrupts -----------------------
+DisableInterrupts:
+		MOVWF	int_temp1
+DisableInterrupts1:
+		CLRF	INTCON
+		MOVF	INTCON,f		; check for zero
+		BTFSS	STATUS,Z
+		GOTO	DisableInterrupts1
+		MOVF	int_temp1,w
+		RETURN
+
+SetInterruptValues:
+		BCF	INTCON,GIE	;Disable interrupts
+		CLRWDT
+		BSF	STATUS,RP0	; Bank 1
+; OPTION reg:
+; bit 7 - PORTB Pull-up Enable bit (1 - pull-ups are disabled)
+; bit 6 - INTEDG - Interrrupt Edge Select Bit
+;  1 = Interrupt on rising edge of RB0/INT
+;  0 = Interrupt on falling edge of RB0/INT
+; bit 5 T0CS: TMR0 Clock Source Select bit
+;  1 = Transition on RA4/T0CKI pin
+;  0 = Internal Instruction cycle clock (CLKOUT)
+; bits 0,1,2 - Set prescaler for TMR0
+
+; CLK/256/8
+		MOVLW	B'11000000'+0x01	;0x02	;
+		MOVWF	OPTIONREG
+		BCF	STATUS,RP0	; Bank 0
+		BCF	INTCON,RTI_Flag	; Clear timer interrupt flag
+		RETURN
+
+EnableInterrupts:
+; Set GIE - Global interrupt Enable bit
+; Set T0IE - TMR0 overflow Interrupt Enable bit
+		MOVWF	int_temp1
+		MOVLW	B'10100000'
+		MOVWF	INTCON
+		MOVF	int_temp1,w
+		RETURN
+
+;----------------- Initialization on power-on -------------------
+PowerOnInit:
+; Set Bank 0 (00h-7fh)
+		BCF	STATUS,RP1
+		BCF	STATUS,RP0
+
+; Set Bank 1 (80h -ffh)
+		BSF	STATUS,RP0
+		MOVLW	_Init_A1
+		MOVWF	TRISA		;Set data direction for Port_A
+		MOVLW	_Init_B1
+		MOVWF	TRISB		;Set data direction for Port_B
+		BCF	STATUS,RP0
+		CLRF	Port_A		; turn off everything
+		CLRF	Port_B		;
+
+		CLRF	ElapsedTimeL
+		CLRF	ElapsedTimeH
+		CLRF	ElapsedTimeG
+
+		BCF	Flag,_Timeout
+		CLRF	RT_Counter0
+		CLRF	RT_Counter1
+		CLRF	RT_Second
+		CLRF	RT_Minute
+		CLRF	RT_Hour
+		CLRF	RT_Day
+		CLRF	RT_Month
+		BSF	Flag,_TimeUpdated
+		RETURN
+
+;--------------------------------------------------------------------
+SelectNone:
+		BCF	RAMportB,_HoursH
+		BCF	RAMportB,_HoursL
+		BCF	RAMportB,_MinutesH
+		BCF	RAMportB,_MinutesL
+		MOVF	RAMportB,w
+		MOVWF	PORTB
+		RETURN
+Select0:
+		BSF	RAMportB,_HoursH
+		MOVF	RAMportB,w
+		MOVWF	PORTB
+		RETURN
+Select1:
+		BSF	RAMportB,_HoursL
+		MOVF	RAMportB,w
+		MOVWF	PORTB
+		RETURN
+Select2:
+		BSF	RAMportB,_MinutesH
+		MOVF	RAMportB,w
+		MOVWF	PORTB
+		RETURN
+Select3:
+		BSF	RAMportB,_MinutesL
+		MOVF	RAMportB,w
+		MOVWF	PORTB
+		RETURN
+
+
+;----------------- Bin to BCD Conversion ------------------
+Bin2BCD:
+		clrf	BCD_temp	;
+		call	Display_100
+		return
+Display_100
+		incf	BCD_temp,f
+		addlw	.156		; == -100
+		BTFSC	STATUS,C
+		GOTO	Display_100	
+		decf	BCD_temp,f
+		addlw	.100
+; error if WREG is not zero (overflow condition)
+
+		clrf	BCD_temp
+Display_10
+		incf	BCD_temp,f
+		addlw	.246		; == -10
+		BTFSC	STATUS,C
+		GOTO	Display_10
+		decf	BCD_temp,f
+		addlw	.10
+		call	OutHighNibble		
+		MOVWF	BCD_temp
+		call	OutLowNibble		
+		MOVF	BCD_Result,w
+		return
+OutHighNibble:	
+		MOVWF	temp
+		MOVF	BCD_temp,w
+		MOVWF	BCD_Result
+		ADDLW	0	; clear carry
+		RLF	BCD_Result,f
+		RLF	BCD_Result,f
+		RLF	BCD_Result,f
+		RLF	BCD_Result,f
+		MOVF	temp,w
+		RETURN
+OutLowNibble:	
+		MOVWF	temp
+		MOVF	BCD_temp,w
+		IORWF	BCD_Result,f
+		MOVF	temp,w
+		RETURN
+
+;--------------------------------------------------------------------
+SetTimeTimeout:
+		MOVLW	_TimeTimeoutG
+		MOVWF	TimeoutG
+		MOVLW	_TimeTimeoutH
+		MOVWF	TimeoutH
+		MOVLW	_TimeTimeoutL
+		MOVWF	TimeoutL
+		RETURN
+
+;--------------------------------------------------------------------
+SetTemperatureTimeout:
+		MOVLW	_TemperatureTimeoutG
+		MOVWF	TimeoutG
+		MOVLW	_TemperatureTimeoutH
+		MOVWF	TimeoutH
+		MOVLW	_TemperatureTimeoutL
+		MOVWF	TimeoutL
+		RETURN
+
+;--------------------------------------------------------------------
+SetPauseTimeout:
+		MOVLW	_PauseTimeoutG
+		MOVWF	TimeoutG
+		MOVLW	_PauseTimeoutH
+		MOVWF	TimeoutH
+		MOVLW	_PauseTimeoutL
+		MOVWF	TimeoutL
+		RETURN
+
+;------------------ Clear Elapsed Time --------------------------
+ClearElapsedTime:
+		CLRF	ElapsedTimeL
+		CLRF	ElapsedTimeH
+		CLRF	ElapsedTimeG
+		RETURN
+
+;------------------ Increment Elapsed Time --------------------------
+IncElapsedTime:
+		INCFSZ	ElapsedTimeL,f
+		GOTO	IE0
+		INCFSZ	ElapsedTimeH,f
+		GOTO	IE0
+		INCF	ElapsedTimeG,f
+IE0:
+		RETURN
+
+;--------------------- Timeout Check --------------------------
+TimeoutCheck:
+;Compare ElapsedTime And specified Time
+;Compare highest bytes
+		MOVF	TimeoutG,W		;
+		SUBWF	ElapsedTimeG,w		;W:=ElapsedTimeG-nn
+		BTFSS	STATUS,Z
+		GOTO	Cmpr_notz
+;Compare higher bytes
+		MOVF	TimeoutH,W		;
+		SUBWF	ElapsedTimeH,w		;W:=ElapsedTimeH-nn
+		BTFSS	STATUS,Z
+		GOTO	Cmpr_notz
+;Compare lower bytes
+		MOVF	TimeoutL,W		;
+		SUBWF	ElapsedTimeL,w		;W:=ElapsedTimeL-nn
+Cmpr_notz:
+		BTFSS	STATUS,C		;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+		GOTO	TE_Exit
+;If ElapsedTime>Timeout Value then we're here
+Timeout:
+		ANDLW	0
+		RETURN			; Timeout has been reached
+TE_Exit:
+		MOVLW	1
+		IORLW	0			; Timeout hasn't been reached
+		RETURN
+
+;++++++++++++++++++++++++++++++++++++++++++++++++++++++
+; The following code was modified a little from the original
+; (see below)
+
+;http://www.thepicarchive.cwc.net/ds1820.asm
+; --------------------------------------------------------
+;
+; The Dallas Semi DS1820 digital Thermometer
+;
+; This part is *the* answer for 90% of all temperature
+; measurement problems.  It comes in a 3 pin transistor
+; style package (that's Vcc, Gnd & DataI/O), it's very low
+; power, accurate, has half a degree C resolution, is easy
+; to use, reads out directly in 9 bit binary degrees C
+; and is extendable to any number of sensors on a
+; 2 or 3-wire bus.  Its not a cheap part but then it isn't
+; expensive either and if you talk nicely to Dallas they'll
+; give you a sample.
+;
+; The interface is half-duplex serial and uses only *one*
+; of your PIC's valuable IO pins.  The code that follows
+; is a minimal implementation for just reading the temp-
+; erature from a single DS1820 device.  More complex code
+; would be required to read from multiple devices on a
+; 2/3 wire bus, but this will get you started.
+;
+; BTW the chip also includes a little dollup of EEPROM.
+;
+; The part's data sheet is available from the Dallas web
+; page: http://www.dalsemi.com
+;
+; Enjoy.  (As they say)
+;
+; Steve.Marchant@Nottingham.ac.uk
+;
+; --------------------------------------------------------
+
+	;	DS1820 support for PIC16C84
+
+	;	Requires DS1820 DQ pin connected to PORTB
+	;	on pin DSBIT (DSBIT may be in the range 0..4)
+	;	My hardware runs with DSBIT EQU 3
+	;	Requires TMP0,1 & 2 temporary working files.
+	;	Results are stored in DSSIGN and DSMAG files.
+	;	DSSIGN is 0 if temp is +ve, FF if temp -ve.
+	;	DSMAG contains the 8 bit temperature reading
+	;	LSB = .5 degrees C, see Dallas Data Sheet.
+	;	Just call NEWTEMP every time round in your
+	;	main loop and test the W reg to see if
+	;	new data is available.
+	;	NOTE parts of this code are timing critical
+	;	and must be run with INTERRUPTS turned OFF!
+	;	see the INTSON and INTSOFF macros below.
+
+NEWTEMP:
+
+	;	Returns W<>0 if no new data ready yet
+	;	or W=0 if a new measurement has been made
+	;	Data will be saved to DSSIGN & DSMAG
+	;	TMP0..2 will be destroyed
+	;	Return W=0 if reading is OK
+	;	or W=1 if an error is encountered.
+	;	NOTE in this case DSMAG and DSSIGN will
+	;	     be in an undefined state
+	;
+	CALL	DSRX8		; CHECK DS1820 STATUS
+	ADDLW	.1		; 255=READY => 0=READY
+	BTFSS	STATUS,Z	; Z set = READY
+	RETURN			; W non zero = not ready
+
+	;	Get current temperature reading
+	;	and start the next conversion
+
+GETEMP:	CALL	DSRESET
+	BTFSS	STATUS,Z	; Z BIT SET MEANS RESP. OK
+	GOTO	BADTMP
+
+; Waiting appropriate time to measure temperature to avoid timing interrupts
+	BCF	Flag,_InterruptOccured
+WaitCycle:
+	BTFSS	Flag,_InterruptOccured
+	GOTO	WaitCycle
+	
+
+	MOVLW	H'CC'		; SKIP PROM
+	CALL	DSTX8
+	MOVLW	H'BE'		; READ SCRATCH PAD
+	CALL	DSTX8
+	CALL	DSRX8		; MAGNITUDE
+	MOVWF	DSMAG
+	CALL	DSRX8		; SIGN (FF=-VE, 00=+VE)
+	MOVWF	DSSIGN
+	CALL	DSRESET		; SEEN ENOUGH, RESTART
+	MOVLW	H'CC'		; SKIP PROM
+	CALL	DSTX8
+	MOVLW	H'44'		; START CONVERT
+	CALL	DSTX8
+
+	;
+	;	IF DSSIGN NOT 255 OR 0 THEN ERROR
+	;
+
+	MOVF	DSSIGN,W
+	BTFSC	STATUS,Z
+	GOTO	OKTMP
+	ADDLW	.1
+	BTFSS	STATUS,Z
+	GOTO	BADTMP
+OKTMP:
+	CLRW			; W = 0 : DATA READY
+	RETURN
+BADTMP:
+	MOVLW	.1		; W <> 0 : ERROR
+	RETURN
+	
+
+; ---------------------------------------------------------
+
+	;	DS1820 MACROS
+
+DQLOW:	MACRO
+	BCF	Port_A,DSBIT	; DQ BIT READY LO
+	BSF	STATUS,RP0
+	BCF	TRISA,DSBIT	; DQ BIT NOW O/P
+	BCF	STATUS,RP0
+	ENDM
+
+
+DQHIZ:	MACRO
+	BSF	STATUS,RP0
+	BSF	TRISA,DSBIT	; DQ BIT NOW I/P
+	BCF	STATUS,RP0
+	ENDM
+
+
+PAUSE:	MACRO	DLYF
+	MOVLW	(DLYF / .5) - .1
+	MOVWF	TMP0
+	CALL	DLY5N
+	ENDM
+
+;--------------------------------------------------------------------
+PAUSE600:	; for 6400 000 Hz
+; 600mks=960 clocks
+		MOVLW	.95
+		MOVWF	TMP0
+P600:
+		GOTO	$+1
+		GOTO	$+1
+		GOTO	$+1
+		NOP
+		DECFSZ	TMP0,f
+		GOTO	P600	; 10 cycles
+		NOP
+
+
+		GOTO	$+1
+		GOTO	$+1
+		RETURN
+
+;--------------------------------------------------------------------
+PAUSE300:	; for 6400 000 Hz
+; 300mks=480 clocks
+		MOVLW	.47
+		MOVWF	TMP0
+P300:
+		GOTO	$+1
+		GOTO	$+1
+		GOTO	$+1
+		NOP
+		DECFSZ	TMP0,f
+		GOTO	P300	; 10 cycles
+		NOP
+
+
+		GOTO	$+1
+		GOTO	$+1
+		RETURN
+
+;--------------------------------------------------------------------
+PAUSE70:
+		GOTO	$+1
+		GOTO	$+1
+		NOP
+		
+PAUSE67:	; for 6400 000 Hz
+
+; 67mks=107 clocks
+		GOTO	$+1
+		GOTO	$+1
+		GOTO	$+1
+		GOTO	$+1
+		GOTO	$+1
+		NOP
+
+PAUSE60:
+; 60mks=96 commands
+		MOVLW	.9
+		MOVWF	TMP0
+P67:
+		GOTO	$+1
+		GOTO	$+1
+		GOTO	$+1
+		NOP
+		DECFSZ	TMP0,f
+		GOTO	P67	; 10 cycles
+		NOP
+
+		RETURN
+
+;--------------------------------------------------------------------
+PAUSE10:	; for 6400 000 Hz
+; 10mks=16 clocks
+		GOTO	$+1
+		GOTO	$+1
+		GOTO	$+1
+		GOTO	$+1
+		GOTO	$+1
+		GOTO	$+1
+		RETURN
+
+; ------------------------------------------------------------
+
+	;	DS1820 SUBROUTINES
+
+
+DLY5N:		NOP
+		NOP
+		DECFSZ	TMP0,f
+		GOTO	DLY5N
+		RETURN
+
+
+
+;--------------------------------------------------------------------
+DSRESET:
+;	DESTROYS TMP0,1
+;	RETURNS 0 IN W IF VALID RESPONSE
+;
+		DQLOW
+;		PAUSE	.600
+		CALL	PAUSE600
+;		CALL	DisableInterrupts
+		DQHIZ
+		CALL	PAUSE67		; WAIT 67us FOR RESP BIT
+		MOVF	Port_A,W
+;		CALL	EnableInterrupts
+		ANDLW	1 << DSBIT
+		MOVWF	TMP1
+;		PAUSE	.300
+		CALL	PAUSE300
+		MOVF	TMP1,W		; RESPONSE IN W
+		RETURN
+
+
+;--------------------------------------------------------------------
+; Write to DS1820
+DSTX8:
+		MOVWF	TMP2		; DATA TO TX
+		MOVLW	.8
+		MOVWF	TMP1		; LOOP COUNTER
+DSTXLP:	
+;;		DQLOW		; reprogram port to out, set low level
+	BCF	Port_A,DSBIT	; DQ BIT READY LO
+	BSF	STATUS,RP0
+	BCF	TRISA,DSBIT	; DQ BIT NOW O/P
+	BCF	STATUS,RP0
+;		PAUSE	.10
+	CALL	PAUSE10
+
+		RRF	TMP2,f
+		BTFSC	STATUS,C
+		BSF	Port_A,DSBIT	; DQ HI IF BIT WAS 1
+
+;		PAUSE	.70
+	CALL	PAUSE70
+;;		DQHIZ
+	BSF	STATUS,RP0
+	BSF	TRISA,DSBIT	; DQ BIT NOW I/P
+	BCF	STATUS,RP0
+
+;	GOTO	$+1
+;	GOTO	$+1
+		NOP
+		DECFSZ	TMP1,f
+		GOTO	DSTXLP
+		RETURN
+
+
+;--------------------------------------------------------------------
+DSRX8:		MOVLW	.8
+		MOVWF	TMP1
+DSRXLP:	
+;		CALL	DisableInterrupts
+;;		DQLOW
+	BCF	Port_A,DSBIT	; DQ BIT READY LO
+	BSF	STATUS,RP0
+	BCF	TRISA,DSBIT	; DQ BIT NOW O/P
+	BCF	STATUS,RP0
+
+;		PAUSE	.10
+	CALL	PAUSE10
+;;		DQHIZ
+	BSF	STATUS,RP0
+	BSF	TRISA,DSBIT	; DQ BIT NOW I/P
+	BCF	STATUS,RP0
+
+	GOTO	$+1
+;	GOTO	$+1
+;	NOP
+		NOP
+		NOP
+		MOVF	Port_A,W
+;		CALL	EnableInterrupts
+		ANDLW	1 << DSBIT	; ->0 IF DATA BIT LOW
+		ADDLW	.255		; C IF W > 0
+		RRF	TMP2,f
+;		PAUSE	.60
+	CALL	PAUSE60
+		DECFSZ	TMP1,f
+		GOTO	DSRXLP
+		MOVF	TMP2,W
+		RETURN
+
+
+;---------------------------------------------------------
+
+		END
+

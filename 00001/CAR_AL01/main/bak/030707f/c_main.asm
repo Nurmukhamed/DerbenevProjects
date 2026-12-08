@@ -1,0 +1,3773 @@
+; Date: 2003-0707a
+;------- Project 'CAR_AL01 main part' -------
+; Status: initial
+
+#define CLOCK	D'7372800'
+#define	PIC18F252	1
+
+#if PIC18F252
+#define _NEXT_CMD	4	; length of GOTO instruction for PIC18
+#define _NEXT_CMD_REL	2	; length of BRA instruction for PIC18
+#else
+#define _NEXT_CMD	1	; length of GOTO instruction for PIC16
+#endif
+
+#define DEBUG	1
+
+
+			TITLE	"PROJECT"
+			LIST P=18F252
+
+#include <p18f252.inc>        ; processor specific variable definitions
+
+;__CONFIG	_CONFIG1H, _OSCS_OFF_1H & _RCIO_OSC_1H
+	__CONFIG	_CONFIG1H, _OSCS_OFF_1H & _HS_OSC_1H
+	__CONFIG	_CONFIG2L, _BOR_ON_2L & _BORV_20_2L & _PWRT_OFF_2L
+	__CONFIG	_CONFIG2H, _WDT_ON_2H & _WDTPS_128_2H
+	__CONFIG	_CONFIG3H, _CCP2MX_ON_3H
+	__CONFIG	_CONFIG4L, _STVR_ON_4L & _LVP_OFF_4L & _DEBUG_OFF_4L
+	__CONFIG	_CONFIG5L, _CP0_OFF_5L & _CP1_OFF_5L & _CP2_OFF_5L & _CP3_OFF_5L 
+	__CONFIG	_CONFIG5H, _CPB_OFF_5H & _CPD_OFF_5H
+	__CONFIG	_CONFIG6L, _WRT0_OFF_6L & _WRT1_OFF_6L & _WRT2_OFF_6L & _WRT3_OFF_6L 
+	__CONFIG	_CONFIG6H, _WRTC_OFF_6H & _WRTB_OFF_6H & _WRTD_OFF_6H
+	__CONFIG	_CONFIG7L, _EBTR0_OFF_7L & _EBTR1_OFF_7L & _EBTR2_OFF_7L & _EBTR3_OFF_7L
+	__CONFIG	_CONFIG7H, _EBTRB_OFF_7H
+
+; Variable definitions
+; These variables are only needed if low priority interrupts are used. 
+; More variables may be needed to store other special function registers used
+; in the interrupt routines.
+
+		CBLOCK	0x080
+		WREG_TEMP	;variable used for context saving 
+		STATUS_TEMP	;variable used for context saving
+		BSR_TEMP	;variable used for context saving
+		ENDC
+
+		CBLOCK	0x000
+		EXAMPLE		;example of a variable in access RAM
+		ENDC
+;--------------------------------------------------------------------
+
+			ORG	0000h
+
+			GOTO	Start		; 0000
+
+#INCLUDE		"ram.asm"
+#INCLUDE		"pins.asm"
+#INCLUDE		"const.asm"
+
+;--------------------------------------------------------------------
+; High priority interrupt vector
+; This code will start executing when a high priority interrupt occurs or
+; when any interrupt occurs if interrupt priorities are not enabled.
+
+		ORG	0x0008
+
+		bra	HighInt		;go to high priority interrupt routine
+
+;--------------------------------------------------------------------
+; Low priority interrupt vector and routine
+; This code will start executing when a low priority interrupt occurs.
+; This code can be removed if low priority interrupts are not used.
+
+		ORG	0x0018
+
+		movff	STATUS,STATUS_TEMP	;save STATUS register
+		movff	WREG,WREG_TEMP		;save working register
+		movff	BSR,BSR_TEMP		;save BSR register
+
+;	*** low priority interrupt code goes here ***
+
+
+		movff	BSR_TEMP,BSR		;restore BSR register
+		movff	WREG_TEMP,WREG		;restore working register
+		movff	STATUS_TEMP,STATUS	;restore STATUS register
+		retfie
+
+;--------------------------------------------------------------------
+; High priority interrupt routine
+; The high priority interrupt code is placed here to avoid conflicting with
+; the low priority interrupt vector.
+
+HighInt:
+
+;	*** high priority interrupt code goes here ***
+
+
+		retfie	FAST
+
+;--------------------------------------------------------------------
+; Main program
+Start:
+			CALL	PowerOnInit
+			CALL	InitHW_SerialTX_RX
+			CALL	BlueLEDoff
+			CALL	ME_ChargeOn
+#if !DEBUG
+			CALL	PowerupDelay
+; check start type (power-on, WDT reset, stack error etc)
+; and show result by flashing LED
+			CALL	CheckStartupType
+#endif
+			CALL	InitSerial
+
+			RCALL	ProcessME_Init
+			RCALL	ProcessME_LED_Init
+			RCALL	ProcessUser_Init
+			RCALL	ProcessUserLED_Init
+#if	0
+	CALL	ParseNetworkRegInit
+	MOVLW	0x00
+	CALL	ParseNetworkReg
+	MOVLW	CR
+	CALL	ParseNetworkReg
+	MOVLW	LF
+	CALL	ParseNetworkReg
+	MOVLW	'+'
+	CALL	ParseNetworkReg
+	MOVLW	'C'
+	CALL	ParseNetworkReg
+	MOVLW	'R'
+	CALL	ParseNetworkReg
+	MOVLW	'E'
+	CALL	ParseNetworkReg
+	MOVLW	'G'
+	CALL	ParseNetworkReg
+	MOVLW	':'
+	CALL	ParseNetworkReg
+	MOVLW	' '
+	CALL	ParseNetworkReg
+	MOVLW	'1'
+	CALL	ParseNetworkReg
+	MOVLW	'3'
+	CALL	ParseNetworkReg
+	MOVLW	'5'
+	CALL	ParseNetworkReg
+	MOVLW	','
+	CALL	ParseNetworkReg
+	MOVLW	'0'
+	CALL	ParseNetworkReg
+	MOVLW	'1'
+	CALL	ParseNetworkReg
+	MOVLW	'0'
+	CALL	ParseNetworkReg
+	MOVLW	','
+	CALL	ParseNetworkReg
+	MOVLW	'"'
+	CALL	ParseNetworkReg
+	MOVLW	'0'
+	CALL	ParseNetworkReg
+	MOVLW	'A'
+	CALL	ParseNetworkReg
+	MOVLW	'C'
+	CALL	ParseNetworkReg
+	MOVLW	'7'
+	CALL	ParseNetworkReg
+	MOVLW	'"'
+	CALL	ParseNetworkReg
+	MOVLW	','
+	CALL	ParseNetworkReg
+	MOVLW	'"'
+	CALL	ParseNetworkReg
+	MOVLW	'1'
+	CALL	ParseNetworkReg
+	MOVLW	'7'
+	CALL	ParseNetworkReg
+	MOVLW	'0'
+	CALL	ParseNetworkReg
+	MOVLW	'D'
+	CALL	ParseNetworkReg
+	MOVLW	'"'
+	CALL	ParseNetworkReg
+	MOVLW	CR
+	CALL	ParseNetworkReg
+	MOVLW	LF
+	CALL	ParseNetworkReg
+	BRA	$
+#endif
+;--------------------------------------------------------------------
+; Main loop is here:
+MainLoop:
+			CLRWDT
+			RCALL	ProcessME
+			RCALL	ProcessME_LED
+			RCALL	ProcessUser
+			RCALL	ProcessUserLED
+			BRA	MainLoop
+;--------------------------------------------------------------------
+ProcessME_LED_Init:
+			RCALL	UpdateME_LED_Init
+			RETURN
+;--------------------------------------------------------------------
+ProcessME_LED:
+			CALL	UpdateME_LED
+			RETURN
+;--------------------------------------------------------------------
+UpdateME_LED_Init:
+			CALL	SetME_LED_OnTimeout
+			CALL	ClearME_LED_ElapsedTime
+			RETURN
+;--------------------------------------------------------------------
+; Sets timing value depending on ME_LED_State
+SetME_LED_OffTimeout:
+; check ME_LED_State range
+			MOVLW	_MaxME_LED_State
+			SUBWF	ME_LED_State,w
+			BTFSC	STATUS,C
+			GOTO	SetME_LED_OnTimeout_Err	; CommandNumber>=
+
+			MOVLW	HIGH	ME_LED_OFF_Table
+			MOVWF	TBLPTRH
+			MOVLW	LOW	ME_LED_OFF_Table
+			MOVWF	TBLPTRL
+			BRA	SetME_LED_OnTimeout01
+;--------------------------------------------------------------------
+; Sets timing value depending on ME_LED_State
+SetME_LED_OnTimeout:
+; check ME_LED_State range
+			MOVLW	_MaxME_LED_State
+			SUBWF	ME_LED_State,w
+			BTFSC	STATUS,C
+			GOTO	SetME_LED_OnTimeout_Err	; CommandNumber>=
+
+			MOVLW	HIGH	ME_LED_ON_Table
+			MOVWF	TBLPTRH
+			MOVLW	LOW	ME_LED_ON_Table
+			MOVWF	TBLPTRL
+SetME_LED_OnTimeout01:
+; *4 (ME_LED_ON_TableSize)
+			MOVF	ME_LED_State,w
+		ADDWF	ME_LED_State,w
+		ADDWF	ME_LED_State,w
+		ADDWF	ME_LED_State,w
+			ADDWF	TBLPTRL,f
+			BTFSC	STATUS,C
+			INCF	TBLPTRH,f
+
+; test - get table data
+			TBLRD	*+		; get low byte of address from program memory
+			MOVF	TABLAT,w
+			MOVWF	ME_LED_TimeoutL
+
+			TBLRD	*+		; get low byte of address from program memory
+			MOVF	TABLAT,w
+			MOVWF	ME_LED_TimeoutH
+
+			TBLRD	*+		; get low byte of address from program memory
+			MOVF	TABLAT,w
+			MOVWF	ME_LED_TimeoutG
+			RETURN
+SetME_LED_OnTimeout_Err:
+		MOVLW	_ME_LED_StateOutOfRangeError
+		CALL	CriticalError
+			RETURN
+;--------------------------------------------------------------------
+ME_LED_ON_Table:
+; 0
+			DB	0x00,0x80
+			DB	0x00,0x00
+; 1
+			DB	0x00,0x20
+			DB	0x00,0x00
+; 2
+			DB	0x00,0x04
+			DB	0x00,0x00
+; 3
+			DB	0x00,0xC0
+			DB	0x00,0x00
+; 4
+			DB	0xFF,0x00
+			DB	0x00,0x00
+; 5
+			DB	0x00,0x01
+			DB	0x00,0x00
+;--------------------------------------------------------------------
+ME_LED_OFF_Table:
+; 0
+			DB	0xFF,0x00
+			DB	0x00,0x00
+; 1
+			DB	0x00,0x20
+			DB	0x00,0x00
+; 2
+			DB	0x00,0x04
+			DB	0x00,0x00
+; 3
+			DB	0xFF,0x00
+			DB	0x00,0x00
+; 4
+			DB	0x00,0x80
+			DB	0x00,0x00
+; 5
+			DB	0x00,0x01
+			DB	0x00,0x00
+			
+;--------------------------------------------------------------------
+UpdateME_LED:
+			MOVF	ME_LED_StatePrev,w
+			SUBWF	ME_LED_State,w
+			BTFSS	STATUS,Z
+			GOTO	UpdateME_LED_01
+
+			CALL	IncME_LED_ElapsedTime
+			CALL	ME_LED_TimeoutCheck
+			BTFSC	STATUS,Z
+			GOTO	ToggleME_LED_T
+			RETURN
+; force immediate update on status change
+UpdateME_LED_01:
+			MOVFF	ME_LED_State,ME_LED_StatePrev
+;--------------------------------------------------------------------
+ToggleME_LED_T:
+			CALL	ClearME_LED_ElapsedTime
+			BTG	RAMportB,_WhiteLED
+
+			BTFSS	RAMportB,_WhiteLED
+			CALL	SetME_LED_OffTimeout
+			BTFSC	RAMportB,_WhiteLED
+			CALL	SetME_LED_OnTimeout
+			GOTO	UpdatePortB
+;--------------------------------------------------------------------
+WhiteLEDon:
+			BSF	LATB,_WhiteLED
+			RETURN
+;--------------------------------------------------------------------
+WhiteLEDoff:
+			BCF	LATB,_WhiteLED
+			RETURN
+
+;--------------------------------------------------------------------
+ProcessUser_Init:
+			RETURN
+;--------------------------------------------------------------------
+ProcessUser:
+			RETURN
+;--------------------------------------------------------------------
+ProcessUserLED_Init:
+			CALL	UpdateBlueLED_Init
+			RETURN
+;--------------------------------------------------------------------
+ProcessUserLED:
+			CALL	UpdateBlueLED
+			RETURN
+;--------------------------------------------------------------------
+ProcessME_Init:
+		MOVLW	_NoME_Response
+		MOVWF	ME_LED_State
+			RCALL	SetME_InitState
+			RETURN
+;--------------------------------------------------------------------
+; Fixed Timing: 14 cycles (Not incl. CALL)
+ProcessME:
+			MOVLW	_NumberOfME_ProcessStates
+			SUBWF	ME_ProcessState,w			; W:=State-nn
+			BTFSC	STATUS,C
+			GOTO	ME_BranchError		; C=0 if (-)
+			MOVF	ME_ProcessState,w
+#if _NEXT_CMD_REL==2
+			ADDWF	ME_ProcessState,w
+#else
+	ERROR
+#endif
+			MOVWF	Offset
+
+			MOVLW	LOW ME_Branch_Table	;
+			ADDWF	Offset,f		;
+			MOVLW	HIGH ME_Branch_Table
+			BTFSC	STATUS,C
+			ADDLW	1
+			MOVWF	PCLATH
+			MOVF	Offset,w		
+			MOVWF	PCL			; load computed offset in PCL
+ME_Branch_Table:
+_ME_InitState		EQU	0x00
+			BRA	ME_InitState		; 0
+_ME_CheckIfAvail01	EQU	0x01
+			BRA	ME_CheckIfAvail01	; 1
+_ME_CheckIfAvail02	EQU	0x02
+			BRA	ME_CheckIfAvail02	; 
+_ME_CheckIfSiemens01	EQU	0x03
+			BRA	ME_CheckIfSiemens01	; 
+_ME_CheckIfSiemens02	EQU	0x04
+			BRA	ME_CheckIfSiemens02	; 
+_ME_CheckModel01	EQU	0x05
+			BRA	ME_CheckModel01	; 
+_ME_CheckModel02	EQU	0x06
+			BRA	ME_CheckModel02	; 
+_ME_CheckIMEI_01	EQU	0x07
+			BRA	ME_CheckIMEI_01	; 
+_ME_CheckIMEI_02	EQU	0x08
+			BRA	ME_CheckIMEI_02	; 
+_ME_CheckNetworkReg01	EQU	0x09
+			BRA	ME_CheckNetworkReg01	; 
+_ME_CheckNetworkReg02	EQU	0x0A
+			BRA	ME_CheckNetworkReg02	; 
+_ME_PrepareNotToGetCallerID_01	EQU	0x0B
+			BRA	ME_PrepareNotToGetCallerID_01
+_ME_PrepareNotToGetCallerID_02	EQU	0x0C
+			BRA	ME_PrepareNotToGetCallerID_02
+_ME_PrepareToGetCallerID_01	EQU	0x0D
+			BRA	ME_PrepareToGetCallerID_01
+_ME_PrepareToGetCallerID_02	EQU	0x0E
+			BRA	ME_PrepareToGetCallerID_02
+_ME_CheckStatus01	EQU	0x0F
+			BRA	ME_CheckStatus01
+_ME_CheckStatus02	EQU	0x10
+			BRA	ME_CheckStatus02
+_ME_RingDetect01	EQU	0x11
+			BRA	ME_RingDetect01		; 
+_ME_RingDetect02	EQU	0x12
+			BRA	ME_RingDetect02		; 
+_ME_CheckIncomingSMS_01	EQU	0x13
+			BRA	ME_CheckIncomingSMS_01
+_ME_CheckIncomingSMS_02	EQU	0x14
+			BRA	ME_CheckIncomingSMS_02
+ME_BranchTable_End	EQU	$
+_NumberOfME_ProcessStates		EQU	ME_BranchTable_End-ME_Branch_Table
+ME_BranchError:		
+; System error
+			MOVLW	_ME_BranchError	; error code
+			GOTO	CriticalError
+
+;--------------------------------------------------------------------
+SetME_InitState:
+			MOVLW	_ME_InitState
+;--------------------------------------------------------------------
+SetME_ProcessState:
+			MOVWF	ME_ProcessState
+			RETURN
+;--------------------------------------------------------------------
+ME_InitState:
+			MOVLW	_NoME_Response
+			MOVWF	ME_LED_State
+			MOVLW	_ME_CheckIfAvail01
+			CALL	SetME_ProcessState
+			RETURN
+;--------------------------------------------------------------------
+ME_CheckIfAvail01:
+; Check if ME is available
+; send "AT" command
+		MOVLW	D'01'
+			CALL	SendCommandToME
+			BTFSC	STATUS,Z
+			BRA	ME_CheckIfAvail01_Err
+
+			CALL	ME_SetWaitDataTimeout
+			CALL	ME_ClearElapsedTime
+; change state
+			MOVLW	_ME_CheckIfAvail02
+			CALL	SetME_ProcessState
+
+			MOVLW	_AnswerOK
+			RCALL	ME_VerifyAnswerInit
+			GOTO	ME_CheckIfAvail01_Ret
+ME_CheckIfAvail01_Err:
+			MOVLW	_Me_Error02
+			CALL	CriticalError
+ME_CheckIfAvail01_Ret:
+			RETURN
+;--------------------------------------------------------------------
+ME_CheckIfAvail02:
+; Wait for the command to complete
+; send/receive
+			CALL	RX_TX
+
+			CALL	RX_QeueStatus
+			BTFSC	STATUS,Z
+			BRA	ME_CheckIfAvail02a		; empty queue
+; we have data received
+			CALL	GetByteFromRX_Queue
+		CALL	T_SendChar
+			RCALL	ME_VerifyAnswer
+			BTFSC	STATUS,Z
+			BRA	ME_CheckIfAvail02b	; 'OK' detected
+ME_CheckIfAvail02a:
+			BRA	ME_CheckIfAvail02r
+ME_CheckIfAvail02b:
+; OK received
+; change state
+			MOVLW	_ME_CheckIfSiemens01
+			CALL	SetME_ProcessState
+
+			CALL	ME_SetWaitDataTimeout
+			CALL	ME_ClearElapsedTime
+			BRA	ME_CheckIfAvail02_Ret
+ME_CheckIfAvail02r:
+			CALL	ME_IncElapsedTime
+			CALL	ME_TimeoutCheck
+			BTFSS	STATUS,Z
+			BRA	ME_CheckIfAvail02_Ret	; continue to wait
+; timeout
+		MOVLW	_NoME_Response
+		MOVWF	ME_LED_State
+; change state
+			MOVLW	_ME_CheckIfAvail01
+			CALL	SetME_ProcessState
+			BRA	ME_CheckIfAvail02_Ret
+ME_CheckIfAvail02_Ret:
+			RETURN
+;--------------------------------------------------------------------
+ME_CheckIfSiemens01:
+; Issue manufacturer ID code
+		MOVLW	D'06'
+			CALL	SendCommandToME
+			BTFSC	STATUS,Z
+			BRA	ME_CheckIfSiemens01_Err
+
+			CALL	ME_SetWaitDataTimeout
+			CALL	ME_ClearElapsedTime
+; change state
+			MOVLW	_ME_CheckIfSiemens02
+			CALL	SetME_ProcessState
+; expected answer
+			MOVLW	_AnswerSIEMENS
+			RCALL	ME_VerifyAnswerInit
+			GOTO	ME_CheckIfSiemens01_Ret
+ME_CheckIfSiemens01_Err:
+			MOVLW	_Me_Error02
+			CALL	CriticalError
+ME_CheckIfSiemens01_Ret:
+			RETURN
+;--------------------------------------------------------------------
+ME_CheckIfSiemens02:
+; Wait for the command to complete
+; send/receive
+			CALL	RX_TX
+
+			CALL	RX_QeueStatus
+			BTFSC	STATUS,Z
+			BRA	ME_CheckIfSiemens02a		; empty queue
+; we have data received
+			CALL	GetByteFromRX_Queue
+		CALL	T_SendChar
+			RCALL	ME_VerifyAnswer
+			BTFSC	STATUS,Z
+			BRA	ME_CheckIfSiemens02b	; string detected
+ME_CheckIfSiemens02a:
+			BRA	ME_CheckIfSiemens02r
+ME_CheckIfSiemens02b:
+; change state
+			MOVLW	_ME_CheckModel01
+			CALL	SetME_ProcessState
+
+			BRA	ME_CheckIfSiemens02_Ret
+ME_CheckIfSiemens02r:
+			CALL	ME_IncElapsedTime
+			CALL	ME_TimeoutCheck
+			BTFSS	STATUS,Z
+			BRA	ME_CheckIfSiemens02_Ret	; continue to wait
+; timeout
+		MOVLW	_UnsupportedME
+		MOVWF	ME_LED_State
+; change state
+			MOVLW	_ME_CheckIfAvail01
+			CALL	SetME_ProcessState
+			BRA	ME_CheckIfSiemens02_Ret
+ME_CheckIfSiemens02_Ret:
+			RETURN
+
+;--------------------------------------------------------------------
+ME_CheckModel01:
+; Issue model ID code
+		MOVLW	D'08'
+			CALL	SendCommandToME
+			BTFSC	STATUS,Z
+			BRA	ME_CheckModel01_Err
+
+			CALL	ME_SetWaitDataTimeout
+			CALL	ME_ClearElapsedTime
+; change state
+			MOVLW	_ME_CheckModel02
+			CALL	SetME_ProcessState
+; expected answer
+			MOVLW	_AnswerC35i
+			RCALL	ME_VerifyAnswerInit
+			GOTO	ME_CheckModel01_Ret
+ME_CheckModel01_Err:
+			MOVLW	_Me_Error02
+			CALL	CriticalError
+ME_CheckModel01_Ret:
+			RETURN
+;--------------------------------------------------------------------
+ME_CheckModel02:
+; Wait for the command to complete
+; send/receive
+			CALL	RX_TX
+
+			CALL	RX_QeueStatus
+			BTFSC	STATUS,Z
+			BRA	ME_CheckModel02a		; empty queue
+; we have data received
+			CALL	GetByteFromRX_Queue
+		CALL	T_SendChar
+			RCALL	ME_VerifyAnswer
+			BTFSC	STATUS,Z
+			BRA	ME_CheckModel02b	; string detected
+ME_CheckModel02a:
+			BRA	ME_CheckModel02r
+ME_CheckModel02b:
+; change state
+			MOVLW	_ME_CheckIMEI_01
+			CALL	SetME_ProcessState
+
+			BRA	ME_CheckModel02_Ret
+ME_CheckModel02r:
+			CALL	ME_IncElapsedTime
+			CALL	ME_TimeoutCheck
+			BTFSS	STATUS,Z
+			BRA	ME_CheckModel02_Ret	; continue to wait
+; timeout
+		MOVLW	_UnsupportedME
+		MOVWF	ME_LED_State
+; change state
+			MOVLW	_ME_CheckIfAvail01
+			CALL	SetME_ProcessState
+			BRA	ME_CheckModel02_Ret
+ME_CheckModel02_Ret:
+			RETURN
+;--------------------------------------------------------------------
+ME_CheckIMEI_01:
+; Output phone serial number
+		MOVLW	D'18'
+			CALL	SendCommandToME
+			BTFSC	STATUS,Z
+			BRA	ME_CheckIMEI_01_Err
+
+			CALL	ME_SetWaitDataTimeout
+			CALL	ME_ClearElapsedTime
+; change state
+			MOVLW	_ME_CheckIMEI_02
+			CALL	SetME_ProcessState
+; expected answer
+;			RCALL	ME_VerifyIMEI_Init
+			GOTO	ME_CheckIMEI_01_Ret
+ME_CheckIMEI_01_Err:
+			MOVLW	_Me_Error02
+			CALL	CriticalError
+ME_CheckIMEI_01_Ret:
+			RETURN
+;--------------------------------------------------------------------
+ME_CheckIMEI_02:
+; Wait for the command to complete
+; send/receive
+			CALL	RX_TX
+
+			CALL	RX_QeueStatus
+			BTFSC	STATUS,Z
+			BRA	ME_CheckIMEI_02a	; empty queue
+; we have data received
+			CALL	GetByteFromRX_Queue
+		CALL	T_SendChar
+;			RCALL	ME_VerifyIMEI
+;			BTFSC	STATUS,Z
+;			BRA	ME_CheckIMEI_02b	; string detected
+ME_CheckIMEI_02a:
+			BRA	ME_CheckIMEI_02r
+ME_CheckIMEI_02b:
+; change state
+AAAA0:
+			MOVLW	_ME_CheckNetworkReg01
+			CALL	SetME_ProcessState
+
+			BRA	ME_CheckIMEI_02_Ret
+ME_CheckIMEI_02r:
+			CALL	ME_IncElapsedTime
+			CALL	ME_TimeoutCheck
+			BTFSS	STATUS,Z
+			BRA	ME_CheckIMEI_02_Ret	; continue to wait
+	BRA	AAAA0
+; timeout
+		MOVLW	_UnsupportedME
+		MOVWF	ME_LED_State
+; change state
+			MOVLW	_ME_CheckIfAvail01
+			CALL	SetME_ProcessState
+			BRA	ME_CheckIMEI_02_Ret
+ME_CheckIMEI_02_Ret:
+			RETURN
+
+;--------------------------------------------------------------------
+ME_CheckNetworkReg01:
+; Check Network registration
+		MOVLW	D'20'
+			CALL	SendCommandToME
+			BTFSC	STATUS,Z
+			BRA	ME_CheckNetworkReg01_Err
+
+			CALL	ME_SetWaitDataTimeout
+			CALL	ME_ClearElapsedTime
+; change state
+			MOVLW	_ME_CheckNetworkReg02
+			CALL	SetME_ProcessState
+; parse answer
+			RCALL	ParseNetworkRegInit
+			GOTO	ME_CheckNetworkReg01_Ret
+ME_CheckNetworkReg01_Err:
+			MOVLW	_Me_Error02
+			CALL	CriticalError
+ME_CheckNetworkReg01_Ret:
+			RETURN
+
+;--------------------------------------------------------------------
+ME_CheckNetworkReg02:
+; Wait for the command to complete
+; send/receive
+			CALL	RX_TX
+
+			CALL	RX_QeueStatus
+			BTFSC	STATUS,Z
+			BRA	ME_CheckNetworkReg02a	; empty queue
+; we have data received
+			CALL	GetByteFromRX_Queue
+		CALL	T_SendChar
+		RCALL	ParseNetworkReg
+		BTFSC	STATUS,Z
+		BRA	ME_CheckNetworkReg02b	; registered in network
+ME_CheckNetworkReg02a:
+			BRA	ME_CheckNetworkReg02r
+ME_CheckNetworkReg02b:
+; change state
+; print LAC and CID if available
+	CALL	PrintLAC_CID
+			BRA	ME_CheckNetworkReg02c
+ME_CheckNetworkReg02r:
+			CALL	ME_IncElapsedTime
+			CALL	ME_TimeoutCheck
+			BTFSS	STATUS,Z
+			BRA	ME_CheckNetworkReg02_Ret	; continue to wait
+; timeout
+ME_CheckNetworkReg02c:
+; change state
+		MOVLW	_ConnectedToNetwork
+		MOVWF	ME_LED_State
+			MOVLW	_ME_PrepareNotToGetCallerID_01
+			CALL	SetME_ProcessState
+			BRA	ME_CheckNetworkReg02_Ret
+ME_CheckNetworkReg02_Ret:
+			RETURN
+
+;--------------------------------------------------------------------
+; in: CurrentLAC (word), CurrentCID (word)
+PrintLAC_CID:
+; check for zero
+			MOVF	CurrentLAC+0,w
+			IORWF	CurrentLAC+1,w
+			IORWF	CurrentCID+0,w
+			IORWF	CurrentCID+1,w
+			BZ	PrintLAC_CID_NotAvailable
+; LAC
+			MOVLW	CR
+			CALL	T_SendChar
+			MOVLW	LF
+			CALL	T_SendChar
+			MOVF	CurrentLAC+1,w
+			CALL	DisplayHexValue
+			MOVF	CurrentLAC+0,w
+			CALL	DisplayHexValue
+			MOVLW	':'
+			CALL	T_SendChar
+			MOVF	CurrentCID+1,w
+			CALL	DisplayHexValue
+			MOVF	CurrentCID+0,w
+			CALL	DisplayHexValue
+			MOVLW	CR
+			CALL	T_SendChar
+			MOVLW	LF
+			CALL	T_SendChar
+PrintLAC_CID_NotAvailable:
+			RETURN
+
+;--------------------------------------------------------------------
+ME_PrepareNotToGetCallerID_01:
+; Do not display telephone number of calling party (enable unsolicited messages)
+		MOVLW	D'22'
+			CALL	SendCommandToME
+			BTFSC	STATUS,Z
+			BRA	ME_PrepareNotToGetCallerID01_Err
+
+			CALL	ME_SetWaitDataTimeout
+			CALL	ME_ClearElapsedTime
+; change state
+			MOVLW	_ME_PrepareNotToGetCallerID_02
+			CALL	SetME_ProcessState
+; expected answer
+			MOVLW	_AnswerOK
+			RCALL	ME_VerifyAnswerInit
+			GOTO	ME_PrepareNotToGetCallerID01_Ret
+ME_PrepareNotToGetCallerID01_Err:
+			MOVLW	_Me_Error02
+			CALL	CriticalError
+ME_PrepareNotToGetCallerID01_Ret:
+			RETURN
+;--------------------------------------------------------------------
+ME_PrepareNotToGetCallerID_02:
+; Wait for the command to complete
+; send/receive
+			CALL	RX_TX
+
+			CALL	RX_QeueStatus
+			BTFSC	STATUS,Z
+			BRA	ME_PrepareNotToGetCallerID_02a		; empty queue
+; we have data received
+			CALL	GetByteFromRX_Queue
+		CALL	T_SendChar
+			RCALL	ME_VerifyAnswer
+			BTFSC	STATUS,Z
+			BRA	ME_PrepareNotToGetCallerID_02b	; string detected
+ME_PrepareNotToGetCallerID_02a:
+			BRA	ME_PrepareNotToGetCallerID_02r
+ME_PrepareNotToGetCallerID_02b:
+; change state
+;			MOVLW	_ME_CheckStatus01
+;			CALL	SetME_ProcessState
+
+;			BRA	ME_PrepareNotToGetCallerID02_Ret
+		BRA	ME_PrepareNotToGetCallerID_02c
+ME_PrepareNotToGetCallerID_02r:
+			CALL	ME_IncElapsedTime
+			CALL	ME_TimeoutCheck
+			BTFSS	STATUS,Z
+			BRA	ME_PrepareNotToGetCallerID02_Ret	; continue to wait
+; timeout
+; cannot deactivate Caller ID functionality
+; continue anyway
+; change state
+ME_PrepareNotToGetCallerID_02c:
+			MOVLW	_ME_CheckStatus01
+			CALL	SetME_ProcessState
+			BRA	ME_PrepareNotToGetCallerID02_Ret
+ME_PrepareNotToGetCallerID02_Ret:
+			RETURN
+
+;--------------------------------------------------------------------
+ME_PrepareToGetCallerID_01:
+; Display telephone number of calling party (enable unsolicited messages)
+		MOVLW	D'17'
+			CALL	SendCommandToME
+			BTFSC	STATUS,Z
+			BRA	ME_PrepareToGetCallerID_01_Err
+
+			CALL	ME_SetWaitDataTimeout
+			CALL	ME_ClearElapsedTime
+; change state
+			MOVLW	_ME_PrepareToGetCallerID_02
+			CALL	SetME_ProcessState
+; expected answer
+			MOVLW	_AnswerOK
+			RCALL	ME_VerifyAnswerInit
+			GOTO	ME_PrepareToGetCallerID_01_Ret
+ME_PrepareToGetCallerID_01_Err:
+			MOVLW	_Me_Error02
+			CALL	CriticalError
+ME_PrepareToGetCallerID_01_Ret:
+			RETURN
+;--------------------------------------------------------------------
+ME_PrepareToGetCallerID_02:
+; Wait for the command to complete
+; send/receive
+			CALL	RX_TX
+
+			CALL	RX_QeueStatus
+			BTFSC	STATUS,Z
+			BRA	ME_PrepareToGetCallerID_02a		; empty queue
+; we have data received
+			CALL	GetByteFromRX_Queue
+		CALL	T_SendChar
+			RCALL	ME_VerifyAnswer
+			BTFSC	STATUS,Z
+			BRA	ME_PrepareToGetCallerID_02b	; string detected
+ME_PrepareToGetCallerID_02a:
+			BRA	ME_PrepareToGetCallerID_02r
+ME_PrepareToGetCallerID_02b:
+; change state
+;			MOVLW	_ME_RingDetect01
+;			CALL	SetME_ProcessState
+;			BRA	ME_PrepareToGetCallerID_02_Ret
+		BRA	ME_PrepareToGetCallerID_02c
+ME_PrepareToGetCallerID_02r:
+			CALL	ME_IncElapsedTime
+			CALL	ME_TimeoutCheck
+			BTFSS	STATUS,Z
+			BRA	ME_PrepareToGetCallerID_02_Ret	; continue to wait
+; timeout
+; cannot activate Caller ID functionality
+; continue anyway
+; change state
+ME_PrepareToGetCallerID_02c:
+			MOVLW	_ME_RingDetect01
+			CALL	SetME_ProcessState
+			CALL	ME_WaitRingTimeout
+			CALL	ClearElapsedTime
+		RCALL	RingDetectInit
+		RCALL	ClearRingsCounter
+		RCALL	GetNumberOfCallingPartyInit
+			BRA	ME_PrepareToGetCallerID_02_Ret
+ME_PrepareToGetCallerID_02_Ret:
+			RETURN
+;--------------------------------------------------------------------
+ME_CheckStatus01:
+; Query the telephone status
+		MOVLW	D'09'
+			CALL	SendCommandToME
+			BTFSC	STATUS,Z
+			BRA	ME_CheckStatus01_Err
+
+			CALL	ME_SetWaitDataTimeout
+			CALL	ME_ClearElapsedTime
+; change state
+			MOVLW	_ME_CheckStatus02
+			CALL	SetME_ProcessState
+; expected answer
+			MOVLW	_AnswerIncomingCall
+			CALL	ME_VerifyAnswerInit
+			GOTO	ME_CheckStatus01_Ret
+ME_CheckStatus01_Err:
+			MOVLW	_Me_Error02
+			CALL	CriticalError
+ME_CheckStatus01_Ret:
+			RETURN
+;--------------------------------------------------------------------
+ME_CheckStatus02:
+; Wait for the command to complete
+; send/receive
+			CALL	RX_TX
+
+			CALL	RX_QeueStatus
+			BTFSC	STATUS,Z
+			BRA	ME_CheckStatus02a		; empty queue
+; we have data received
+			CALL	GetByteFromRX_Queue
+		CALL	T_SendChar
+			RCALL	ME_VerifyAnswer
+			BTFSC	STATUS,Z
+			BRA	ME_CheckStatus02b	; string detected
+ME_CheckStatus02a:
+			BRA	ME_CheckStatus02r
+; Status is "Incoming call"
+ME_CheckStatus02b:
+; change state
+			MOVLW	_ME_PrepareToGetCallerID_01
+			CALL	SetME_ProcessState
+
+			BRA	ME_CheckStatus02_Ret
+ME_CheckStatus02r:
+			CALL	ME_IncElapsedTime
+			CALL	ME_TimeoutCheck
+			BTFSS	STATUS,Z
+			BRA	ME_CheckStatus02_Ret	; continue to wait
+; timeout
+; continue anyway
+; change state
+			MOVLW	_ME_CheckIncomingSMS_01	;
+			CALL	SetME_ProcessState
+			BRA	ME_CheckStatus02_Ret
+ME_CheckStatus02_Ret:
+			RETURN
+
+;--------------------------------------------------------------------
+ME_RingDetect01:
+; ring detection routine
+; waits for <CR><LF>RING<CR><LF> from ME
+			CALL	RX_TX
+
+			CALL	RX_QeueStatus
+			BTFSC	STATUS,Z
+			BRA	ME_RingDetect01ae		; empty queue
+; we have data received
+			CALL	GetByteFromRX_Queue
+		CALL	T_SendChar
+		RCALL	GetNumberOfCallingParty
+		BNZ	ME_RingDetect01c
+; number detected
+;		CALL	PrintCallingPartyNumber
+ME_RingDetect01c:
+			RCALL	RingDetect
+			BTFSC	STATUS,Z
+			BRA	ME_RingDetect01b	; ring detected
+;ME_RingDetect01a:
+			BRA	ME_RingDetect01ae	;_Ret
+ME_RingDetect01b:
+; change ME status LED
+		MOVLW	_Ring
+		MOVWF	ME_LED_State
+; change state
+			MOVLW	_ME_RingDetect02
+			CALL	SetME_ProcessState
+			CALL	ME_RingLED_Timeout
+			CALL	ME_ClearElapsedTime
+			RCALL	RingDetectInit
+#if 1
+			BTFSS	ME_Flags,_AnswerNeeded
+			BRA	ME_RingDetect01_None
+; print number if available
+		BTFSS	ME_Flags,_CallingPartyIdentified
+		BRA	ME_RingDetect01x
+; number detected
+		CALL	PrintCallingPartyNumber
+		CALL	GetNumberOfCallingPartyInit
+ME_RingDetect01x:
+
+; $$$ Auto-answer /HUP routine here
+;		RCALL	InitHW_SerialTX_RX
+
+; send CHUP command
+		MOVLW	D'16'
+		CALL	ME_SendCmdGetResp
+		BTFSS	STATUS,Z
+		BRA	ME_RingDetect01_HUP_OK
+
+		MOVLW	_AutoAnswerError
+		CALL	CriticalError
+; RingDetectedHUP_Err
+ME_RingDetect01_HUP_OK:
+		RCALL	PrintME_RX_Buffer
+; 
+			RCALL	RingDetectInit
+			RCALL	ClearRingsCounter
+ME_RingDetect01_None:
+#endif
+ME_RingDetect01ae:
+			CALL	ME_IncElapsedTime
+			CALL	ME_TimeoutCheck
+			BTFSS	STATUS,Z
+			BRA	ME_RingDetect01_Ret	; continue to wait
+; timeout
+	MOVLW	'*'
+	CALL	T_SendChar
+	MOVLW	'#'
+	CALL	T_SendChar
+	MOVLW	'*'
+	CALL	T_SendChar
+; change state
+			MOVLW	_ME_CheckNetworkReg01	; $$$
+			CALL	SetME_ProcessState
+			BRA	ME_CheckStatus02_Ret
+ME_RingDetect01_Ret:
+			RETURN
+;--------------------------------------------------------------------
+ME_RingDetect02:
+; ring detection routine and getting the number of calling party
+; waits for <CR><LF>RING<CR><LF> from ME
+			CALL	RX_TX
+
+			CALL	RX_QeueStatus
+			BTFSC	STATUS,Z
+			BRA	ME_RingDetect02a		; empty queue
+; we have data received
+			CALL	GetByteFromRX_Queue
+		CALL	T_SendChar
+		RCALL	GetNumberOfCallingParty
+		BNZ	ME_RingDetect02c
+; number detected
+;		CALL	PrintCallingPartyNumber
+ME_RingDetect02c:
+			RCALL	RingDetect
+			BTFSC	STATUS,Z
+			BRA	ME_RingDetect02b	; ring detected
+ME_RingDetect02a:
+			BRA	ME_RingDetect02r
+ME_RingDetect02b:
+		CALL	RingDetectInit
+;		CALL	ClearRingsCounter
+ME_RingDetect02r:
+			CALL	ME_IncElapsedTime
+			CALL	ME_TimeoutCheck
+			BTFSS	STATUS,Z
+			BRA	ME_RingDetect02_Ret	; continue to wait
+; timeout
+; change ME status LED
+		MOVLW	_ConnectedToNetwork	; $$$ change later
+		MOVWF	ME_LED_State
+; change state
+			MOVLW	_ME_RingDetect01
+			CALL	SetME_ProcessState
+
+			RCALL	RingDetectInit
+			CALL	ME_WaitRingTimeout
+			CALL	ME_ClearElapsedTime
+ME_RingDetect02_Ret:
+			RETURN
+
+;--------------------------------------------------------------------
+ME_CheckIncomingSMS_01:
+; List all SMS - test
+		MOVLW	D'25'
+			CALL	SendCommandToME
+			BTFSC	STATUS,Z
+			BRA	ME_CheckIncomingSMS_01_Err
+
+			CALL	ME_SetWaitDataTimeout
+			CALL	ME_ClearElapsedTime
+; change state
+			MOVLW	_ME_CheckIncomingSMS_02
+			CALL	SetME_ProcessState
+; 
+			GOTO	ME_CheckIncomingSMS_01_Ret
+ME_CheckIncomingSMS_01_Err:
+			MOVLW	_Me_Error02
+			CALL	CriticalError
+ME_CheckIncomingSMS_01_Ret:
+			RETURN
+;--------------------------------------------------------------------
+ME_CheckIncomingSMS_02:
+; Wait for the command to complete
+; send/receive
+			CALL	RX_TX
+
+			CALL	RX_QeueStatus
+			BTFSC	STATUS,Z
+			BRA	ME_CheckIncomingSMS_02a		; empty queue
+; we have data received
+			CALL	GetByteFromRX_Queue
+		RCALL	T_SendChar
+;			RCALL	ME_VerifyAnswer
+;			BTFSC	STATUS,Z
+;			BRA	ME_CheckIncomingSMS_02b	; string detected
+ME_CheckIncomingSMS_02a:
+			BRA	ME_CheckIncomingSMS_02r
+; Status is "Incoming message detected
+ME_CheckIncomingSMS_02b:
+; change state
+;			MOVLW	_ME_ParseSMS_01
+;			CALL	SetME_ProcessState
+
+			BRA	ME_CheckIncomingSMS_02_Ret
+ME_CheckIncomingSMS_02r:
+			CALL	ME_IncElapsedTime
+			CALL	ME_TimeoutCheck
+			BTFSS	STATUS,Z
+			BRA	ME_CheckIncomingSMS_02_Ret	; continue to wait
+; timeout
+; continue anyway
+; change state
+			MOVLW	_ME_CheckNetworkReg01	; $$$
+			CALL	SetME_ProcessState
+			BRA	ME_CheckIncomingSMS_02_Ret
+ME_CheckIncomingSMS_02_Ret:
+			RETURN
+
+;--------------------------------------------------------------------
+; in: CallingPartyNumberBuffer
+; in: GNCP_NumberLength
+PrintCallingPartyNumber:
+		MOVLW	'>'
+		CALL	T_SendChar
+
+		MOVLW	HIGH	CallngPartyNumberBuffer
+		MOVWF	FSR2H
+		MOVLW	LOW	CallngPartyNumberBuffer
+		MOVWF	FSR2L
+
+		MOVF	GNCP_NumberLength,w
+		MOVWF	ByteCounter
+PrintCallingPartyNumber01:
+		MOVF	POSTINC2,w
+		CALL	T_SendChar
+		DECFSZ	ByteCounter,f
+		BRA	PrintCallingPartyNumber01
+		MOVLW	CR
+		CALL	T_SendChar
+		MOVLW	LF
+		CALL	T_SendChar
+			RETURN
+;--------------------------------------------------------------------
+; Sends command to ME and gets response
+; Returns on timeout (when no new data received) 
+; or on error (RX queue overflow)
+; in: W: ME command number
+; out: zero flag is set if error
+; out: RX char buffer
+ME_SendCmdGetResp:
+			CALL	SendCommandToME
+			BTFSC	STATUS,Z
+			BRA	ME_SendCmdGetRespErr
+
+			CALL	ME_SetWaitDataTimeout
+			CALL	ME_ClearElapsedTime
+ME_SendCmdGetResp01:
+			CLRWDT
+; remember previous value of RX queue length
+			MOVF	RX_ByteCounterH,w
+			MOVWF	PrevRX_ByteCounterH
+			MOVF	RX_ByteCounterL,w
+			MOVWF	PrevRX_ByteCounterL
+; *
+			CALL	UpdateBlueLED
+; send/receive
+			CALL	RX_TX
+; check for new data
+			MOVF	RX_ByteCounterL,w
+			SUBWF	PrevRX_ByteCounterL,w
+			BTFSS	STATUS,Z
+			BRA	ME_SendCmdGetResp02
+			MOVF	RX_ByteCounterH,w
+			SUBWF	PrevRX_ByteCounterH,w
+			BTFSS	STATUS,Z
+			BRA	ME_SendCmdGetResp02
+; no new data
+			CALL	ME_IncElapsedTime
+			CALL	ME_TimeoutCheck
+			BTFSS	STATUS,Z
+			BRA	ME_SendCmdGetResp01
+; timeout
+			BRA	ME_SendCmdGetRespFin
+ME_SendCmdGetResp02:
+;NewData
+; reset time
+			CALL	ME_ClearElapsedTime
+			BRA	ME_SendCmdGetResp01
+ME_SendCmdGetRespFin:
+			BCF	STATUS,Z
+			RETLW	0x01
+ME_SendCmdGetRespErr:
+		MOVLW	_SendError02
+		CALL	CriticalError
+			BSF	STATUS,Z
+			RETLW	0x00
+;--------------------------------------------------------------------
+; print ME RX buffer (also clears RX buffer)
+PrintME_RX_Buffer:
+#if 0
+; Print number of bytes in RX buffer
+			MOVLW	':'
+			CALL	T_SendChar
+			MOVF	RX_ByteCounterH,w
+			CALL	T_SendChar
+			MOVF	RX_ByteCounterL,w
+			CALL	T_SendChar
+			MOVLW	' '
+			CALL	T_SendChar
+#endif
+PrintRX_Buffer01:
+			CLRWDT
+			RCALL	RX_QeueStatus
+			BTFSC	STATUS,Z
+			BRA	PrintRX_Buffer02		; empty queue
+; we have data received
+			CALL	GetByteFromRX_Queue
+			CALL	T_SendChar
+			GOTO	PrintRX_Buffer01
+PrintRX_Buffer02:
+			RETURN
+
+;--------------------------------------------------------------------
+; in: W: StringNumber
+ME_VerifyAnswerInit:
+			MOVWF	StringNumber
+			CLRF	CharOffset
+			MOVLW	HIGH	ME_AnswerTable
+			MOVWF	TBLPTRH
+			MOVLW	LOW	ME_AnswerTable
+			MOVWF	TBLPTRL
+; *2 (ME_CMD_TableSize)
+			MOVF	StringNumber,w
+			ADDWF	TBLPTRL,f
+			BTFSC	STATUS,C
+			INCF	TBLPTRH,f
+			MOVF	StringNumber,w
+			ADDWF	TBLPTRL,f
+			BTFSC	STATUS,C
+			INCF	TBLPTRH,f
+
+			TBLRD	*+		; get low byte of address from program memory
+			MOVF	TABLAT,w
+			MOVWF	StringAddressL
+			TBLRD	*+		; get low byte of address from program memory
+			MOVF	TABLAT,w
+			MOVWF	StringAddressH
+; set pointer to desired data
+			MOVF	StringAddressH,w
+			MOVWF	TBLPTRH
+			MOVF	StringAddressL,w
+			MOVWF	TBLPTRL
+; test - get table data
+			TBLRD	*+		; get low byte of address from program memory
+			MOVF	TABLAT,w
+			MOVWF	StringLength
+
+			RETURN
+;--------------------------------------------------------------------
+ME_VerifyAnswer:
+; in: current char from RX buffer
+; in: StringNumber
+; out: zero flag is set if specified char string is detected
+			MOVWF	ME_TempChar
+; verify Status
+			MOVF	StringLength,w
+			SUBWF	CharOffset,w
+			BTFSC	STATUS,C
+			BRA	ME_VerifyAnswerOk	; OK_DetectStatus>=_OK_DataLength
+
+			RCALL	GetVerifyChar
+			SUBWF	ME_TempChar,w
+			BTFSS	STATUS,Z
+			BRA	ME_VerifyAnswerNoneC
+; 
+ME_VerifyAnswer01:
+			INCF	CharOffset,f
+; check if we have verified all buffer
+			MOVF	StringLength,w
+			SUBWF	CharOffset,w
+			BTFSC	STATUS,C
+			BRA	ME_VerifyAnswerOk
+
+			BRA	ME_VerifyAnswerNone
+ME_VerifyAnswerOk:
+; string detected
+			MOVF	ME_TempChar,w
+			BSF	STATUS,Z
+			RETURN
+ME_VerifyAnswerNoneC:
+			CLRF	CharOffset
+; try to verify as the first char
+			RCALL	GetVerifyChar
+			SUBWF	ME_TempChar,w
+			BTFSC	STATUS,Z
+			BRA	ME_VerifyAnswer01
+;			CLRF	CharOffset
+ME_VerifyAnswerNone:
+			MOVF	ME_TempChar,w
+			BCF	STATUS,Z
+			RETURN
+
+;--------------------------------------------------------------------
+; in: OK_DetectStatus
+; out: W: expected char
+GetVerifyChar:
+			MOVF	StringLength,w
+			SUBWF	CharOffset,w
+			BC	GetVerifyCharError
+
+; set pointer to desired data
+			MOVF	StringAddressH,w
+			MOVWF	TBLPTRH
+		INCF	StringAddressL,w
+			ADDWF	CharOffset,w
+			MOVWF	TBLPTRL
+			BTFSC	STATUS,C
+			INCF	TBLPTRH
+			TBLRD	*
+			MOVF	TABLAT,w
+			RETURN
+GetVerifyCharError:
+			RETLW	0xFF
+
+;--------------------------------------------------------------------
+ParseNetworkRegInit:
+			MOVLW	0x00
+			MOVWF	CurrentLAC+0
+			MOVWF	CurrentLAC+1
+			MOVWF	CurrentCID+0
+			MOVWF	CurrentCID+1
+
+			MOVLW	_PNR_ParsePrefix
+			MOVWF	PNR_State
+			CLRF	PNR_CharOffset
+			CLRF	FirstParam
+			CLRF	NetRegStatus
+			CLRF	QuoteCount
+			RETURN
+;--------------------------------------------------------------------
+; in: current char from RX buffer
+; out: CurrentLAC, CurrentCID (they are 0x0000 if not available)
+; out: zero flag is set if ME is successfully registered
+;  (NetRegStatus==1 or NetRegStatus==5)
+ParseNetworkReg:
+; keep char
+			MOVWF	PNR_TempChar
+			CALL	ParseNetworkRegBr
+; verify result
+			MOVLW	_PNR_ParseFinished
+			SUBWF	PNR_State,w
+			BZ	ParseNetworkRegRetOk
+			MOVLW	_PNR_ParseFinishedAll
+			SUBWF	PNR_State,w
+			BZ	ParseNetworkRegRetOk
+; restore char
+			MOVF	PNR_TempChar,w
+			BCF	STATUS,Z
+			RETURN
+ParseNetworkRegRetOk:
+			MOVF	PNR_TempChar,w
+			BSF	STATUS,Z
+			RETURN
+;--------------------------------------------------------------------
+ParseNetworkRegBr:
+			MOVLW	_NumberOfPNR_ProcessStates
+			SUBWF	PNR_State,w			; W:=State-nn
+			BTFSC	STATUS,C
+			GOTO	PNR_BranchError		; C=0 if (-)
+			MOVF	PNR_State,w
+#if _NEXT_CMD_REL==2
+			ADDWF	PNR_State,w
+#else
+	ERROR
+#endif
+			MOVWF	Offset
+
+			MOVLW	LOW PNR_Branch_Table	;
+			ADDWF	Offset,f		;
+			MOVLW	HIGH PNR_Branch_Table
+			BTFSC	STATUS,C
+			ADDLW	1
+			MOVWF	PCLATH
+			MOVF	Offset,w		
+			MOVWF	PCL			; load computed offset in PCL
+PNR_Branch_Table:
+_PNR_ParsePrefix	EQU	0x00
+			BRA	PNR_ParsePrefix
+_PNR_ParseFirstParam	EQU	0x01
+			BRA	PNR_ParseFirstParam
+_PNR_ParseNetRegStatus	EQU	0x02
+			BRA	PNR_ParseNetRegStatus
+_PNR_ParseLAC		EQU	0x03
+			BRA	PNR_ParseLAC
+_PNR_ParseCID		EQU	0x04
+			BRA	PNR_ParseCID
+_PNR_ParseFinishedErr	EQU	0x05
+			BRA	PNR_ParseFinishedErr
+_PNR_ParseFinished	EQU	0x06
+			BRA	PNR_ParseFinished
+_PNR_ParseFinishedAll	EQU	0x07
+			BRA	PNR_ParseFinishedAll
+PNR_BranchTableEnd	EQU	$
+_NumberOfPNR_ProcessStates		EQU	PNR_BranchTableEnd-PNR_Branch_Table
+PNR_BranchError:		
+; System error
+			MOVLW	_PNR_BranchError	; error code
+			GOTO	CriticalError
+
+;--------------------------------------------------------------------
+PNR_ParsePrefix:
+; verify current char
+			CALL	GetPNR_Char
+			IORLW	0x00
+			BZ	PNR_ParsePrefixFinOk	; finished OK
+; compare current
+			SUBWF	PNR_TempChar,w
+			BNZ	PNR_ParsePrefixFinErr
+; current char verified OK, prepare to verify next one
+PNR_ParsePrefixFinOk0:
+			INCF	PNR_CharOffset,f
+			BRA	PNR_ParsePrefixRet
+PNR_ParsePrefixFinErr:
+; try to verify as the first
+			CLRF	PNR_CharOffset
+			CALL	GetPNR_Char
+			SUBWF	PNR_TempChar,w
+			BZ	PNR_ParsePrefixFinOk0
+			BRA	PNR_ParsePrefixRet
+PNR_ParsePrefixFinOk:
+			MOVLW	_PNR_ParseFirstParam
+			MOVWF	PNR_State
+			BRA	PNR_ParseFirstParam
+PNR_ParsePrefixRet:
+			RETURN
+;--------------------------------------------------------------------
+; in: PNR_CharOffset
+; out: W: expected char (depending on PNR_CharOffset)
+; <CR><LF>+CREG:' '
+GetPNR_Char:
+			MOVLW	0x00
+			SUBWF	PNR_CharOffset,w
+			BTFSC	STATUS,Z
+			RETLW	CR
+			MOVLW	0x01
+			SUBWF	PNR_CharOffset,w
+			BTFSC	STATUS,Z
+			RETLW	LF
+			MOVLW	0x02
+			SUBWF	PNR_CharOffset,w
+			BTFSC	STATUS,Z
+			RETLW	'+'
+			MOVLW	0x03
+			SUBWF	PNR_CharOffset,w
+			BTFSC	STATUS,Z
+			RETLW	'C'
+			MOVLW	0x04
+			SUBWF	PNR_CharOffset,w
+			BTFSC	STATUS,Z
+			RETLW	'R'
+			MOVLW	0x05
+			SUBWF	PNR_CharOffset,w
+			BTFSC	STATUS,Z
+			RETLW	'E'
+			MOVLW	0x06
+			SUBWF	PNR_CharOffset,w
+			BTFSC	STATUS,Z
+			RETLW	'G'
+			MOVLW	0x07
+			SUBWF	PNR_CharOffset,w
+			BTFSC	STATUS,Z
+			RETLW	':'
+			MOVLW	0x08
+			SUBWF	PNR_CharOffset,w
+			BTFSC	STATUS,Z
+			RETLW	' '
+			MOVLW	0x09
+			SUBWF	PNR_CharOffset,w
+			BTFSC	STATUS,Z
+			RETLW	0x00
+			RETLW	0xFF
+;--------------------------------------------------------------------
+PNR_ParseFirstParam:
+			MOVF	PNR_TempChar,w
+			SUBLW	CR
+			BZ	PNR_ParseFirstParamFinAll
+			MOVF	PNR_TempChar,w
+			SUBLW	','
+			BZ	PNR_ParseFirstParamFin
+
+			MOVFF	FirstParam,Digit8
+			MOVF	PNR_TempChar,w
+			CALL	ParseParamDecimal8
+			BZ	PNR_ParseFirstParamErr
+			MOVFF	Digit8,FirstParam
+; cintinue to parse next char
+			BRA	PNR_ParseFirstParamRet
+; all parsing finished
+PNR_ParseFirstParamFinAll:
+			MOVLW	_PNR_ParseFinished
+			MOVWF	PNR_State
+			BRA	PNR_ParseFirstParamRet
+; parsing of current parameter finished
+PNR_ParseFirstParamFin:
+			MOVLW	_PNR_ParseNetRegStatus
+			MOVWF	PNR_State
+			BRA	PNR_ParseFirstParamRet
+; incorrect parameter value (not decimal digit)
+PNR_ParseFirstParamErr:
+			MOVLW	_PNR_ParseFinishedErr
+			MOVWF	PNR_State
+			BRA	PNR_ParseFirstParamRet
+PNR_ParseFirstParamRet:
+			RETURN
+;--------------------------------------------------------------------
+PNR_ParseNetRegStatus:
+			MOVF	PNR_TempChar,w
+			SUBLW	CR
+			BZ	PNR_ParseNetRegStatusFinAll
+			MOVF	PNR_TempChar,w
+			SUBLW	','
+			BZ	PNR_ParseNetRegStatusFin
+
+			MOVFF	NetRegStatus,Digit8
+			MOVF	PNR_TempChar,w
+			CALL	ParseParamDecimal8
+			BZ	PNR_ParseNetRegStatusErr
+			MOVFF	Digit8,NetRegStatus
+; continue to parse next char
+			BRA	PNR_ParseNetRegStatusRet
+; all parsing finished
+PNR_ParseNetRegStatusFinAll:
+			MOVLW	_PNR_ParseFinished
+			MOVWF	PNR_State
+			BRA	PNR_ParseNetRegStatusRet
+; parsing of current parameter finished
+PNR_ParseNetRegStatusFin:
+			MOVLW	_PNR_ParseLAC
+			MOVWF	PNR_State
+			BRA	PNR_ParseNetRegStatusRet
+; incorrect parameter value (not decimal digit)
+PNR_ParseNetRegStatusErr:
+			MOVLW	_PNR_ParseFinishedErr
+			MOVWF	PNR_State
+			BRA	PNR_ParseNetRegStatusRet
+PNR_ParseNetRegStatusRet:
+			RETURN
+;--------------------------------------------------------------------
+; in: current char ('0'..'9' expected)
+; out: zero flag is set if error
+; in/out: Digit8
+ParseParamDecimal8:
+			CALL	ConvertCharToHex
+			BZ	PNR_ParseParamDecimal8_Err
+			MOVWF	temp
+; check range
+			MOVLW	D'9'+1
+			SUBWF	temp,w
+			BNC	PNR_ParseParamDecimal8_Nxt	; temp<10 (0..9)
+; range error
+			BRA	PNR_ParseParamDecimal8_Err
+PNR_ParseParamDecimal8_Nxt:
+; Param*=D'10'
+			MOVF	Digit8,w
+			ADDWF	Digit8,w
+			ADDWF	Digit8,w
+			ADDWF	Digit8,w
+			ADDWF	Digit8,w
+			MOVWF	Digit8
+; + detected digit
+			ADDWF	temp,w
+			ADDWF	Digit8,f
+; overflow check
+			BC	PNR_ParseParamDecimal8_Overflow
+; OK
+			BCF	STATUS,Z
+			RETLW	0x00
+PNR_ParseParamDecimal8_Overflow:
+			MOVLW	_PNR_ParseParamDecimal8_Overflow
+			CALL	CriticalError
+			BRA	PNR_ParseParamDecimal8_Err
+; incorrect parameter value (not decimal digit)
+PNR_ParseParamDecimal8_Err:
+			BSF	STATUS,Z
+			RETLW	0x00
+;--------------------------------------------------------------------
+; in: current char ('0'..'9', 'A','F' expected)
+; out: zero flag is set if error
+; in/out: Hex16H, Hex16L
+ParseParamHex16:
+			CALL	ConvertCharToHex
+			BZ	PNR_ParseParamHex16_Err
+			MOVWF	temp
+; check range
+PNR_ParseParamHex16_Nxt:
+; overflow check
+			MOVLW	0xF0
+			ANDWF	Hex16H,w
+			BNZ	PNR_ParseParamHex16_Overflow
+; Param*=D'16'
+			SWAPF	Hex16H,f
+			MOVLW	0xF0
+			ANDWF	Hex16H,f
+			SWAPF	Hex16L,f
+			MOVLW	0x0F
+			ANDWF	Hex16L,w
+			IORWF	Hex16H,f
+			MOVLW	0xF0
+			ANDWF	Hex16L,f
+; + detected digit
+			MOVF	temp,w
+			ADDWF	Hex16L,f
+; OK
+			BCF	STATUS,Z
+			RETLW	0x00
+PNR_ParseParamHex16_Overflow:
+			MOVLW	_PNR_ParseParamHex16_Overflow
+			CALL	CriticalError
+			BRA	PNR_ParseParamHex16_Err
+; incorrect parameter value (not hex digit)
+PNR_ParseParamHex16_Err:
+			BSF	STATUS,Z
+			RETLW	0x00
+;--------------------------------------------------------------------
+PNR_ParseLAC:
+			MOVF	PNR_TempChar,w
+			SUBLW	CR
+			BZ	PNR_ParseLAC_FinAll
+			MOVF	PNR_TempChar,w
+			SUBLW	','
+			BZ	PNR_ParseLAC_Fin
+; ignore quote mark
+; needs correction sometime later
+			MOVF	PNR_TempChar,w
+			SUBLW	'"'
+			BZ	PNR_ParseLAC_Next
+			MOVFF	CurrentLAC+0,Hex16L
+			MOVFF	CurrentLAC+1,Hex16H
+			MOVF	PNR_TempChar,w
+			CALL	ParseParamHex16
+			BZ	PNR_ParseLAC_Err
+			MOVFF	Hex16L,CurrentLAC+0
+			MOVFF	Hex16H,CurrentLAC+1
+PNR_ParseLAC_Next:
+; cintinue to parse next char
+			BRA	PNR_ParseLAC_Ret
+; all parsing finished
+PNR_ParseLAC_FinAll:
+			MOVLW	_PNR_ParseFinished
+			MOVWF	PNR_State
+			BRA	PNR_ParseLAC_Ret
+; parsing of current parameter finished
+PNR_ParseLAC_Fin:
+			MOVLW	_PNR_ParseCID
+			MOVWF	PNR_State
+			BRA	PNR_ParseLAC_Ret
+; incorrect parameter value (not hex digit)
+PNR_ParseLAC_Err:
+			MOVLW	_PNR_ParseFinishedErr
+			MOVWF	PNR_State
+			BRA	PNR_ParseLAC_Ret
+PNR_ParseLAC_Ret:
+			RETURN
+;--------------------------------------------------------------------
+PNR_ParseCID:
+			MOVF	PNR_TempChar,w
+			SUBLW	CR
+			BZ	PNR_ParseCID_FinAll
+			MOVF	PNR_TempChar,w
+			SUBLW	','
+			BZ	PNR_ParseCID_Fin
+; ignore quote mark
+; needs correction sometime later
+			MOVF	PNR_TempChar,w
+			SUBLW	'"'
+			BZ	PNR_ParseCID_Next
+			MOVFF	CurrentCID+0,Hex16L
+			MOVFF	CurrentCID+1,Hex16H
+			MOVF	PNR_TempChar,w
+			CALL	ParseParamHex16
+			BZ	PNR_ParseCID_Err
+			MOVFF	Hex16L,CurrentCID+0
+			MOVFF	Hex16H,CurrentCID+1
+PNR_ParseCID_Next:
+; cintinue to parse next char
+			BRA	PNR_ParseCID_Ret
+; all parsing finished
+PNR_ParseCID_FinAll:
+			MOVLW	_PNR_ParseFinished
+			MOVWF	PNR_State
+			BRA	PNR_ParseCID_Ret
+; parsing of current parameter finished
+PNR_ParseCID_Fin:
+			MOVLW	_PNR_ParseFinished	; no more parameters expected
+			MOVWF	PNR_State
+			BRA	PNR_ParseCID_Ret
+; incorrect parameter value (not hex digit)
+PNR_ParseCID_Err:
+			MOVLW	_PNR_ParseFinishedErr
+			MOVWF	PNR_State
+			BRA	PNR_ParseCID_Ret
+PNR_ParseCID_Ret:
+			RETURN
+;--------------------------------------------------------------------
+PNR_ParseFinishedErr:
+			RETURN
+;--------------------------------------------------------------------
+PNR_ParseFinished:
+; do nothing
+			RETURN
+;--------------------------------------------------------------------
+PNR_ParseFinishedAll:
+			RETURN
+;--------------------------------------------------------------------
+; in: w='0'..'9', 'A'..'F' (valid range)
+; out:	w=0x00.. 0x09, 0x0A..0x0F
+; out: zero flag is set if error
+; used RAM: temp
+; OK
+ConvertCharToHex:
+			MOVWF	temp
+			SUBLW	'0'-1
+			BTFSC	STATUS,C
+			BRA	ConvertDialCharToDigitErr
+
+			MOVF	temp,w
+			SUBLW	'9'
+			BTFSS	STATUS,C
+			BRA	ConvertDialCharToDigitErr
+			MOVLW	'0'
+			SUBWF	temp,w
+ConvertDialCharToDigitRet:
+			BCF	STATUS,Z
+			RETURN
+ConvertDialCharToDigitErr:
+			MOVF	temp,w
+			SUBLW	'A'-1
+			BTFSC	STATUS,C
+			BRA	ConvertDialCharToDigitErr1
+			MOVF	temp,w
+
+			SUBLW	'F'
+			BTFSS	STATUS,C
+			BRA	ConvertDialCharToDigitErr1
+			MOVLW	'A'
+			SUBWF	temp,w
+			ADDLW	0x0A
+			BRA	ConvertDialCharToDigitRet
+ConvertDialCharToDigitErr1:
+			BSF	STATUS,Z
+			RETLW	0x00
+
+;--------------------------------------------------------------------
+GetNumberOfCallingPartyInit:
+			MOVLW	_GNCP_PrefixDet
+			MOVWF	GNCP_Status
+			BCF	ME_Flags,_CallingPartyIdentified
+			MOVLW	_GNCP_PrefixDet
+			MOVWF	GNCP_State
+			BCF	ME_Flags,_CallingPartyIdentified
+			RETURN
+;--------------------------------------------------------------------
+_GNCP_PrefixDet		EQU	0x00
+_GNCP_GetNumber		EQU	0x01
+_GNCP_Success		EQU	0x02
+_GNCP_Fail		EQU	0x03
+;--------------------------------------------------------------------
+; in: current char from RX buffer
+; out: ME_Flags(_CallingPartyIdentified) - sets if needed
+; out: zero flag is set if calling party number detected
+GetNumberOfCallingParty:
+			MOVWF	GNCP_Temp
+; check state
+			MOVLW	_GNCP_PrefixDet
+			SUBWF	GNCP_State,w
+			BTFSS	STATUS,Z
+			BRA	GetNumberOfCallingPartyC1
+; verify prefix <CR><LF>+CLIP:<Space>
+; verify Status
+			MOVLW	_GNCP_DataLength
+			SUBWF	GNCP_Status,w
+			BTFSC	STATUS,C
+			BRA	GetNumberOfCallingPartyOk	; RingDetectStatus>=_RingDataLength
+
+			RCALL	GetNCP_Char
+			SUBWF	GNCP_Temp,w
+			BTFSS	STATUS,Z
+			BRA	GetNumberOfCallingPartyNC
+; 
+GetNumberOfCallingParty01:
+			INCF	GNCP_Status,f
+; check if we have verified all buffer
+			MOVLW	_GNCP_DataLength
+			SUBWF	GNCP_Status,w
+			BTFSC	STATUS,C
+			BRA	GetNumberOfCallingPartyOkP
+
+			BRA	GetNumberOfCallingPartyNone
+GetNumberOfCallingPartyC1:
+; check state
+			MOVLW	_GNCP_GetNumber
+			SUBWF	GNCP_State,w
+			BTFSS	STATUS,Z
+			BRA	GetNumberOfCallingPartyC2
+; verify number and place it to CallngPartyNumberBuffer
+; (format is '+'apppnnnnnnn)
+; check for allowable '+','0'..'9'
+			MOVLW	'+'
+			SUBWF	GNCP_Temp,w
+			BZ	GNCP_02
+			MOVLW	'0'
+			SUBWF	GNCP_Temp,w
+			BNC	GNCP_02_Fin
+			MOVLW	'9'+1
+			SUBWF	GNCP_Temp,w
+			BC	GNCP_02_Fin
+; number char verified ok
+; place it to memory
+GNCP_02:
+			INCF	GNCP_NumberLength,f
+; verify number buffer length
+			MOVLW	_CallngPartyNumberBufferLength+1
+			SUBWF	GNCP_NumberLength,w
+			BNC	GNCP_02_OK	; <
+; number buffer overflow
+			DECF	GNCP_NumberLength,f
+		MOVLW	_GNCP_NumberBufferOverflow
+		CALL	CriticalError
+			BRA	GNCP_02_Fin
+GNCP_02_OK:
+			MOVLW	HIGH	CallngPartyNumberBuffer
+			MOVWF	FSR2H
+			MOVLW	LOW	CallngPartyNumberBuffer
+			MOVWF	FSR2L
+			DECF	GNCP_NumberLength,w
+			ADDWF	FSR2L,f
+			BTFSC	STATUS,C
+			INCF	FSR2H,f
+; place char
+			MOVF	GNCP_Temp,w
+			MOVWF	INDF2
+			BRA	GetNumberOfCallingPartyNone
+GNCP_02_Fin:
+;  check number length
+			MOVF	GNCP_NumberLength,f
+			BTFSS	STATUS,Z
+			BRA	GetNumberOfCallingPartyOk
+			MOVLW	_GNCP_Fail
+			MOVWF	GNCP_State
+			BRA	GetNumberOfCallingPartyNone
+
+GetNumberOfCallingPartyC2:
+			MOVLW	_GNCP_Success
+			SUBWF	GNCP_State,w
+			BTFSS	STATUS,Z
+			BRA	GetNumberOfCallingPartyC3
+; success - return zero flag set
+			BRA	GetNumberOfCallingPartyRetOk
+GetNumberOfCallingPartyC3:
+			MOVLW	_GNCP_Fail
+			SUBWF	GNCP_State,w
+			BTFSS	STATUS,Z
+			BRA	GetNumberOfCallingPartyC4
+; failure - return nothing
+			BRA	GetNumberOfCallingPartyNone
+GetNumberOfCallingPartyC4:
+; incorrect GNCP State - should never happen
+		MOVLW	_GNCP_StateOutOfRange
+		CALL	CriticalError
+			BRA	GetNumberOfCallingPartyNone
+GetNumberOfCallingPartyOkP:
+; prefix detected OK, prepare to get the number
+			MOVLW	_GNCP_GetNumber
+			MOVWF	GNCP_State
+			CLRF	GNCP_NumberLength
+			BRA	GetNumberOfCallingPartyNone
+GetNumberOfCallingPartyOk:
+		MOVLW	_GNCP_Success
+		MOVWF	GNCP_State
+; 
+			BSF	ME_Flags,_CallingPartyIdentified
+GetNumberOfCallingPartyRetOk:
+			MOVF	GNCP_Temp,w	; return W
+			BSF	STATUS,Z
+			RETURN
+GetNumberOfCallingPartyNC:
+			CLRF	GNCP_Status
+; try to verify as the first char
+			RCALL	GetNCP_Char
+			SUBWF	GNCP_Temp,w
+			BTFSC	STATUS,Z
+			BRA	GetNumberOfCallingParty01
+			CLRF	GNCP_Status
+GetNumberOfCallingPartyNone:
+			MOVF	GNCP_Temp,w	; return W
+			BCF	STATUS,Z
+			RETURN
+;--------------------------------------------------------------------
+; in: GNCP_Status
+; out: W: expected char
+GetNCP_Char:
+			MOVF	GNCP_Status,w
+			SUBLW	_GNCP_DataLength-1
+			BNC	GetNCP_CharError
+			MOVLW	HIGH	ME_GetNCP_CharTable
+			MOVWF	TBLPTRH
+			MOVLW	LOW	ME_GetNCP_CharTable
+			ADDWF	GNCP_Status,w
+			MOVWF	TBLPTRL
+			BTFSC	STATUS,C
+			INCF	TBLPTRH
+			TBLRD	*
+			MOVF	TABLAT,w
+			RETURN
+GetNCP_CharError:
+			RETLW	0xFF
+ME_GetNCP_CharTable:
+			DB	CR,LF
+			DB	'+','C'
+			DB	'L','I'
+			DB	'P',':'
+			DB	' ',0x00
+;--------------------------------------------------------------------
+_GNCP_DataLength	EQU	0x09
+
+#if 0
+			MOVLW	0x00
+			SUBWF	GNCP_Status,w
+			BTFSC	STATUS,Z
+			RETLW	CR
+			MOVLW	0x01
+			SUBWF	GNCP_Status,w
+			BTFSC	STATUS,Z
+			RETLW	LF
+			MOVLW	0x02
+			SUBWF	GNCP_Status,w
+			BTFSC	STATUS,Z
+			RETLW	'+'
+			MOVLW	0x03
+			SUBWF	GNCP_Status,w
+			BTFSC	STATUS,Z
+			RETLW	'C'
+			MOVLW	0x04
+			SUBWF	GNCP_Status,w
+			BTFSC	STATUS,Z
+			RETLW	'L'
+			MOVLW	0x05
+			SUBWF	GNCP_Status,w
+			BTFSC	STATUS,Z
+			RETLW	'I'
+			MOVLW	0x06
+			SUBWF	GNCP_Status,w
+			BTFSC	STATUS,Z
+			RETLW	'P'
+			MOVLW	0x07
+			SUBWF	GNCP_Status,w
+			BTFSC	STATUS,Z
+			RETLW	':'
+			MOVLW	0x08
+			SUBWF	GNCP_Status,w
+			BTFSC	STATUS,Z
+			RETLW	' '
+			RETLW	0xFF
+#endif
+;--------------------------------------------------------------------
+; in: current char from RX buffer
+; out: ME_Flags(_RingDetected,_AnswerNeeded) - sets if needed
+; out: zero flag is set if ring detected
+RingDetect:
+			MOVWF	RingDataTemp
+; verify Status
+			MOVLW	_RingDataLength
+			SUBWF	RingDetectStatus,w
+			BTFSC	STATUS,C
+			BRA	RingDetectOk	; RingDetectStatus>=_RingDataLength
+
+			RCALL	GetRingChar
+			SUBWF	RingDataTemp,w
+			BTFSS	STATUS,Z
+			BRA	RingDetectNoneC
+; 
+RingDetect01:
+			INCF	RingDetectStatus,f
+; check if we have verified all buffer
+			MOVLW	_RingDataLength
+			SUBWF	RingDetectStatus,w
+			BTFSC	STATUS,C
+			BRA	RingDetectOk
+
+			BRA	RingDetectNone
+RingDetectOk:
+			BSF	ME_Flags,_RingDetected
+			INCF	RingsCounter,f
+			MOVLW	_NumberOfRingsBeforeAnswer
+			SUBWF	RingsCounter,w
+			BTFSC	STATUS,C
+			BSF	ME_Flags,_AnswerNeeded	; RingsCounter>=
+; ring detected
+			MOVF	RingDataTemp,w
+			BSF	STATUS,Z
+			RETURN
+RingDetectNoneC:
+			CLRF	RingDetectStatus
+; try to verify as the first char
+			RCALL	GetRingChar
+			SUBWF	RingDataTemp,w
+			BTFSC	STATUS,Z
+			BRA	RingDetect01
+			CLRF	RingDetectStatus
+RingDetectNone:
+			MOVF	RingDataTemp,w
+			BCF	STATUS,Z
+			RETURN
+;--------------------------------------------------------------------
+_RingDataLength		EQU	0x08
+
+;--------------------------------------------------------------------
+; in: RingDetectStatus
+; out: W: expected char
+GetRingChar:
+			MOVF	RingDetectStatus,w
+			SUBLW	_ME_GetRingCharTableLength-1
+			BNC	GetRingCharError
+			MOVLW	HIGH	ME_GetRingCharTable
+			MOVWF	TBLPTRH
+			MOVLW	LOW	ME_GetRingCharTable
+			ADDWF	RingDetectStatus,w
+			MOVWF	TBLPTRL
+			BTFSC	STATUS,C
+			INCF	TBLPTRH
+			TBLRD	*
+			MOVF	TABLAT,w
+			RETURN
+GetRingCharError:
+			RETLW	0xFF
+ME_GetRingCharTable:
+			DB	CR,LF
+			DB	'R','I'
+			DB	'N','G'
+			DB	CR,LF
+_ME_GetRingCharTableLength	EQU	D'8'
+
+#if 0
+			MOVLW	0x00
+			SUBWF	RingDetectStatus,w
+			BTFSC	STATUS,Z
+			RETLW	CR
+			MOVLW	0x01
+			SUBWF	RingDetectStatus,w
+			BTFSC	STATUS,Z
+			RETLW	LF
+			MOVLW	0x02
+			SUBWF	RingDetectStatus,w
+			BTFSC	STATUS,Z
+			RETLW	'R'
+			MOVLW	0x03
+			SUBWF	RingDetectStatus,w
+			BTFSC	STATUS,Z
+			RETLW	'I'
+			MOVLW	0x04
+			SUBWF	RingDetectStatus,w
+			BTFSC	STATUS,Z
+			RETLW	'N'
+			MOVLW	0x05
+			SUBWF	RingDetectStatus,w
+			BTFSC	STATUS,Z
+			RETLW	'G'
+			MOVLW	0x06
+			SUBWF	RingDetectStatus,w
+			BTFSC	STATUS,Z
+			RETLW	CR
+			MOVLW	0x07
+			SUBWF	RingDetectStatus,w
+			BTFSC	STATUS,Z
+			RETLW	LF
+			RETLW	0xFF
+#endif
+;--------------------------------------------------------------------
+ClearRingsCounter:
+			BCF	ME_Flags,_AnswerNeeded
+			CLRF	RingsCounter
+			RETURN
+;--------------------------------------------------------------------
+RingDetectInit:
+			CLRF	RingDetectStatus
+			BCF	ME_Flags,_RingDetected
+			RETURN
+;--------------------------------------------------------------------
+#include		"rs232sw.asm"
+
+;--------------------------------------------------------------------
+;#include		"ser_hw02.asm"
+;--------------------------------------------------------------------
+; Communication routines
+#define HW_BAUD_RATE	D'19200'
+
+; calculate SPBRG value = ((CLOCK/HW_BAUD_RATE)/16)-1
+; considering BRGH=1
+
+; 7372800/19200/16-1=23
+#define SPBRG_VALUE	D'23'
+;--------------------------------------------------------------------
+InitHW_SerialTX_RX:
+; initialize SPBRG
+		BSF	TXSTA,BRGH
+		MOVLW	SPBRG_VALUE
+		MOVWF	SPBRG
+; enable async. serial port:
+; RC7 as RX and RC6 as TX
+		BCF	TXSTA,SYNC	; async. mode
+		BCF	TRISC,6		; TRISCC6 must be cleared
+		BSF	TRISC,7		; TRISC7 must be set
+; disable address detection
+		BCF	RCSTA,ADDEN
+		BCF	RCSTA,RX9	; select 8-bit reception
+; select 8-bit reception
+		BCF	RCSTA,RX9
+; set serial port enable bit (configures port bits as serial RX/TX)
+		BSF	RCSTA,SPEN	
+
+; if interrupts used
+; set RCIE
+#if 0
+; hardware interrupts
+		BSF	PIE1,RCIE
+#else
+		BCF	PIE1,RCIE
+#endif
+
+; enable reception (Continuous Receive Enable bit)
+		BSF	RCSTA,CREN	;
+
+; if interrupts used
+; set TXIE
+#if 0
+; hardware interrupts
+		BSF	PIE1,TXIE
+#else
+		BCF	PIE1,TXIE
+#endif
+; enable transmission
+; set TXEN
+		BSF	TXSTA,TXEN
+; init variables
+		MOVLW	HIGH	TX_DataBuffer
+		MOVWF	TX_DataPointerH
+		MOVLW	LOW	TX_DataBuffer
+		MOVWF	TX_DataPointerL
+;
+		CLRF	TX_ByteCounterH
+		CLRF	TX_ByteCounterL
+
+; init variables
+		MOVLW	HIGH	RX_DataBuffer
+		MOVWF	RX_DataPointerH
+		MOVLW	LOW	RX_DataBuffer
+		MOVWF	RX_DataPointerL
+;
+		CLRF	RX_ByteCounterH
+		CLRF	RX_ByteCounterL
+		RETURN
+;--------------------------------------------------------------------
+; sends/receives data
+; out: zero flag is set if RX/TX buffer overflow (or error condition)
+RX_TX:
+#if 1
+; check if we have something to send
+			CALL	TX_QeueStatus
+			BTFSC	STATUS,Z
+			GOTO	RX_TX_NothingToSend
+; send current byte from TX_Queue if we can
+			CALL	HW_SerialCheckTX_Status
+			BTFSS	STATUS,Z
+			GOTO	RX_TX_01
+			CALL	GetByteFromTX_Queue
+			BTFSC	STATUS,Z
+			GOTO	RX_TX_Err01
+			CALL	HW_SerialSendByte
+#if 0
+SendWait:
+			CALL	HW_SerialCheckTSR_Status
+			BTFSS	STATUS,Z
+			GOTO	SendWait
+#endif
+			GOTO	RX_TX_01
+RX_TX_Err01:
+; should never happen
+	CALL	BlueLEDon
+	CALL	Delay200ms
+	CALL	BlueLEDoff
+			GOTO	RX_TX_Error
+;			GOTO	RX_TX_01
+RX_TX_01:
+RX_TX_NothingToSend:
+#endif
+#if 1
+; check if we have received something
+		BTFSS	PIR1,RCIF	; 1 = The USART receive buffer, RCREG, is full (cleared when RCREG is read)
+		GOTO	RX_DataNotReceived
+; data received
+		MOVF	RCSTA,w
+		MOVWF	ErrorCode
+		CALL	HW_SerialReceiveByte
+		MOVWF	ReceivedByte
+; check for errors and clear them
+	BCF	Flag,_RX_Error
+		MOVLW	(1<<FERR)|(1<<OERR)
+		ANDWF	ErrorCode,w
+		BTFSS	STATUS,Z
+		BCF	RCSTA,CREN
+		BTFSS	STATUS,Z
+		BSF	RCSTA,CREN
+	BTFSS	STATUS,Z
+	BSF	Flag,_RX_Error
+; get received byte anyway
+			MOVF	ReceivedByte,w
+			CALL	AddByteToRX_Queue
+			BTFSC	STATUS,Z
+			GOTO	RX_TX_Err01
+		BTFSC	Flag,_RX_Error
+		GOTO	RX_TX_Error
+RX_DataNotReceived:
+			BCF	STATUS,Z
+			RETLW	0x01
+#endif
+RX_TX_Error:
+			BSF	STATUS,Z
+			RETLW	0x00
+;--------------------------------------------------------------------
+; in: W: byte to send
+HW_SerialSendByte:
+; load data to the TXREG to start transmission
+		MOVWF	TXREG
+		RETURN
+;--------------------------------------------------------------------
+; send data (waits until send operation finishes)
+; in: data to send
+HW_SerialSendByteW:
+		MOVWF	KeepW_Send
+		CALL	HW_SerialSendByte
+HW_SerialSendByteW_01:
+		CALL	HW_SerialCheckTX_Status
+		BTFSS	STATUS,Z
+		GOTO	HW_SerialSendByteW_01
+; data sent
+		MOVF	KeepW_Send,w
+		RETURN
+;--------------------------------------------------------------------
+; out: zero flag is set if data sent
+; out: W: {0,1}
+HW_SerialCheckTX_Status:
+; check if TX register is empty (data sent)
+		ANDLW	0x00
+; check Transmit Shift Register Status Bit (1 is TSR empty)
+;		BTFSS	TXSTA,TRMT
+		BTFSS	PIR1,TXIF	; 1 = The USART transmit buffer, TXREG, is empty (cleared when TXREG is written)
+		ADDLW	0x01
+		RETURN
+;--------------------------------------------------------------------
+; out: zero flag is set if data can be sent (TSR is empty)
+; out: W: {0,1}
+HW_SerialCheckTSR_Status:
+; check if TX register is empty (data sent)
+		ANDLW	0x00
+; check Transmit Shift Register Status Bit (1 is TSR empty)
+		BTFSS	TXSTA,TRMT
+		ADDLW	0x01
+		RETURN
+
+;--------------------------------------------------------------------
+; should be called when data available (call HW_SerialCheckRX_Status)
+; out: W: serial data
+HW_SerialReceiveByte:
+; read USART receive buffer
+		MOVF	RCREG,w
+		RETURN
+
+#if 0
+;--------------------------------------------------------------------
+; out:	W=0x00 - data received OK
+;	W=0xFF - data not received
+;	W=0x01..0xFE - error code
+HW_SerialCheckRX_Status:
+; check if USART receive buffer is full
+; check USART receive interrupt flag bit
+		BTFSS	PIR1,RCIF	; 1 = The USART receive buffer, RCREG, is full (cleared when RCREG is read)
+		GOTO	HW_RX_DataNotReceived
+; data received
+; check for any errors
+		MOVF	RCSTA,w
+		ANDLW	(1<<FERR)|(1<<OERR)
+		BTFSC	STATUS,Z
+		GOTO	HW_SerialCheckRX_StatusOK
+; generate error code
+		MOVLW	0x00
+		BTFSC	RCSTA,FERR
+		IORLW	0x01
+		BTFSC	RCSTA,OERR
+		IORLW	0x02
+		movwf	temp
+
+		MOVF	temp,w
+		RETURN			; W: error code
+HW_RX_DataNotReceived:
+		RETLW	0xFF
+HW_SerialCheckRX_StatusOK:
+		RETLW	0x00
+;--------------------------------------------------------------------
+ClearRX_Errors:
+; clear errors
+		BCF	RCSTA,CREN	; to reset OERR condition
+		NOP
+		BSF	RCSTA,CREN	;
+;		BCF	RCSTA,FERR
+;		BCF	RCSTA,OERR
+		RETURN
+#endif
+;--------------------------------------------------------------------
+; out: zero flag is set if queue is empty
+TX_QeueStatus:
+		MOVF	TX_ByteCounterH,w
+		IORWF	TX_ByteCounterL,w
+		RETURN
+
+;--------------------------------------------------------------------
+; in: W: data
+; out: zero flag is set if error (queue overflow)
+AddByteToTX_Queue:
+		MOVWF	temp
+; check if we have available space in the TX queue
+		MOVF	TX_ByteCounterH,w
+		SUBLW	HIGH	(_TX_DataBufferLength-1)
+		BTFSS	STATUS,Z
+		GOTO	Add_QT01
+		MOVF	TX_ByteCounterL,w
+		SUBLW	LOW	(_TX_DataBufferLength-1)
+Add_QT01:
+		BTFSS	STATUS,C
+		GOTO	AddByteToTX_QueueErr	; _TX_BufferLength-1<length
+; calculate address
+		MOVF	TX_DataPointerL,w
+		ADDWF	TX_ByteCounterL,w
+		MOVWF	FSR2L
+		MOVF	TX_DataPointerH,w
+		ADDWFC	TX_ByteCounterH,w
+		MOVWF	FSR2H
+; check buffer circle
+		MOVLW	HIGH	(TX_DataBuffer+_TX_DataBufferLength)	; *
+		SUBWF	FSR2H,w
+		BTFSS	STATUS,Z
+		GOTO	Add_QT02
+		MOVLW	LOW	(TX_DataBuffer+_TX_DataBufferLength)	; *
+		SUBWF	FSR2L,w
+Add_QT02:
+		BTFSS	STATUS,C
+		GOTO	AddByteToTX_Queue02	; FSR<RX_Buffer+_RX_BufferLength
+; select desired position
+		MOVLW	LOW	_TX_DataBufferLength
+		SUBWF	FSR2L,f
+		MOVLW	HIGH	_TX_DataBufferLength
+		SUBWFB	FSR2H,f
+AddByteToTX_Queue02:
+; place data there
+		MOVF	temp,w
+		MOVWF	INDF2
+; increment counter
+		INCF	TX_ByteCounterL,f
+		BTFSC	STATUS,Z
+		INCF	TX_ByteCounterH,f
+#if 0
+; range check - looks like it is not needed
+#endif
+		MOVF	temp,w
+		BCF	STATUS,Z	; ok
+		RETURN
+AddByteToTX_QueueErr:
+#if 1
+	MOVLW	_TX_QueueOverflowError
+	CALL	CriticalError
+#endif
+		MOVF	temp,w
+		BSF	STATUS,Z
+		RETLW	0x00
+
+;--------------------------------------------------------------------
+; out: W: data
+; out: zero flag is set if error (empty queue)
+GetByteFromTX_Queue:
+; check if have something in the RX queue
+		CALL	TX_QeueStatus
+		BTFSS	STATUS,Z
+		GOTO	GetByteFromTX_Queue01
+; error (empty queue)
+GetByteFromTX_Error:
+		MOVLW	0x00
+		BSF	STATUS,Z
+		GOTO	GetByteFromTX_QueueRet
+GetByteFromTX_Queue01:
+		MOVF	TX_DataPointerH,w
+		MOVWF	FSR2H
+		MOVF	TX_DataPointerL,w
+		MOVWF	FSR2L
+; check buffer circle
+		MOVLW	HIGH	(TX_DataBuffer+_TX_DataBufferLength)	; *
+		SUBWF	FSR2H,w
+		BTFSS	STATUS,Z
+		GOTO	ChkTX01
+		MOVLW	LOW	(TX_DataBuffer+_TX_DataBufferLength)	; *
+		SUBWF	FSR2L,w
+ChkTX01:
+		BTFSS	STATUS,C
+		GOTO	GetByteFromTX_Queue02	; FSR<(TX_Buffer+_RX_BufferLength)
+; select desired position
+		MOVLW	LOW	_TX_DataBufferLength
+		SUBWF	FSR2L,f
+		MOVLW	HIGH	_TX_DataBufferLength
+		SUBWFB	FSR2H,f
+GetByteFromTX_Queue02:
+; update Data pointer
+; update pointer
+		INCF	TX_DataPointerL,f
+		BTFSC	STATUS,Z
+		INCF	TX_DataPointerH,f
+		
+		MOVLW	HIGH	(TX_DataBuffer+_TX_DataBufferLength)	; *
+		SUBWF	TX_DataPointerH,w
+		BTFSS	STATUS,Z
+		GOTO	ChkTX02
+		MOVLW	LOW	(TX_DataBuffer+_TX_DataBufferLength)	; *
+		SUBWF	TX_DataPointerL,w
+ChkTX02:
+		BTFSS	STATUS,C
+		GOTO	GetByteFromTX_Queue03	; TX_DataPointer<
+; set RX_DataPointer to the beginning of the RX buffer
+		MOVLW	HIGH	TX_DataBuffer
+		MOVWF	TX_DataPointerH
+		MOVLW	LOW	TX_DataBuffer
+		MOVWF	TX_DataPointerL
+GetByteFromTX_Queue03:
+; decrement counter
+		DECF	TX_ByteCounterL,f
+		MOVLW	0xFF
+		SUBWF	TX_ByteCounterL,w
+		BTFSC	STATUS,Z
+		DECF	TX_ByteCounterH,f
+#if 0
+; range check - looks like it is not needed
+		MOVLW	0xFF
+		SUBWF	TX_ByteCounterH,w
+		BTFSS	STATUS,Z
+		GOTO	GetByteFromTX_Ok
+		MOVLW	0xFF
+		SUBWF	TX_ByteCounterL,w
+		BTFSC	STATUS,Z
+		GOTO	GetByteFromTX_Error
+GetByteFromTX_Ok:
+#endif
+; get current char
+		MOVF	INDF2,w
+		BCF	STATUS,Z
+GetByteFromTX_QueueRet:
+		RETURN
+;--------------------------------------------------------------------
+; out: zero flag is set if queue is empty
+RX_QeueStatus:
+		MOVF	RX_ByteCounterH,w
+		IORWF	RX_ByteCounterL,w
+		RETURN
+;--------------------------------------------------------------------
+;#in: W: data
+; out: zero flag is set if error (queue overflow)
+AddByteToRX_Queue:
+		MOVWF	temp
+; check if we have available space in the RX queue
+		MOVF	RX_ByteCounterH,w
+		SUBLW	HIGH	(_RX_DataBufferLength-1)
+		BTFSS	STATUS,Z
+		GOTO	Add_Q01
+		MOVF	RX_ByteCounterL,w
+		SUBLW	LOW	(_RX_DataBufferLength-1)
+Add_Q01:
+		BTFSS	STATUS,C
+		GOTO	AddByteToRX_QueueErr	; _RX_BufferLength-1<length
+; calculate address
+		MOVF	RX_DataPointerL,w
+		ADDWF	RX_ByteCounterL,w
+		MOVWF	FSR2L
+		MOVF	RX_DataPointerH,w
+		ADDWFC	RX_ByteCounterH,w
+		MOVWF	FSR2H
+; check buffer circle
+		MOVLW	HIGH	(RX_DataBuffer+_RX_DataBufferLength)	; *
+		SUBWF	FSR2H,w
+		BTFSS	STATUS,Z
+		GOTO	Add_Q02
+		MOVLW	LOW	(RX_DataBuffer+_RX_DataBufferLength)	; *
+		SUBWF	FSR2L,w
+Add_Q02:
+		BTFSS	STATUS,C
+		GOTO	AddByteToRX_Queue02	; FSR<RX_Buffer+_RX_BufferLength
+; select desired position
+		MOVLW	LOW	_RX_DataBufferLength
+		SUBWF	FSR2L,f
+		MOVLW	HIGH	_RX_DataBufferLength
+		SUBWFB	FSR2H,f
+AddByteToRX_Queue02:
+; place data there
+		MOVF	temp,w
+		MOVWF	INDF2
+; increment counter
+		INCF	RX_ByteCounterL,f
+		BTFSC	STATUS,Z
+		INCF	RX_ByteCounterH,f
+#if 0
+; range check - looks like it is not needed
+#endif
+		MOVF	temp,w
+		BCF	STATUS,Z	; ok
+		RETURN
+AddByteToRX_QueueErr:
+#if 1
+	MOVLW	_RX_QueueOverflowError
+	CALL	CriticalError
+#endif
+		MOVF	temp,w
+		BSF	STATUS,Z
+		RETLW	0x00
+
+;--------------------------------------------------------------------
+;#out: W: data
+; out: zero flag is set if error (empty queue)
+GetByteFromRX_Queue:
+; check if have something in the RX queue
+		CALL	RX_QeueStatus
+		BTFSS	STATUS,Z
+		BRA	GetByteFromRX_Queue01
+; error (empty queue)
+GetByteFromRX_Error:
+		MOVLW	0x00
+		BSF	STATUS,Z
+		BRA	GetByteFromRX_QueueRet
+GetByteFromRX_Queue01:
+		MOVF	RX_DataPointerH,w
+		MOVWF	FSR2H
+		MOVF	RX_DataPointerL,w
+		MOVWF	FSR2L
+; check buffer circle
+		MOVLW	HIGH	(RX_DataBuffer+_RX_DataBufferLength)	; *
+		SUBWF	FSR2H,w
+		BTFSS	STATUS,Z
+		BRA	ChkRX01
+		MOVLW	LOW	(RX_DataBuffer+_RX_DataBufferLength)	; *
+		SUBWF	FSR2L,w
+ChkRX01:
+		BTFSS	STATUS,C
+		BRA	GetByteFromRX_Queue02	; FSR<(RX_Buffer+_RX_BufferLength)
+; select desired position
+		MOVLW	LOW	_RX_DataBufferLength
+		SUBWF	FSR2L,f
+		MOVLW	HIGH	_RX_DataBufferLength
+		SUBWFB	FSR2H,f
+GetByteFromRX_Queue02:
+; update Data pointer
+; update pointer
+		INCF	RX_DataPointerL,f
+		BTFSC	STATUS,Z
+		INCF	RX_DataPointerH,f
+		
+		MOVLW	HIGH	(RX_DataBuffer+_RX_DataBufferLength)	; *
+		SUBWF	RX_DataPointerH,w
+		BTFSS	STATUS,Z
+		BRA	ChkRX02
+		MOVLW	LOW	(RX_DataBuffer+_RX_DataBufferLength)	; *
+		SUBWF	RX_DataPointerL,w
+ChkRX02:
+		BTFSS	STATUS,C
+		BRA	GetByteFromRX_Queue03	; RX_DataPointer<
+; set RX_DataPointer to the beginning of the RX buffer
+		MOVLW	HIGH	RX_DataBuffer
+		MOVWF	RX_DataPointerH
+		MOVLW	LOW	RX_DataBuffer
+		MOVWF	RX_DataPointerL
+GetByteFromRX_Queue03:
+; decrement counter
+		DECF	RX_ByteCounterL,f
+		MOVLW	0xFF
+		SUBWF	RX_ByteCounterL,w
+		BTFSC	STATUS,Z
+		DECF	RX_ByteCounterH,f
+#if 0
+; range check - looks like it is not needed
+		MOVLW	0xFF
+		SUBWF	RX_ByteCounterH,w
+		BTFSS	STATUS,Z
+		BRA	GetByteFromRX_Ok
+		MOVLW	0xFF
+		SUBWF	RX_ByteCounterL,w
+		BTFSC	STATUS,Z
+		BRA	GetByteFromRX_Error
+GetByteFromRX_Ok:
+#endif
+; get current char
+		MOVF	INDF2,w
+		BCF	STATUS,Z
+GetByteFromRX_QueueRet:
+		RETURN
+;--------------------------------------------------------------------
+; end of ser_hw02.asm
+
+;--------------------------------------------------------------------
+; Connects source voltage to ADC (resistors) (12VDC)
+ConnectAN0:
+			BSF	RAMportB,_VC
+			GOTO	UpdatePortB
+;--------------------------------------------------------------------
+; Disconnects ADC resistors from source voltage (12VDC)
+DisconnectAN0:
+			BCF	RAMportB,_VC
+			GOTO	UpdatePortB
+
+;--------------------------------------------------------------------
+; set ME charge voltage (+5V DC)
+ME_ChargeOn:
+			BSF	RAMportA,_ME_ChargeEnable
+			GOTO	UpdatePortA
+;--------------------------------------------------------------------
+; turn off ME charge voltage (+5V DC)
+ME_ChargeOff:
+			BCF	RAMportA,_ME_ChargeEnable
+			GOTO	UpdatePortA
+;--------------------------------------------------------------------
+UpdateBlueLED_Init:
+			RCALL	SetUserLED_OnTimeout
+			RCALL	ClearUserLED_ElapsedTime
+			RETURN
+
+;--------------------------------------------------------------------
+UpdateBlueLED:
+			RCALL	IncUserLED_ElapsedTime
+			RCALL	UserLED_TimeoutCheck
+			BTFSC	STATUS,Z
+			GOTO	ToggleBlueLED_T
+			RETURN
+;--------------------------------------------------------------------
+ToggleBlueLED_T:
+			RCALL	ClearUserLED_ElapsedTime
+			BTG	RAMportA,_NotBlueLED
+
+			BTFSC	RAMportA,_NotBlueLED
+			RCALL	SetUserLED_OffTimeout
+			BTFSS	RAMportA,_NotBlueLED
+			CALL	SetUserLED_OnTimeout
+			GOTO	UpdatePortA
+;--------------------------------------------------------------------
+BlueLEDon:
+			BCF	RAMportA,_NotBlueLED
+			GOTO	UpdatePortA
+;--------------------------------------------------------------------
+BlueLEDoff:
+			BSF	RAMportA,_NotBlueLED
+			GOTO	UpdatePortA
+
+;--------------------------------------------------------------------
+;#include		"timeout.asm"
+;--------------------------------------------------------------------
+_UserLED_OffTimeout		EQU	D'1000'		;
+_UserLED_OffTimeoutG		EQU	D'1'
+SetUserLED_OffTimeout:
+			MOVLW	_UserLED_OffTimeoutG
+			MOVWF	USER_LED_TimeoutG
+			MOVLW	HIGH	_UserLED_OffTimeout
+			MOVWF	USER_LED_TimeoutH
+			MOVLW	LOW	_UserLED_OffTimeout
+			MOVWF	USER_LED_TimeoutL
+			RETURN
+;--------------------------------------------------------------------
+_UserLED_OnTimeout		EQU	D'500'		;
+_UserLED_OnTimeoutG		EQU	D'0'
+SetUserLED_OnTimeout:
+			MOVLW	_UserLED_OnTimeoutG
+			MOVWF	USER_LED_TimeoutG
+			MOVLW	HIGH	_UserLED_OnTimeout
+			MOVWF	USER_LED_TimeoutH
+			MOVLW	LOW	_UserLED_OnTimeout
+			MOVWF	USER_LED_TimeoutL
+			RETURN
+;--------------------------------------------------------------------
+; Timing: 7 (including CALL)
+ClearUserLED_ElapsedTime:
+			CLRF	USER_LED_ElapsedTimeG
+			CLRF	USER_LED_ElapsedTimeH
+			CLRF	USER_LED_ElapsedTimeL
+			RETURN
+
+;--------------------------------------------------------------------
+; Timing: 9 commands (incl. CALL)
+IncUserLED_ElapsedTime:
+			INCFSZ	USER_LED_ElapsedTimeL,f
+			GOTO	UserLED_IE0
+			INCFSZ	USER_LED_ElapsedTimeH,f
+			GOTO	IncUserLED_ElapsedTimeRet
+			INCF	USER_LED_ElapsedTimeG,f
+			RETURN
+UserLED_IE0:
+			GOTO	IncUserLED_ElapsedTimeRet
+IncUserLED_ElapsedTimeRet:
+			RETURN
+;--------------------------------------------------------------------
+; Fixed timing: 25 cycles (incl. CALL)
+UserLED_TimeoutCheck:
+; Compare ElapsedTime And specified Time
+; Compare highest bytes
+			MOVF	USER_LED_TimeoutG,w		;
+			SUBWF	USER_LED_ElapsedTimeG,w		; W:=ElapsedTimeG-nn
+			BTFSS	STATUS,C
+			GOTO	UserLED_TE_ExitG		; C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+			BTFSS	STATUS,Z
+			GOTO	UserLED_TE_TimeoutG		; ElapsedTimeH>SpecifiedTimeH
+			NOP
+; Compare higher bytes
+; 18 cycles (incl. CALL)
+;TimeoutCheck:
+			MOVF	USER_LED_TimeoutH,w		;
+			SUBWF	USER_LED_ElapsedTimeH,w		; W:=ElapsedTimeH-nn
+			BTFSS	STATUS,C
+			GOTO	UserLED_TE_Exit01		; C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+			BTFSC	STATUS,Z
+			GOTO	UserLED_CompareL
+			GOTO	UserLED_Timeout01		; ElapsedTimeH>SpecifiedTimeH
+UserLED_Timeout01:
+			BRA	$+_NEXT_CMD_REL
+			GOTO	UserLED_Timeout
+UserLED_TE_TimeoutG:
+			BRA	$+_NEXT_CMD_REL
+UserLED_TE_ExitG:
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			NOP
+UserLED_TE_Exit01:
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			NOP
+			GOTO	UserLED_TE_Exit
+UserLED_CompareL:
+; Compare lower bytes
+			MOVF	USER_LED_TimeoutL,W		;
+			SUBWF	USER_LED_ElapsedTimeL,w		;W:=ElapsedTimeL-nn
+			BTFSS	STATUS,C		;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+			GOTO	UserLED_TE_Exit
+			NOP
+; If ElapsedTime>Timeout Value then we're here
+UserLED_Timeout:
+			NOP
+			ANDLW	0x00
+			RETURN			; Timeout has been reached
+UserLED_TE_Exit:
+			MOVLW	0x01
+			IORLW	0x00		; Timeout hasn't been reached
+			RETURN
+
+;--------------------------------------------------------------------
+; Timing: 7 (including CALL)
+ClearME_LED_ElapsedTime:
+			CLRF	ME_LED_ElapsedTimeG
+			CLRF	ME_LED_ElapsedTimeH
+			CLRF	ME_LED_ElapsedTimeL
+			RETURN
+
+;--------------------------------------------------------------------
+; Timing: 9 commands (incl. CALL)
+IncME_LED_ElapsedTime:
+			INCFSZ	ME_LED_ElapsedTimeL,f
+			GOTO	ME_LED_IE0
+			INCFSZ	ME_LED_ElapsedTimeH,f
+			GOTO	IncME_LED_ElapsedTimeRet
+			INCF	ME_LED_ElapsedTimeG,f
+			RETURN
+ME_LED_IE0:
+			GOTO	IncME_LED_ElapsedTimeRet
+IncME_LED_ElapsedTimeRet:
+			RETURN
+;--------------------------------------------------------------------
+; Fixed timing: 25 cycles (incl. CALL)
+ME_LED_TimeoutCheck:
+; Compare ElapsedTime And specified Time
+; Compare highest bytes
+			MOVF	ME_LED_TimeoutG,w		;
+			SUBWF	ME_LED_ElapsedTimeG,w		; W:=ElapsedTimeG-nn
+			BTFSS	STATUS,C
+			GOTO	ME_LED_TE_ExitG		; C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+			BTFSS	STATUS,Z
+			GOTO	ME_LED_TE_TimeoutG		; ElapsedTimeH>SpecifiedTimeH
+			NOP
+; Compare higher bytes
+; 18 cycles (incl. CALL)
+;TimeoutCheck:
+			MOVF	ME_LED_TimeoutH,w		;
+			SUBWF	ME_LED_ElapsedTimeH,w		; W:=ElapsedTimeH-nn
+			BTFSS	STATUS,C
+			GOTO	ME_LED_TE_Exit01		; C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+			BTFSC	STATUS,Z
+			GOTO	ME_LED_CompareL
+			GOTO	ME_LED_Timeout01		; ElapsedTimeH>SpecifiedTimeH
+ME_LED_Timeout01:
+			BRA	$+_NEXT_CMD_REL
+			GOTO	ME_LED_Timeout
+ME_LED_TE_TimeoutG:
+			BRA	$+_NEXT_CMD_REL
+ME_LED_TE_ExitG:
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			NOP
+ME_LED_TE_Exit01:
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			NOP
+			GOTO	ME_LED_TE_Exit
+ME_LED_CompareL:
+; Compare lower bytes
+			MOVF	ME_LED_TimeoutL,W		;
+			SUBWF	ME_LED_ElapsedTimeL,w		;W:=ElapsedTimeL-nn
+			BTFSS	STATUS,C		;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+			GOTO	ME_LED_TE_Exit
+			NOP
+; If ElapsedTime>Timeout Value then we're here
+ME_LED_Timeout:
+			NOP
+			ANDLW	0x00
+			RETURN			; Timeout has been reached
+ME_LED_TE_Exit:
+			MOVLW	0x01
+			IORLW	0x00		; Timeout hasn't been reached
+			RETURN
+
+;--------------------------------------------------------------------
+; Timing: 7 (including CALL)
+ClearElapsedTime:
+			CLRF	ElapsedTimeG
+			CLRF	ElapsedTimeH
+			CLRF	ElapsedTimeL
+			RETURN
+
+;--------------------------------------------------------------------
+; Timing: 9 commands (incl. CALL)
+IncElapsedTime:
+			INCFSZ	ElapsedTimeL,f
+			BRA	IE0
+			INCFSZ	ElapsedTimeH,f
+			BRA	IncElapsedTimeRet
+			INCF	ElapsedTimeG,f
+			RETURN
+IE0:
+			BRA	IncElapsedTimeRet
+IncElapsedTimeRet:
+			RETURN
+;--------------------------------------------------------------------
+; Fixed timing: 25 cycles (incl. CALL)
+TimeoutCheck:
+; Compare ElapsedTime And specified Time
+; Compare highest bytes
+			MOVF	TimeoutG,w		;
+			SUBWF	ElapsedTimeG,w		; W:=ElapsedTimeG-nn
+			BTFSS	STATUS,C
+			BRA	TE_ExitG		; C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+			BTFSS	STATUS,Z
+			BRA	TE_TimeoutG		; ElapsedTimeH>SpecifiedTimeH
+			NOP
+; Compare higher bytes
+; 18 cycles (incl. CALL)
+;TimeoutCheck:
+			MOVF	TimeoutH,w		;
+			SUBWF	ElapsedTimeH,w		; W:=ElapsedTimeH-nn
+			BTFSS	STATUS,C
+			BRA	TE_Exit01		; C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+			BTFSC	STATUS,Z
+			BRA	CompareL
+			BRA	Timeout01		; ElapsedTimeH>SpecifiedTimeH
+Timeout01:
+			BRA	$+_NEXT_CMD_REL
+			BRA	Timeout
+TE_TimeoutG:
+			BRA	$+_NEXT_CMD_REL
+TE_ExitG:
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			NOP
+TE_Exit01:
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			NOP
+			BRA	TE_Exit
+CompareL:
+; Compare lower bytes
+			MOVF	TimeoutL,W		;
+			SUBWF	ElapsedTimeL,w		;W:=ElapsedTimeL-nn
+			BTFSS	STATUS,C		;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+			BRA	TE_Exit
+			NOP
+; If ElapsedTime>Timeout Value then we're here
+Timeout:
+			NOP
+			ANDLW	0x00
+			RETURN			; Timeout has been reached
+TE_Exit:
+			MOVLW	0x01
+			IORLW	0x00		; Timeout hasn't been reached
+			RETURN
+;--------------------------------------------------------------------
+_ME_WaitDataTimeout		EQU	D'20000'		;
+_ME_WaitDataTimeoutG		EQU	D'0'
+ME_SetWaitDataTimeout:
+			MOVLW	_ME_WaitDataTimeoutG
+			MOVWF	ME_TimeoutG
+			MOVLW	HIGH	_ME_WaitDataTimeout
+			MOVWF	ME_TimeoutH
+			MOVLW	LOW	_ME_WaitDataTimeout
+			MOVWF	ME_TimeoutL
+			RETURN
+
+;--------------------------------------------------------------------
+_ME_RingLED_Timeout		EQU	D'12000'		;
+_ME_RingLEDTimeoutG		EQU	D'0'
+ME_RingLED_Timeout:
+			MOVLW	_ME_RingLEDTimeoutG
+			MOVWF	ME_TimeoutG
+			MOVLW	HIGH	_ME_RingLED_Timeout
+			MOVWF	ME_TimeoutH
+			MOVLW	LOW	_ME_RingLED_Timeout
+			MOVWF	ME_TimeoutL
+			RETURN
+
+;--------------------------------------------------------------------
+_ME_WaitRingTimeout		EQU	D'0000'		;
+_ME_WaitRingTimeoutG		EQU	D'3'
+ME_WaitRingTimeout:
+			MOVLW	_ME_WaitRingTimeoutG
+			MOVWF	ME_TimeoutG
+			MOVLW	HIGH	_ME_WaitRingTimeout
+			MOVWF	ME_TimeoutH
+			MOVLW	LOW	_ME_WaitRingTimeout
+			MOVWF	ME_TimeoutL
+			RETURN
+
+; end of timeout.asm
+
+;--------------------------------------------------------------------
+; Timing: 7 (including CALL)
+ME_ClearElapsedTime:
+			CLRF	ME_ElapsedTimeG
+			CLRF	ME_ElapsedTimeH
+			CLRF	ME_ElapsedTimeL
+			RETURN
+
+;--------------------------------------------------------------------
+; Timing: 9 commands (incl. CALL)
+ME_IncElapsedTime:
+			INCFSZ	ME_ElapsedTimeL,f
+			BRA	ME_IE0
+			INCFSZ	ME_ElapsedTimeH,f
+			BRA	ME_IncElapsedTimeRet
+			INCF	ME_ElapsedTimeG,f
+			RETURN
+ME_IE0:
+			BRA	ME_IncElapsedTimeRet
+ME_IncElapsedTimeRet:
+			RETURN
+;--------------------------------------------------------------------
+; Fixed timing: 25 cycles (incl. CALL)
+ME_TimeoutCheck:
+; Compare ElapsedTime And specified Time
+; Compare highest bytes
+			MOVF	ME_TimeoutG,w		;
+			SUBWF	ME_ElapsedTimeG,w		; W:=ElapsedTimeG-nn
+			BTFSS	STATUS,C
+			BRA	ME_TE_ExitG		; C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+			BTFSS	STATUS,Z
+			BRA	ME_TE_TimeoutG		; ElapsedTimeH>SpecifiedTimeH
+			NOP
+; Compare higher bytes
+; 18 cycles (incl. CALL)
+;TimeoutCheck:
+			MOVF	ME_TimeoutH,w		;
+			SUBWF	ME_ElapsedTimeH,w		; W:=ElapsedTimeH-nn
+			BTFSS	STATUS,C
+			BRA	ME_TE_Exit01		; C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+			BTFSC	STATUS,Z
+			BRA	ME_CompareL
+			BRA	ME_Timeout01		; ElapsedTimeH>SpecifiedTimeH
+ME_Timeout01:
+			BRA	$+_NEXT_CMD_REL
+			BRA	ME_Timeout
+ME_TE_TimeoutG:
+			BRA	$+_NEXT_CMD_REL
+ME_TE_ExitG:
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			NOP
+ME_TE_Exit01:
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			NOP
+			BRA	ME_TE_Exit
+ME_CompareL:
+; Compare lower bytes
+			MOVF	ME_TimeoutL,W		;
+			SUBWF	ME_ElapsedTimeL,w		;W:=ElapsedTimeL-nn
+			BTFSS	STATUS,C		;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+			BRA	ME_TE_Exit
+			NOP
+; If ME_ElapsedTime>ME_Timeout Value then we're here
+ME_Timeout:
+			NOP
+			ANDLW	0x00
+			RETURN			; Timeout has been reached
+ME_TE_Exit:
+			MOVLW	0x01
+			IORLW	0x00		; Timeout hasn't been reached
+			RETURN
+
+;--------------------------------------------------------------------
+; Check if it is powerup or 'warm' reset condition
+; Flash the LED accordingly:
+; cold: (..), warm: (-...)
+CheckStartupType:
+			MOVLW	HIGH	_RAM_Checksum
+			SUBWF	RAM_ChecksumH,w
+			BTFSS	STATUS,Z
+			GOTO	CheckStartupTypeCold
+			MOVLW	LOW	_RAM_Checksum
+			SUBWF	RAM_ChecksumL,w
+			BTFSS	STATUS,Z
+			GOTO	CheckStartupTypeCold
+; RAM checksum OK - it it warm reset (WDT or BOR etc).
+			BRA	StartupErrorFlashLED
+; incorrect checksum - update it
+CheckStartupTypeCold:
+			MOVLW	HIGH	_RAM_Checksum
+			MOVWF	RAM_ChecksumH
+			MOVLW	LOW	_RAM_Checksum
+			MOVWF	RAM_ChecksumL
+			BRA	StartupOkFlashLED
+
+;--------------------------------------------------------------------
+UpdatePortA:
+			MOVWF	RAMportAtemp
+			MOVF	RAMportA,w
+			MOVWF	PORTA
+			MOVF	RAMportAtemp,w
+			RETURN
+;--------------------------------------------------------------------
+UpdatePortB:
+			MOVWF	RAMportBtemp
+			MOVF	RAMportB,w
+			MOVWF	PORTB
+			MOVF	RAMportBtemp,w
+			RETURN
+;--------------------------------------------------------------------
+UpdatePortC:
+			MOVWF	RAMportCtemp
+			MOVF	RAMportC,w
+			MOVWF	PORTC
+			MOVF	RAMportCtemp,w
+			RETURN
+
+;--------------------------------------------------------------------
+IntHandle:
+			CLRF	INTCON
+			RETFIE
+
+;--------------------------------------------------------------------
+StartupOkFlashLED:
+			RCALL	ShortFlash
+			RCALL	ShortFlash
+			RETURN
+;--------------------------------------------------------------------
+StartupErrorFlashLED:
+			RCALL	LongFlash
+			RCALL	ShortFlash
+			RCALL	ShortFlash
+			RCALL	ShortFlash
+			RETURN
+
+;--------------------------------------------------------------------
+ShortFlash:
+			RCALL	BlueLEDoff
+			RCALL	Delay200ms
+			RCALL	Delay200ms
+			RCALL	Delay200ms
+			RCALL	BlueLEDon
+			RCALL	Delay200ms
+			RCALL	BlueLEDoff
+			RCALL	Delay200ms
+			RETURN
+;--------------------------------------------------------------------
+LongFlash:
+			RCALL	BlueLEDon
+			RCALL	Delay200ms
+			RCALL	Delay200ms
+			RCALL	Delay200ms
+			RCALL	Delay200ms
+			RCALL	BlueLEDoff
+			RCALL	Delay200ms
+			RETURN
+
+;--------------------------------------------------------------------
+Delay200ms:
+			MOVLW	D'40'
+			MOVWF	DelayValueH
+			GOTO	PowerupDelayLoop
+;--------------------------------------------------------------------
+; Delay 1 sec
+PowerupDelay:
+			MOVLW	D'200'
+			MOVWF	DelayValueH
+PowerupDelayLoop:
+			CALL	Delay5ms
+			DECFSZ	DelayValueH,f
+			BRA	PowerupDelayLoop
+			RETURN
+;--------------------------------------------------------------------
+Delay5ms:
+#if CLOCK==D'7372800'
+; 9216 commands
+			MOVLW	D'230'
+			MOVWF	DelayValueL
+			CLRWDT
+Delay5msLoop:
+			NOP
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			DECFSZ	DelayValueL,f
+			BRA	Delay5msLoop		; *40
+
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			BRA	$+_NEXT_CMD_REL
+			NOP
+#else
+	ERROR
+#endif
+			RETURN
+
+;--------------------------------------------------------------------
+CriticalError:
+			MOVWF	ErrorCode
+; log error to terminal
+			MOVLW	CR
+			CALL	T_SendChar
+			MOVLW	LF
+			CALL	T_SendChar
+			MOVLW	'E'
+			CALL	T_SendChar
+			MOVLW	'r'
+			CALL	T_SendChar
+			MOVLW	'r'
+			CALL	T_SendChar
+			MOVLW	'o'
+			CALL	T_SendChar
+			MOVLW	'r'
+			CALL	T_SendChar
+			MOVLW	':'
+			CALL	T_SendChar
+			MOVF	ErrorCode,w
+			CALL	DisplayHexValue
+			MOVLW	CR
+			CALL	T_SendChar
+			MOVLW	LF
+			CALL	T_SendChar
+			RETURN
+
+;--------------------------------------------------------------------
+;----------------- Display Hexadecimal Value (Byte) -----------------
+DisplayHexValue:
+			MOVWF	HexValue
+			SWAPF	HexValue,w
+; process higher 4 bits
+			RCALL	DisplayHex01
+; Process lower 4 Bits
+			MOVF	HexValue,w
+			RCALL	DisplayHex01
+			MOVF	HexValue,w
+			RETURN
+
+;--------------------------------------------------------------------
+DisplayHex01:
+			ANDLW	0Fh
+			SUBLW	.10-1
+			BTFSC	STATUS,C
+			BRA	NumberL
+; Letter (A..F)
+			XORLW	0FFh
+			ADDLW	'A'
+			BRA	NumberL1
+NumberL:
+			ADDLW	0F6h	; =-10
+			XORLW	0FFh
+			ADDLW	'0'
+NumberL1:
+			BRA	T_SendChar
+
+;--------------------------------------------------------------------
+PowerOnInit:
+; initialize PORTA
+				MOVLW	(1<<_NotBlueLED)
+				MOVWF	LATA
+; select AN0 as analogue input
+; CHS2=0, CHS1=0, CHS0=0
+; Fosc/8
+; ADCS2=0,ADCS1=0,ADCS0=1
+; Enable ADC
+; ADON=1
+				MOVLW	(1<<ADON)|(1<<ADCS0)
+				MOVWF	ADCON0
+; right justified result
+; ADFM=1
+; AN0, AN1 - analogue inputs, AN3=Vref+, AN2=Vref-
+; PCFG3=1,PCFG2=1,PCFG1=0,PCFG0=1
+				MOVLW	(1<<ADFM)|(1<<PCFG3)|(1<<PCFG2)|(1<<PCFG0)
+				MOVWF	ADCON1
+				MOVLW	_Init_A
+				MOVWF	TRISA
+; initialize PORTB
+				MOVLW	_Init_B
+				MOVWF	TRISB
+; initialize PORTC
+				MOVLW	_Init_C
+				MOVWF	TRISC
+
+				RETURN
+
+#if 0
+;--------------------------------------------------------------------
+; Program memory write routine
+			MOVLW D'64 ; number of bytes in erase block
+			MOVWF COUNTER
+			MOVLW BUFFER_ADDR_HIGH ; point to buffer
+			MOVWF FSR0H
+			MOVLW BUFFER_ADDR_LOW
+			MOVWF FSR0L
+			MOVLW CODE_ADDR_UPPER ; Load TBLPTR with the base
+			MOVWF TBLPTRU ; address of the memory block
+			MOVLW CODE_ADDR_HIGH
+			MOVWF TBLPTRH
+			MOVLW CODE_ADDR_LOW
+			MOVWF TBLPTRL
+READ_BLOCK:
+			TBLRD*+ ; read into TABLAT, and inc
+			MOVF TABLAT, W ; get data
+			MOVWF POSTINC0 ; store data
+			DECFSZ COUNTER ; done?
+			BRA READ_BLOCK ; repeat
+			MODIFY_WORD
+			MOVLW DATA_ADDR_HIGH ; point to buffer
+			MOVWF FSR0H
+			MOVLW DATA_ADDR_LOW
+			MOVWF FSR0L
+			MOVLW NEW_DATA_LOW ; update buffer word
+			MOVWF POSTINC0
+			MOVLW NEW_DATA_HIGH
+			MOVWF INDF0
+ERASE_BLOCK:
+			MOVLW CODE_ADDR_UPPER ; load TBLPTR with the base
+			MOVWF TBLPTRU ; address of the memory block
+			MOVLW CODE_ADDR_HIGH
+			MOVWF TBLPTRH
+			MOVLW CODE_ADDR_LOW
+			MOVWF TBLPTRL
+			BSF EECON1,EEPGD ; point to FLASH program memory
+			BCF EECON1,CFGS ; access FLASH program memory
+			BSF EECON1,WREN ; enable write to memory
+			BSF EECON1,FREE ; enable Row Erase operation
+			BCF INTCON,GIE ; disable interrupts
+			MOVLW 55h
+			MOVWF EECON2 ; write 55h
+			MOVLW AAh
+			MOVWF EECON2 ; write AAh
+			BSF EECON1,WR ; start erase (CPU stall)
+			BSF INTCON,GIE ; re-enable interrupts
+			TBLRD*- ; dummy read decrement
+WRITE_BUFFER_BACK:
+			MOVLW 8 ; number of write buffer groups of 8 bytes
+			MOVWF COUNTER_HI
+			MOVLW BUFFER_ADDR_HIGH ; point to buffer
+			MOVWF FSR0H
+			MOVLW BUFFER_ADDR_LOW
+			MOVWF FSR0L
+PROGRAM_LOOP:
+			MOVLW 8 ; number of bytes in holding register
+			MOVWF COUNTER
+WRITE_WORD_TO_HREGS:
+			MOVF POSTINC0, W ; get low byte of buffer data
+			MOVWF TABLAT ; present data to table latch
+			TBLWT+* ; write data, perform a short write
+			; to internal TBLWT holding register.
+			DECFSZ COUNTER ; loop until buffers are full
+			BRA WRITE_WORD_TO_HREGS
+PROGRAM_MEMORY
+			BSF EECON1,EEPGD ; point to FLASH program memory
+			BCF EECON1,CFGS ; access FLASH program memory
+			BSF EECON1,WREN ; enable write to memory
+			BCF INTCON,GIE ; disable interrupts
+			MOVLW 55h
+			MOVWF EECON2 ; write 55h
+			MOVLW AAh
+			MOVWF EECON2 ; write AAh
+			BSF EECON1,WR ; start program (CPU stall)
+			BSF INTCON,GIE ; re-enable interrupts
+			DECFSZ COUNTER_HI ; loop until done
+			BRA PROGRAM_LOOP
+			BCF EECON1,WREN ; disable write to memory
+#endif
+;--------------------------------------------------------------------
+
+;--------------------------------------------------------------------
+; puts (adds) command to TX queue buffer
+; in: W: Command number (in the following table)
+; out: zero flag is set if error
+SendCommandToME:
+			MOVWF	CommandNumber
+; check command number range
+			MOVLW	_MaxCommandNumber
+			SUBWF	CommandNumber,w
+			BTFSC	STATUS,C
+			GOTO	SendCommandToME_Err	; CommandNumber>=
+
+			MOVLW	HIGH	ME_CMD_Table
+			MOVWF	TBLPTRH
+			MOVLW	LOW	ME_CMD_Table
+			MOVWF	TBLPTRL
+; *2 (ME_CMD_TableSize)
+			MOVF	CommandNumber,w
+			ADDWF	TBLPTRL,f
+			BTFSC	STATUS,C
+			INCF	TBLPTRH,f
+			MOVF	CommandNumber,w
+			ADDWF	TBLPTRL,f
+			BTFSC	STATUS,C
+			INCF	TBLPTRH,f
+
+			TBLRD	*+		; get low byte of address from program memory
+			MOVF	TABLAT,w
+			MOVWF	StringAddressL
+			TBLRD	*+		; get low byte of address from program memory
+			MOVF	TABLAT,w
+			MOVWF	StringAddressH
+; set pointer to desired data
+			MOVF	StringAddressH,w
+			MOVWF	TBLPTRH
+			MOVF	StringAddressL,w
+			MOVWF	TBLPTRL
+; test - get table data
+nxt:
+			TBLRD	*+		; get low byte of address from program memory
+			MOVF	TABLAT,w
+			BTFSC	STATUS,Z
+			BRA	SendCommandToME_End
+; process current char
+			RCALL	AddByteToTX_Queue
+			BTFSC	STATUS,Z
+			BRA	SendCommandToME_Err
+			BRA	nxt
+SendCommandToME_End:
+; Result is OK
+			BCF	STATUS,Z
+			RETLW	0x01
+SendCommandToME_RetErr:
+			BSF	STATUS,Z
+			RETLW	0x00
+SendCommandToME_Err:
+			MOVLW	_SendError01
+			RCALL	CriticalError
+			BRA	SendCommandToME_RetErr
+
+;--------------------------------------------------------------------
+ME_CMD_Table:
+			DW	ME_Cmd000
+			DW	ME_Cmd001
+			DW	ME_Cmd002
+			DW	ME_Cmd003
+			DW	ME_Cmd004
+			DW	ME_Cmd005
+			DW	ME_Cmd006
+			DW	ME_Cmd007
+			DW	ME_Cmd008
+			DW	ME_Cmd009
+			DW	ME_Cmd010
+			DW	ME_Cmd011
+			DW	ME_Cmd012
+			DW	ME_Cmd013
+			DW	ME_Cmd014
+			DW	ME_Cmd015
+			DW	ME_Cmd016
+			DW	ME_Cmd017
+			DW	ME_Cmd018
+			DW	ME_Cmd019
+			DW	ME_Cmd020
+			DW	ME_Cmd021
+			DW	ME_Cmd022
+			DW	ME_Cmd023
+			DW	ME_Cmd024
+			DW	ME_Cmd025
+_MaxCommandNumber	EQU	D'26'
+;--------------------------------------------------------------------
+; Program memory table data routines
+; AT command (the same as cmd #001)
+ME_Cmd000:
+			DB	'A','T'
+			DB	CR,0x00
+;--------------------------------------------------------------------
+; AT command
+ME_Cmd001:
+			DB	'A','T'
+			DB	CR,0x00
+;--------------------------------------------------------------------
+; Activate command echo
+ME_Cmd002:
+			DB	'A','T'
+			DB	'E','1'
+			DB	CR,0x00
+;--------------------------------------------------------------------
+; Display acknowledgements
+; ATQ0
+ME_Cmd003:
+			DB	'A','T'
+			DB	'Q','0'
+			DB	CR,0x00
+;--------------------------------------------------------------------
+; Output acknowledgements as text
+; ATV1
+ME_Cmd004:
+			DB	'A','T'
+			DB	'V','1'
+			DB	CR,0x00
+;--------------------------------------------------------------------
+; Issue manufacturer ID code (Test)
+; AT+CGMI=?
+ME_Cmd005:
+			DB	'A','T'
+			DB	'+','C'
+			DB	'G','M'
+			DB	'I','='
+			DB	'?',CR
+			DB	0x00,0x00
+;--------------------------------------------------------------------
+; Issue manufacturer ID code
+; AT+CGMI
+ME_Cmd006:
+			DB	'A','T'
+			DB	'+','C'
+			DB	'G','M'
+			DB	'I',CR
+			DB	0x00,0x00
+;--------------------------------------------------------------------
+; Issue model ID code (Test)
+; AT+CGMM=?
+ME_Cmd007:
+			DB	'A','T'
+			DB	'+','C'
+			DB	'G','M'
+			DB	'M','='
+			DB	'?',CR
+			DB	0x00,0x00
+
+;--------------------------------------------------------------------
+; Issue model ID code
+; AT+CGMM
+ME_Cmd008:
+			DB	'A','T'
+			DB	'+','C'
+			DB	'G','M'
+			DB	'M',CR
+			DB	0x00,0x00
+
+;--------------------------------------------------------------------
+; Query the telephone status
+; AT+CPAS
+ME_Cmd009:
+			DB	'A','T'
+			DB	'+','C'
+			DB	'P','A'
+			DB	'S',CR
+			DB	0x00,0x00
+;--------------------------------------------------------------------
+; Enter PIN and query lock (Test command)
+; AT+CPIN=?
+ME_Cmd010:
+			DB	'A','T'
+			DB	'+','C'
+			DB	'P','I'
+			DB	'N','='
+			DB	'?',CR
+			DB	0x00,0x00
+;--------------------------------------------------------------------
+; Enter PIN and query lock
+; AT+CPIN=
+ME_Cmd011:
+			DB	'A','T'
+			DB	'+','C'
+			DB	'P','I'
+			DB	'N','='
+			DB	CR,0x00
+;--------------------------------------------------------------------
+; Battery charge
+; AT+CBC<CR>
+ME_Cmd012:
+			DB	'A','T'
+			DB	'+','C'
+			DB	'B','C'
+			DB	CR,0x00
+;--------------------------------------------------------------------
+; Set the volume (parameter needed)
+; W:AT^SNFV=<vol><CR>	(0..4)
+; R:<CR><LF>OK<CR><LF>
+ME_Cmd013:
+			DB	'A','T'
+			DB	'^','S'
+			DB	'N','F'
+			DB	'V','='
+			DB	0x00,0x00
+;--------------------------------------------------------------------
+; Dial the dialing string with voice utility (Parameter needed)
+; W:ATDT<number>;<CR>
+; R:<CR><LF>OK<CR><LF>
+ME_Cmd014:
+			DB	'A','T'
+			DB	'D','T'
+			DB	0x00,0x00
+;--------------------------------------------------------------------
+; Terminate call (Test command)
+; W:AT+CHUP=?<CR>	(Test command)
+; R:<CR><LF>OK<CR><LF>
+ME_Cmd015:
+			DB	'A','T'
+			DB	'+','C'
+			DB	'H','U'
+			DB	'P','='
+			DB	'?',CR
+			DB	0x00,0x00
+;--------------------------------------------------------------------
+; Terminate call
+; W:AT+CHUP<CR>
+; R:<CR><LF>OK<CR><LF>
+ME_Cmd016:
+			DB	'A','T'
+			DB	'+','C'
+			DB	'H','U'
+			DB	'P',CR
+			DB	0x00,0x00
+
+;--------------------------------------------------------------------
+; Display telephone number of calling party
+; W:AT+CLIP=1<CR>
+; 
+ME_Cmd017:
+			DB	'A','T'
+			DB	'+','C'
+			DB	'L','I'
+			DB	'P','='
+			DB	'1',CR
+			DB	0x00,0X00
+
+;--------------------------------------------------------------------
+; Output the serial number (IMEI)
+; W:AT+CGSN<CR>
+; 
+ME_Cmd018:
+			DB	'A','T'
+			DB	'+','C'
+			DB	'G','S'
+			DB	'N',CR
+			DB	0x00,0X00
+
+;--------------------------------------------------------------------
+; Network registration (Test command)
+; AT+CREG=?<CR>
+ME_Cmd019:
+			DB	'A','T'
+			DB	'+','C'
+			DB	'R','E'
+			DB	'G','='
+			DB	'?',CR
+			DB	0x00,0X00
+
+;--------------------------------------------------------------------
+; Network registration (Read command)
+; AT+CREG?<CR>
+ME_Cmd020:
+			DB	'A','T'
+			DB	'+','C'
+			DB	'R','E'
+			DB	'G','?'
+			DB	CR,0x00
+;--------------------------------------------------------------------
+; Network registration (Write command) - parameter required
+; AT+CREG=<n>
+ME_Cmd021:
+			DB	'A','T'
+			DB	'+','C'
+			DB	'R','E'
+			DB	'G','='
+			DB	0x00,0x00
+;--------------------------------------------------------------------
+; Do not display telephone number of calling party
+; W:AT+CLIP=0<CR>
+; 
+ME_Cmd022:
+			DB	'A','T'
+			DB	'+','C'
+			DB	'L','I'
+			DB	'P','='
+			DB	'0',CR
+			DB	0x00,0X00
+;--------------------------------------------------------------------
+; Send an SMS command (Test command)
+; Response OK
+; W:AT+CMGC=?<CR>
+; 
+ME_Cmd023:
+			DB	'A','T'
+			DB	'+','C'
+			DB	'M','G'
+			DB	'C','='
+			DB	'?',CR
+			DB	0x00,0X00
+;--------------------------------------------------------------------
+; Send an SMS command (Write command) - parameter needed
+; If PDU mode (+CMGF=0)
+; AT+CMGS=<length><CR>
+; PDU is given:
+; <ctrl-Z/ESC>
+; 
+; 
+ME_Cmd024:
+			DB	'A','T'
+			DB	'+','C'
+			DB	'M','G'
+			DB	'S','='
+			DB	0x00,0X00
+;--------------------------------------------------------------------
+; List SMS
+; Lists ALL SMS
+; AT+CMGL=4<CR>
+ME_Cmd025:
+			DB	'A','T'
+			DB	'+','C'
+			DB	'M','G'
+			DB	'L','='
+			DB	'4',CR
+			DB	0x00,0X00
+;--------------------------------------------------------------------
+ME_AnswerTable:
+_AnswerOK		EQU	0x00
+			DW	AnswerOK
+_AnswerRING		EQU	0x01
+			DW	AnswerRING
+_AnswerSIEMENS		EQU	0x02
+			DW	AnswerSIEMENS
+_AnswerC35i		EQU	0x03
+			DW	AnswerC35i
+_AnswerIncomingCall	EQU	0x04
+			DW	IncomingCall
+_NetworkReg		EQU	0x05
+			DW	NetworkReg
+;--------------------------------------------------------------------
+; length first, then data
+AnswerOK:
+			DB	D'6',CR
+			DB	LF,'O'
+			DB	'K',CR
+			DB	LF
+AnswerRING:
+			DB	D'8',CR
+			DB	LF,'R'
+			DB	'I','N'
+			DB	'G',CR
+			DB	LF,0x00
+AnswerSIEMENS:
+			DB	D'11',CR
+			DB	LF,'S'
+			DB	'I','E'
+			DB	'M','E'
+			DB	'N','S'
+			DB	CR,LF
+AnswerC35i:
+			DB	D'8',CR
+			DB	LF,'C'
+			DB	'3','5'
+			DB	'i',CR
+			DB	LF,0x00
+IncomingCall:
+			DB	D'12',CR
+			DB	LF,'+'
+			DB	'C','P'
+			DB	'A','S'
+			DB	':',' '
+			DB	'3',CR
+			DB	LF,0x00
+NetworkReg:
+			DB	D'28',CR
+			DB	LF,'+'
+			DB	'C','R'
+			DB	'E','G'
+			DB	':',' '
+			DB	'*',','
+			DB	'*','*'
+			DB	'"','*'
+			DB	'*','*'
+			DB	'*','"'
+			DB	',','"'
+			DB	'*','*'
+			DB	'*','*'
+			DB	'"',CR
+			DB	LF,0x00
+;--------------------------------------------------------------------
+
+			END
+

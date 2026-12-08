@@ -1,0 +1,3221 @@
+;-------------------------------------------------------------------
+;- LED Panel Controller
+;- Date: 29-May-1999 Rev B.
+
+
+$MOD51
+
+;-------------------------------------------------------------------
+;- Constants
+
+; LED panel real size
+ScreenSizeX		EQU	30	; 0..29		; other values not supported
+ScreenSizeY		EQU	8	; 0..09
+
+; Virtual screen (bitmap placed in RAM) characteristics
+VirtualScreenSizeX	EQU	256*8		; in pixels
+VirtualScreenSizeY	EQU	ScreenSizeY	; in pixels
+
+RamSize			EQU	256 ; 32768	; Data area to be copied
+VideoRAMbeginAddr	EQU	00000
+VideoRAMsize		EQU	(ScreenSizeX/8+1)*ScreenSizeY	;(in bytes)
+VirtualScreenBeginAddr	EQU	VideoRamBeginAddr+VideoRamSize
+;(in bytes)
+VirtualScreenSize	EQU	(VirtualScreenSizeX/8+1)*VirtualScreenSizeY
+
+Timeout1G		EQU	0
+Timeout1H		EQU	0
+Timeout1L		EQU	200
+
+CR		EQU	0Dh
+LF		EQU	0Ah
+
+;-------------------------------------------------------------------
+;- Memory locations
+TempA			EQU	00h
+RamCounterH		EQU	29h
+RamCounterL		EQU	2ah
+Flag			EQU	28h
+_Silent			EQU	0h	; bit 0
+KeepDPH			EQU	60h
+KeepDPL			EQU	61h
+KeepMsgDPH		EQU	62h
+KeepMsgDPL		EQU	63h
+KeepVideoDPH		EQU	64h
+KeepVideoDPL		EQU	65h
+
+; Point from where the contents of virtual screen is displayed
+RealScreenPosition	EQU	66h
+TimeoutG		EQU	67h
+TimeoutH		EQU	68h
+TimeoutL		EQU	69h
+ElapsedTimeG		EQU	6Ah
+ElapsedTimeH		EQU	6Bh
+ElapsedTimeL		EQU	6Ch
+
+ProgramState		EQU	6Dh
+
+;-------------------------------------------------------------------
+; Hardware decoded external registers
+SelectRowReg	EQU	100000000000B	; output only
+
+LowAddrPort	EQU	0110000000000000b	; output only
+HighAddrPort	EQU	0010000000000000b	; output only
+DataPort	EQU	0100000000000000b	; input only
+
+;select row register
+SelectReg	EQU	1000000000001000b	; out only
+;LED Data registers bank 0 (from left to right)
+RgA0		EQU	1000000000000000b	; out only
+RgA1		EQU	1000000000000001b	; out only
+RgA2		EQU	1000000000000010b	; out only
+RgA3		EQU	1000000000000011b	; out only
+RgB0		EQU	1000000000000100b	; out only
+RgB1		EQU	1000000000000101b	; out only
+RgB2		EQU	1000000000000110b	; out only
+RgB3		EQU	1000000000000111b	; out only
+
+;-------------------------------------------------------------------
+
+		ORG	0000h
+		JMP	Start
+		ORG	0003h
+		RETI
+	        ORG	000Bh
+		RETI
+	        ORG	0013h
+		RETI
+	        ORG	001bh
+		RETI
+		ORG	0023h
+		RETI
+;-------------------------------------------------------------------
+Message1:
+;		DB	1,2,3,4,5,6,7,8,10,11,12,13,14,15,16,17,18,19,20
+;		DB	'0123456789',0
+		DB	4,4,' Here is demo advertisement    ',0
+
+Start:
+	mov	sp, #30h
+	CALL	RAM_Test
+
+
+		MOV	A,#_Init
+		CALL	SetState
+;###################################################################
+Main:
+		CALL 	Branch
+		JMP	Main
+;###################################################################
+
+;-------------------------------------------------------------------
+DoUpdateScreen:
+		MOV	DPTR,#SelectReg		; turn off everything
+		MOV	A,#0fh
+		MOVX	@DPTR,A
+
+DoUpdateScreen1:
+		MOV	R2,#0		; 0..(MaxSizeY-1)
+DoUpdateScreen2:
+		MOV	DPTR,#VideoRAMbeginAddr
+
+		MOV	A,DPL		; select next VideoRAM address
+		ADD	A,R2
+		MOV	DPL,A
+		MOV	A,#0
+		ADDC	A,DPH
+		MOV	DPH,A
+
+		MOV	KeepDPH,DPH
+		MOV	KeepDPL,DPL
+		MOVX	A,@DPTR
+		MOV	DPTR,#RgA0
+		MOVX	@DPTR,A
+;----
+		MOV	DPH,KeepDPH
+		MOV	DPL,KeepDPL
+
+		MOV	A,DPL		; select next VideoRAM address
+		ADD	A,#ScreenSizeY
+		MOV	DPL,A
+		MOV	A,#0
+		ADDC	A,DPH
+		MOV	DPH,A
+
+		MOV	KeepDPH,DPH
+		MOV	KeepDPL,DPL
+		MOVX	A,@DPTR
+		MOV	DPTR,#RgA1
+		MOVX	@DPTR,A
+;----
+		MOV	DPH,KeepDPH
+		MOV	DPL,KeepDPL
+
+		MOV	A,DPL		; select next VideoRAM address
+		ADD	A,#ScreenSizeY
+		MOV	DPL,A
+		MOV	A,#0
+		ADDC	A,DPH
+		MOV	DPH,A
+
+		MOV	KeepDPH,DPH
+		MOV	KeepDPL,DPL
+		MOVX	A,@DPTR
+		MOV	DPTR,#RgA2
+		MOVX	@DPTR,A
+;----
+		MOV	DPH,KeepDPH
+		MOV	DPL,KeepDPL
+
+		MOV	A,DPL		; select next VideoRAM address
+		ADD	A,#ScreenSizeY
+		MOV	DPL,A
+		MOV	A,#0
+		ADDC	A,DPH
+		MOV	DPH,A
+
+		MOV	KeepDPH,DPH
+		MOV	KeepDPL,DPL
+		MOVX	A,@DPTR
+		MOV	DPTR,#RgA3
+		MOVX	@DPTR,A
+
+; sel row 0
+		MOV	DPTR,#SelectReg
+		MOV	A,#00h
+		ADD	A,R2
+		MOVX	@DPTR,A
+
+		INC	R2
+		MOV	A,R2
+		CLR	C
+		SUBB	A,#ScreenSizeY	;+1
+		JC	DoUpdateScreen3
+		JMP	DoUpdateScreenRet
+DoUpdateScreen3:
+
+; prepare registers for second row
+		MOV	DPTR,#VideoRAMbeginAddr
+		MOV	A,DPL		; select next VideoRAM address
+;		ADD	A,#1
+		ADD	A,R2
+		MOV	DPL,A
+		MOV	A,#0
+		ADDC	A,DPH
+		MOV	DPH,A
+;---------
+		MOV	KeepDPH,DPH
+		MOV	KeepDPL,DPL
+		MOVX	A,@DPTR
+		MOV	DPTR,#RgB0
+		MOVX	@DPTR,A
+;----
+		MOV	DPH,KeepDPH
+		MOV	DPL,KeepDPL
+
+		MOV	A,DPL		; select next VideoRAM address
+		ADD	A,#ScreenSizeY
+		MOV	DPL,A
+		MOV	A,#0
+		ADDC	A,DPH
+		MOV	DPH,A
+
+		MOV	KeepDPH,DPH
+		MOV	KeepDPL,DPL
+		MOVX	A,@DPTR
+		MOV	DPTR,#RgB1
+		MOVX	@DPTR,A
+;----
+		MOV	DPH,KeepDPH
+		MOV	DPL,KeepDPL
+
+		MOV	A,DPL		; select next VideoRAM address
+		ADD	A,#ScreenSizeY
+		MOV	DPL,A
+		MOV	A,#0
+		ADDC	A,DPH
+		MOV	DPH,A
+
+		MOV	KeepDPH,DPH
+		MOV	KeepDPL,DPL
+		MOVX	A,@DPTR
+		MOV	DPTR,#RgB2
+		MOVX	@DPTR,A
+;----
+		MOV	DPH,KeepDPH
+		MOV	DPL,KeepDPL
+
+		MOV	A,DPL		; select next VideoRAM address
+		ADD	A,#ScreenSizeY
+		MOV	DPL,A
+		MOV	A,#0
+		ADDC	A,DPH
+		MOV	DPH,A
+
+		MOV	KeepDPH,DPH
+		MOV	KeepDPL,DPL
+		MOVX	A,@DPTR
+		MOV	DPTR,#RgB3
+		MOVX	@DPTR,A
+
+		MOV	DPTR,#SelectReg		; turn off everything
+		MOV	A,#0fh
+		MOVX	@DPTR,A
+
+; sel row 1
+		MOV	DPTR,#SelectReg
+		MOV	A,#10h
+		ADD	A,R2
+		MOVX	@DPTR,A
+
+; finished 2 rows
+		INC	R2
+
+		MOV	A,R2
+		CLR	C
+		SUBB	A,#ScreenSizeY	;+1
+		JNC	DoUpdateScreen3a
+		JMP	DoUpdateScreen2
+DoUpdateScreen3a:
+
+DoUpdateScreenRet:
+		NOP
+		NOP
+		NOP
+		NOP
+		NOP
+		NOP
+		NOP
+		NOP
+		RET
+
+;-------------------------------------------------------------------
+SetMessageBitmap:
+		MOV	R3,#0			; chars count
+		MOV	A,#0
+		MOVC	A,@A+DPTR
+		MOV	TempA,A			; code of char
+		SUBB	A,#00
+		JNZ	SetMessageBitmap00
+		JMP	SetMessageBitmap3	; finished
+SetMessageBitmap00:
+		MOV	KeepMsgDPH,DPH
+		MOV	KeepMsgDPL,DPL
+
+SetMessageBitmap0:
+		MOV	DPTR,#VirtualScreenBeginAddr
+; multiply this value to VirtualScreenSizeY
+		MOV	B,R3
+		MOV	A,#VirtualScreenSizeY
+		MUL	AB
+		ADD	A,DPL
+		MOV	DPL,A
+		MOV	A,B
+		ADDC	A,DPH
+		MOV	DPH,A
+
+		MOV	KeepVideoDPH,DPH
+		MOV	KeepVideoDPL,DPL
+
+		MOV	DPTR,#CharTable
+; multuply by 8
+		MOV	A,TempA		; code of char
+		RL	A
+		RL	A
+		RL	A
+		ANL	A,#07h
+		MOV	B,A
+
+		MOV	A,TempA		; code of char
+		RL	A
+		RL	A
+		RL	A
+		ANL	A,#0F8h
+		ADD	A,DPL
+		MOV	DPL,A
+
+		MOV	A,B
+		ADDC	A,DPH
+		MOV	DPH,A
+
+; now we have bitmap address of required character in char table (8x8)
+; MOV	DPTR,#CharTable
+
+		MOV	R2,#0	
+
+SetMessageBitmap1:
+		MOV	KeepDPH,DPH	; character table address
+		MOV	KeepDPL,DPL
+
+		MOV	A,#0
+		MOVC	A,@A+DPTR	; get character bitmap
+		MOV	R1,A
+
+		MOV	DPH,KeepVideoDPH
+		MOV	DPL,KeepVideoDPL
+
+		MOV	A,DPL
+		ADD	A,R2
+		MOV	DPL,A
+		MOV	A,#0
+		ADDC	A,DPH
+		MOV	DPH,A
+
+		MOV	A,R1
+		MOVX	@DPTR,A
+
+		MOV	DPH,KeepDPH
+		MOV	DPL,KeepDPL
+		INC	DPTR			; inc char bitmap address
+
+		INC	R2
+		MOV	A,R2
+		CLR	C
+		SUBB	A,#8			; byte counter
+		JNC	SetMessageBitmap2
+		JMP	SetMessageBitmap1	; continue w/current char
+
+SetMessageBitmap2:
+; continue 
+		MOV	DPH,KeepMsgDPH
+		MOV	DPL,KeepMsgDPL
+		INC	DPTR
+		MOV	KeepMsgDPH,DPH
+		MOV	KeepMsgDPL,DPL
+
+		MOV	A,#0
+		MOVC	A,@A+DPTR
+		MOV	TempA,A			; code of char
+		SUBB	A,#00		
+		JZ	SetMessageBitmap3	; finished
+		INC	R3			; CharsCount
+		JMP	SetMessageBitmap0
+
+SetMessageBitmap3:
+
+		RET
+
+;-------------------------------------------------------------------
+SetVirtualScreen:
+		MOV	DPTR,#CharTable+'A'*8
+		MOV	R2,#0	
+		MOV	R3,#0	
+
+SetVirtualScreen1:
+		MOV	KeepDPH,DPH
+		MOV	KeepDPL,DPL
+
+		MOV	A,#0
+		MOVC	A,@A+DPTR
+		MOV	R1,A			; source bitmap
+
+		MOV	DPTR,#VirtualScreenBeginAddr
+		MOV	A,DPL
+		ADD	A,R2
+		MOV	DPL,A
+		MOV	A,#0
+		ADDC	A,DPH
+		MOV	DPH,A
+
+		MOV	A,R1
+		MOVX	@DPTR,A
+
+		MOV	DPH,KeepDPH
+		MOV	DPL,KeepDPL
+		INC	DPTR
+
+		INC	R2
+		MOV	A,R2
+		CLR	C
+		SUBB	A,#0
+		JNZ	SetVirtualScreen2aa
+		INC	R3
+SetVirtualScreen2aa:
+		MOV	A,R3
+		CLR	C
+		SUBB	A,#2	;HIGH VirtualScreenSize
+		JZ	SetVirtualScreen2a
+		JC	SetVirtualScreen2b
+		JMP	SetVirtualScreen2
+SetVirtualScreen2a:
+		MOV	A,R2
+		CLR	C
+		SUBB	A,#40	;LOW VirtualScreensize
+		JZ	SetVirtualScreen2
+		JNC	SetVirtualScreen2
+SetVirtualScreen2b:
+		JMP	SetVirtualScreen1
+SetVirtualScreen2:
+	
+		RET
+
+;-------------------------------------------------------------------
+SetRealScreenPosition:
+		MOV	RealScreenPosition,DPL
+		RET
+
+;-------------------------------------------------------------------
+GetRealScreenPosition:
+		MOV	DPL,RealScreenPosition
+		MOV	DPH,#0
+		RET
+
+;-------------------------------------------------------------------
+;- in: RealScreenPosition
+SetScreen:
+; calculate real byte address based on RealScreenPosition
+
+		CALL	GetRealScreenPosition
+		MOV	A,DPL
+		ANL	A,#07h
+		MOV	R3,A		; bits counter
+; divide position by 8
+		CLR	C		;/2
+		MOV	A,DPH
+		RRC	A
+		MOV	DPH,A
+		MOV	A,DPL
+		RRC	A
+		MOV	DPL,A
+		CLR	C		;/4
+		MOV	A,DPH
+		RRC	A
+		MOV	DPH,A
+		MOV	A,DPL
+		RRC	A
+		MOV	DPL,A
+		CLR	C		;/8
+		MOV	A,DPH
+		RRC	A
+		MOV	DPH,A
+		MOV	A,DPL
+		RRC	A
+		MOV	DPL,A
+; multiply this value to VirtualScreenSizeY
+		MOV	B,DPL
+		MOV	A,#VirtualScreenSizeY
+		MUL	AB
+		MOV	DPL,A
+		MOV	DPH,B
+
+; insert range check here (to be completed)
+
+		MOV	A,DPL
+		ADD	A,#LOW VirtualScreenBeginAddr
+		MOV	DPL,A
+		MOV	A,#HIGH VirtualScreenBeginAddr
+		ADD	A,DPH
+		MOV	DPH,A
+; now we have the beginning address of RealScreen location inside Virtual Screen
+;  in DPTR
+		MOV	R2,#0
+		MOV	R5,#0
+
+SetScreen1:
+		MOV	KeepDPH,DPH
+		MOV	KeepDPL,DPL
+
+		MOVX	A,@DPTR
+		MOV	B,A
+
+		MOV	A,DPL		; select next VideoRAM address
+		ADD	A,#VirtualScreenSizeY
+		MOV	DPL,A
+		MOV	A,#0
+		ADDC	A,DPH
+		MOV	DPH,A
+		MOVX	A,@DPTR
+		MOV	R4,A
+
+		MOV	A,R3
+		CLR	C
+		SUBB	A,#0
+		JNZ	SetScreen0a
+		MOV	R1,B
+		JMP	SetScreen1a
+SetScreen0a:
+		MOV	A,R3
+		CLR	C
+		SUBB	A,#1
+		JNZ	SetScreen0b
+
+		MOV	A,R4
+		RRC	A
+		MOV	A,B
+		RRC	A
+		MOV	R1,A
+		JMP	SetScreen1a
+SetScreen0b:
+		MOV	A,R3
+		CLR	C
+		SUBB	A,#2
+		JNZ	SetScreen0c
+
+		MOV	A,R4
+		RRC	A
+		MOV	R4,A
+		MOV	A,B
+		RRC	A
+		MOV	B,A
+;
+		MOV	A,R4
+		RRC	A
+		MOV	A,B
+		RRC	A
+
+		MOV	R1,A
+		JMP	SetScreen1a
+SetScreen0c:
+		MOV	A,R3
+		CLR	C
+		SUBB	A,#3
+		JNZ	SetScreen0d
+
+		MOV	A,R4
+		RRC	A
+		MOV	R4,A
+		MOV	A,B
+		RRC	A
+		MOV	B,A
+;
+		MOV	A,R4
+		RRC	A
+		MOV	R4,A
+		MOV	A,B
+		RRC	A
+		MOV	B,A
+;
+		MOV	A,R4
+		RRC	A
+		MOV	A,B
+		RRC	A
+
+		MOV	R1,A
+		JMP	SetScreen1a
+SetScreen0d:
+		MOV	A,R3
+		CLR	C
+		SUBB	A,#4
+		JNZ	SetScreen0e
+
+		MOV	A,B
+		SWAP	A
+		ANL	A,#00Fh
+		MOV	B,A
+		MOV	A,R4
+		SWAP	A
+		ANL	A,#0F0h
+		ORL	A,B
+		MOV	R1,A
+		JMP	SetScreen1a
+SetScreen0e:
+		MOV	A,R3
+		CLR	C
+		SUBB	A,#5
+		JNZ	SetScreen0f
+
+		MOV	A,B
+		RLC	A
+		MOV	B,A
+		MOV	A,R4
+		RLC	A
+		MOV	R4,A
+;
+		MOV	A,B
+		RLC	A
+		MOV	B,A
+		MOV	A,R4
+		RLC	A
+		MOV	R4,A
+;
+		MOV	A,B
+		RLC	A
+		MOV	B,A
+		MOV	A,R4
+		RLC	A
+
+		MOV	R1,A
+		JMP	SetScreen1a
+SetScreen0f:
+		MOV	A,R3
+		CLR	C
+		SUBB	A,#6
+		JNZ	SetScreen0g
+
+		MOV	A,B
+		RLC	A
+		MOV	B,A
+		MOV	A,R4
+		RLC	A
+		MOV	R4,A
+;
+		MOV	A,B
+		RLC	A
+		MOV	B,A
+		MOV	A,R4
+		RLC	A
+
+		MOV	R1,A
+		JMP	SetScreen1a
+SetScreen0g:
+		MOV	A,R3
+		CLR	C
+		SUBB	A,#7
+		JNZ	SetScreen0h
+
+		MOV	A,B
+		RLC	A
+		MOV	A,R4
+		RLC	A
+		MOV	R1,A
+		JMP	SetScreen1a
+SetScreen0h:
+SetScreen1a:
+; result byte is in R1
+
+
+		MOV	DPTR,#VideoRAMbeginAddr
+		MOV	A,DPL
+		ADD	A,R2
+		MOV	DPL,A
+		MOV	A,#0
+		ADDC	A,DPH
+		MOV	DPH,A
+
+		MOV	A,R1
+		MOVX	@DPTR,A
+
+		MOV	DPH,KeepDPH
+		MOV	DPL,KeepDPL
+		INC	DPTR
+
+		INC	R2		; low byte of counter
+		MOV	A,#0
+		ORL	A,R2
+		JNZ	SetScreen2aa
+		INC	R5		; high byte of counter
+
+SetScreen2aa:
+;		MOV	A,R5
+;		CLR	C
+;		SUBB	A,#HIGH VideoRAMsize
+;		JC	SetScreen2
+;       	JNZ	SetScreen2ab
+		MOV	A,R2
+		CLR	C
+		SUBB	A,#LOW VideoRAMsize
+		JC	SetScreen2ab
+		JMP	SetScreen2
+SetScreen2ab:
+		JMP	SetScreen1
+SetScreen2:
+	
+		RET
+
+;-------------------------------------------------------------------
+SetTimeout1:
+		MOV	TimeoutG,#Timeout1G
+		MOV	TimeoutH,#Timeout1H
+		MOV	TimeoutL,#Timeout1L
+		RET
+
+;-------------------------------------------------------------------
+ClearElapsedTime:
+		MOV	ElapsedTimeL,#0
+		MOV	ElapsedTimeH,#0
+		MOV	ElapsedTimeG,#0
+		RET		
+
+;-------------------------------------------------------------------
+IncElapsedTime:
+		MOV	A,ElapsedTimeL
+		ADD	A,#1
+		MOV	ElapsedTimeL,A
+		JNZ	IncElapsedTimeRet
+		MOV	A,ElapsedTimeH
+		ADD	A,#1
+		MOV	ElapsedTimeH,A
+		JNZ	IncElapsedTimeRet
+		MOV	A,ElapsedTimeG
+		ADD	A,#1
+		MOV	ElapsedTimeG,A
+;		JNZ	IncElapsedTimeRet
+IncElapsedTimeRet:
+		RET		
+
+;-------------------------------------------------------------------
+;--------------------- Timeout Check --------------------------
+TimeoutCheck:
+;Compare ElapsedTime And specified Time
+;Compare highest bytes
+		MOV	A,TimeoutG		;
+		CLR	C
+		SUBB	A,ElapsedTimeG		;W:=ElapsedTimeG-nn
+		JNZ	Cmpr_notz
+;Compare higher bytes
+		MOV	A,TimeoutH		;
+		CLR	C
+		SUBB	A,ElapsedTimeH		;W:=ElapsedTimeH-nn
+		JNZ	Cmpr_notz
+;Compare lower bytes
+		MOV	A,TimeoutL		;
+		CLR	C
+		SUBB	A,ElapsedTimeL		;W:=ElapsedTimeL-nn
+Cmpr_notz:
+						;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+		JNC	TE_Exit
+;If ElapsedTime>Timeout Value then we're here
+Timeout:
+					; Timeout has been reached
+		ANL	A,#0
+		RET
+TE_Exit:
+		MOV	A,#1			; Timeout hasn't been reached
+		ORL	A,#0
+		RET
+
+;-------------------------------------------------------------------
+Setstate:
+		MOV	ProgramState,A
+		RET
+
+;-------------------------------------------------------------------
+Branch:
+	MOV	DPTR,#BranchTable
+	MOV	A,ProgramState
+	CLR	C
+	SUBB	A,#NumberOfStates	;+1
+	JNC	BranchError
+	MOV	A,DPL
+	ADD	A,ProgramState
+	ADD	A,ProgramState
+	ADD	A,ProgramState
+	MOV	DPL,A
+	JNC	Br000	;$+4
+	INC	DPH
+Br000:
+	MOV	A,#0
+	JMP	@A+DPTR		; Jump to table vector
+	RET
+	
+BranchError:
+	JMP	CriticalError
+
+
+BranchTable:
+_Init			EQU	0
+			JMP	Init
+_UpdateScreen		EQU	1
+			JMP	UpdateScreen
+_GoRight		EQU	2
+			JMP	GoRight
+NumberOfStates		EQU	3
+
+Init:
+;		CALL	SetVirtualScreen
+		MOV	DPTR,#Message1
+		CALL	SetMessageBitmap
+		MOV	DPTR,#0
+		CALL	SetRealScreenPosition
+	        CALL	SetScreen
+
+		CALL	ClearElapsedTime
+		CALL	SetTimeout1
+		MOV	A,#_UpdateScreen
+		CALL	SetState
+		RET
+UpdateScreen:
+		CALL	DoUpdateScreen	
+		CALL	IncElapsedTime
+		CALL	TimeoutCheck
+		JNZ	UpdateScreen1
+		CALL	ClearElapsedTime
+		CALL	GetRealScreenPosition
+		INC	DPTR
+		CALL	SetRealScreenPosition
+	        CALL	SetScreen
+UpdateScreen1:
+		RET
+GoRight:
+	
+		RET
+
+;-------------------------------------------------------------------
+CriticalError:
+		MOV	A,#00
+		MOV	P1,A
+		CALL	ErrDly
+		MOV	A,#0FFh
+		MOV	P1,A
+		CALL	ErrDly
+		JMP	CriticalError
+
+;-------------------------------------------------------------------
+ErrDly:
+		MOV	R0,#80h
+ErrDly1:
+		MOV	R1,#00h
+ErrDly2:
+		DJNZ	R1,ErrDly2
+		DJNZ	R0,ErrDly1
+		RET	
+;-------------------------------------------------------------------
+RAM_Test:
+	CALL	TestLEDon
+
+	MOV	DPTR,#0000000000000000b	; 
+	MOV	R1,#01
+RAM_TestW1:
+	MOV	A,R1
+	MOVX	@DPTR,A
+	MOV	R0,A
+	MOVX	A,@DPTR
+	CLR	C
+ 	SUBB	A,R0
+	JNZ	RAM_TestError
+	INC	DPTR
+	INC	R1
+	MOV	A,DPH
+	ANL	A,#80h
+	JZ	RAM_TestW1
+	CALL	TestLEDoff
+; checking RAM
+	MOV	DPTR,#0000000000000000b	; 
+	MOV	R1,#01
+RAM_TestR1:
+	MOV	A,R1
+;	MOVX	@DPTR,A
+;	MOV	R0,A
+	MOVX	A,@DPTR
+	CLR	C
+ 	SUBB	A,R1
+	JNZ	RAM_TestError
+	INC	DPTR
+	INC	R1
+	MOV	A,DPH
+	ANL	A,#80h
+	JZ	RAM_TestR1
+	CALL	TestLEDon
+	RET
+
+RAM_TestError:
+	JMP	CriticalError
+;	RET
+
+;-------------------------------------------------------------------
+TestLEDon:
+	MOV	P1,#00h
+	RET
+
+;-------------------------------------------------------------------
+TestLEDoff:
+	MOV	P1,#01h
+	RET
+
+;-------------------------------------------------------------------
+CharTable:
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	01111110b
+		DB	10000001b
+		DB	10100101b
+		DB	10000001b
+		DB	10111101b
+		DB	10011001b
+		DB	10000001b
+		DB	01111110b
+
+		DB	01111110b
+		DB	11111111b
+		DB	11011011b
+		DB	11111111b
+		DB	11000011b
+		DB	11100111b
+		DB	11111111b
+		DB	01111110b
+
+		DB	01101100b
+		DB	11111110b
+		DB	11111110b
+		DB	11111110b
+		DB	01111100b
+		DB	00111000b
+		DB	00010000b
+		DB	00000000b
+
+		DB	00010000b
+		DB	00111000b
+		DB	01111100b
+		DB	11111110b
+		DB	01111100b
+		DB	00111000b
+		DB	00010000b
+		DB	00000000b
+
+		DB	00111000b
+		DB	01111100b
+		DB	00111000b
+		DB	11111110b
+		DB	11111110b
+		DB	11010110b
+		DB	00010000b
+		DB	00111000b
+
+		DB	00010000b
+		DB	00010000b
+		DB	00111000b
+		DB	01111100b
+		DB	11111110b
+		DB	01111100b
+		DB	00010000b
+		DB	00111000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	00011000b
+		DB	00111100b
+		DB	00111100b
+		DB	00011000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	11111111b
+		DB	11111111b
+		DB	11100111b
+		DB	11000011b
+		DB	11000011b
+		DB	11100111b
+		DB	11111111b
+		DB	11111111b
+
+		DB	00000000b
+		DB	00111100b
+		DB	01100110b
+		DB	01000010b
+		DB	01000010b
+		DB	01100110b
+		DB	00111100b
+		DB	00000000b
+
+		DB	11111111b
+		DB	11000011b
+		DB	10011001b
+		DB	10111101b
+		DB	10111101b
+		DB	10011001b
+		DB	11000011b
+		DB	11111111b
+
+		DB	00001111b
+		DB	00000111b
+		DB	00001111b
+		DB	01111101b
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	01111000b
+
+		DB	00111100b
+		DB	01100110b
+		DB	01100110b
+		DB	01100110b
+		DB	00111100b
+		DB	00011000b
+		DB	01111110b
+		DB	00011000b
+
+		DB	00111111b
+		DB	00110011b
+		DB	00111111b
+		DB	00110000b
+		DB	00110000b
+		DB	01110000b
+		DB	11110000b
+		DB	11100000b
+
+		DB	01111111b
+		DB	01100011b
+		DB	01111111b
+		DB	01100011b
+		DB	01100011b
+		DB	01100111b
+		DB	11100110b
+		DB	11000000b
+
+		DB	00011000b
+		DB	11011011b
+		DB	00111100b
+		DB	11100111b
+		DB	11100111b
+		DB	00111100b
+		DB	11011011b
+		DB	00011000b
+
+		DB	10000000b
+		DB	11100000b
+		DB	11111000b
+		DB	11111110b
+		DB	11111000b
+		DB	11100000b
+		DB	10000000b
+		DB	00000000b
+
+		DB	00000010b
+		DB	00001110b
+		DB	00111110b
+		DB	11111110b
+		DB	00111110b
+		DB	00001110b
+		DB	00000010b
+		DB	00000000b
+
+		DB	00011000b
+		DB	00111100b
+		DB	01111110b
+		DB	00011000b
+		DB	00011000b
+		DB	01111110b
+		DB	00111100b
+		DB	00011000b
+
+		DB	01100110b
+		DB	01100110b
+		DB	01100110b
+		DB	01100110b
+		DB	01100110b
+		DB	00000000b
+		DB	01100110b
+		DB	00000000b
+
+		DB	01111111b
+		DB	11011011b
+		DB	11011011b
+		DB	01111011b
+		DB	00011011b
+		DB	00011011b
+		DB	00011011b
+		DB	00000000b
+
+		DB	00111110b
+		DB	01100011b
+		DB	00111000b
+		DB	01101100b
+		DB	01101100b
+		DB	00111000b
+		DB	11001100b
+		DB	01111000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	01111110b
+		DB	01111110b
+		DB	01111110b
+		DB	00000000b
+
+		DB	00011000b
+		DB	00111100b
+		DB	01111110b
+		DB	00011000b
+		DB	01111110b
+		DB	00111100b
+		DB	00011000b
+		DB	11111111b
+
+		DB	00011000b
+		DB	00111100b
+		DB	01111110b
+		DB	00011000b
+		DB	00011000b
+		DB	00011000b
+		DB	00011001b
+		DB	00000000b
+
+		DB	00011000b
+		DB	00011000b
+		DB	00011000b
+		DB	00011000b
+		DB	01111110b
+		DB	00111100b
+		DB	00011000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00011000b
+		DB	00001100b
+		DB	11111110b
+		DB	00001100b
+		DB	00011000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00110000b
+		DB	01100000b
+		DB	11111110b
+		DB	01100000b
+		DB	00110000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11000000b
+		DB	11000000b
+		DB	11000000b
+		DB	11111110b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00100100b
+		DB	01100110b
+		DB	11111111b
+		DB	01100110b
+		DB	00100100b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00011000b
+		DB	00111100b
+		DB	01111110b
+		DB	11111111b
+		DB	11111111b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	11111111b
+		DB	11111111b
+		DB	01111110b
+		DB	00111100b
+		DB	00011000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00110000b
+		DB	01111000b
+		DB	01111000b
+		DB	00110000b
+		DB	00110000b
+		DB	00000000b
+		DB	00110000b
+		DB	00000000b
+
+		DB	01101100b
+		DB	01101100b
+		DB	01101100b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	01101100b
+		DB	01101100b
+		DB	11111110b
+		DB	01101100b
+		DB	11111110b
+		DB	01101100b
+		DB	01101100b
+		DB	00000000b
+
+		DB	00110000b
+		DB	01111100b
+		DB	11000000b
+		DB	01111000b
+		DB	00001100b
+		DB	11111000b
+		DB	00110000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	11000110b
+		DB	11001100b
+		DB	00011000b
+		DB	00110000b
+		DB	01100110b
+		DB	11000110b
+		DB	00000000b
+
+		DB	00111000b
+		DB	01101100b
+		DB	00111000b
+		DB	01110110b
+		DB	11011100b
+		DB	11001100b
+		DB	01110110b
+		DB	00000000b
+
+		DB	01100000b
+		DB	01100000b
+		DB	11000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00011000b
+		DB	00110000b
+		DB	01100000b
+		DB	01100000b
+		DB	01100000b
+		DB	00110000b
+		DB	00011000b
+		DB	00000000b
+
+		DB	01100000b
+		DB	00110000b
+		DB	00011000b
+		DB	00011000b
+		DB	00011000b
+		DB	00110000b
+		DB	01100000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	01100110b
+		DB	00111100b
+		DB	11111111b
+		DB	00111100b
+		DB	01100110b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00110000b
+		DB	00110000b
+		DB	11111100b
+		DB	00110000b
+		DB	00110000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00110000b
+		DB	00110000b
+		DB	01100000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	11111100b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00110000b
+		DB	00110000b
+		DB	00000000b
+
+		DB	00000110b
+		DB	00001100b
+		DB	00011000b
+		DB	00110000b
+		DB	01100000b
+		DB	11000000b
+		DB	10000000b
+		DB	00000000b
+
+		DB	01111100b
+		DB	11000110b
+		DB	11001110b
+		DB	11011110b
+		DB	11110110b
+		DB	11100110b
+		DB	01111100b
+		DB	00000000b
+
+		DB	00110000b
+		DB	01110000b
+		DB	00110000b
+		DB	00110000b
+		DB	00110000b
+		DB	00110000b
+		DB	11111100b
+		DB	00000000b
+
+		DB	01111000b
+		DB	11001100b
+		DB	00001100b
+		DB	00111000b
+		DB	01100000b
+		DB	11001100b
+		DB	11111100b
+		DB	00000000b
+
+		DB	01111000b
+		DB	11001100b
+		DB	00001100b
+		DB	00111000b
+		DB	00001100b
+		DB	11001100b
+		DB	01111000b
+		DB	00000000b
+
+		DB	00011100b
+		DB	00111100b
+		DB	01101100b
+		DB	11001100b
+		DB	11111110b
+		DB	00001100b
+		DB	00011110b
+		DB	00000000b
+
+		DB	11111100b
+		DB	11000000b
+		DB	11111000b
+		DB	00001100b
+		DB	00001100b
+		DB	11001100b
+		DB	01111000b
+		DB	00000000b
+
+		DB	00111000b
+		DB	01100000b
+		DB	11000000b
+		DB	11111000b
+		DB	11001100b
+		DB	11001100b
+		DB	01111000b
+		DB	00000000b
+
+		DB	11111100b
+		DB	11001100b
+		DB	00001100b
+		DB	00011000b
+		DB	00110000b
+		DB	00110000b
+		DB	00110000b
+		DB	00000000b
+
+		DB	01111000b
+		DB	11001100b
+		DB	11001100b
+		DB	01111000b
+		DB	11001100b
+		DB	11001100b
+		DB	01111000b
+		DB	00000000b
+
+		DB	01111000b
+		DB	11001100b
+		DB	11001100b
+		DB	01111100b
+		DB	00001100b
+		DB	00011000b
+		DB	01110000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00110000b
+		DB	00110000b
+		DB	00000000b
+		DB	00000000b
+		DB	00110000b
+		DB	00110000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00110000b
+		DB	00110000b
+		DB	00000000b
+		DB	00000000b
+		DB	00110000b
+		DB	00110000b
+		DB	01100000b
+
+		DB	00011000b
+		DB	00110000b
+		DB	01100000b
+		DB	11000000b
+		DB	01100000b
+		DB	00110000b
+		DB	00011000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11111100b
+		DB	00000000b
+		DB	00000000b
+		DB	11111100b
+		DB	00000000b
+		DB	00000000b
+
+		DB	01100000b
+		DB	00110000b
+		DB	00011000b
+		DB	00001100b
+		DB	00011000b
+		DB	00110000b
+		DB	01100000b
+		DB	00000000b
+
+		DB	01111000b
+		DB	11001100b
+		DB	00001100b
+		DB	00011000b
+		DB	00110000b
+		DB	00000000b
+		DB	00110000b
+		DB	00000000b
+
+		DB	01111100b
+		DB	11000110b
+		DB	11011110b
+		DB	11011110b
+		DB	11011110b
+		DB	11000000b
+		DB	01111000b
+		DB	00000000b
+
+		DB	00110000b
+		DB	01111000b
+		DB	11001100b
+		DB	11001100b
+		DB	11111100b
+		DB	11001100b
+		DB	11001100b
+		DB	00000000b
+
+		DB	11111100b
+		DB	01100110b
+		DB	01100110b
+		DB	01111100b
+		DB	01100110b
+		DB	01100110b
+		DB	11111100b
+		DB	00000000b
+
+		DB	00111100b
+		DB	01100110b
+		DB	11000000b
+		DB	11000000b
+		DB	11000000b
+		DB	01100110b
+		DB	00111100b
+		DB	00000000b
+
+		DB	11111000b
+		DB	01101100b
+		DB	01100110b
+		DB	01100110b
+		DB	01100110b
+		DB	01101100b
+		DB	11111000b
+		DB	00000000b
+
+		DB	11111110b
+		DB	01100010b
+		DB	01101000b
+		DB	01111000b
+		DB	01101000b
+		DB	01100010b
+		DB	11111110b
+		DB	00000000b
+
+		DB	11111110b
+		DB	01100010b
+		DB	01101000b
+		DB	01111000b
+		DB	01101000b
+		DB	01100000b
+		DB	11110000b
+		DB	00000000b
+
+		DB	00111100b
+		DB	01100110b
+		DB	11000000b
+		DB	11000000b
+		DB	11001110b
+		DB	01100110b
+		DB	00111110b
+		DB	00000000b
+
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	11111100b
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	00000000b
+
+		DB	01111000b
+		DB	00110000b
+		DB	00110000b
+		DB	00110000b
+		DB	00110000b
+		DB	00110000b
+		DB	01111000b
+		DB	00000000b
+
+		DB	00011110b
+		DB	00001100b
+		DB	00001100b
+		DB	00001100b
+		DB	11001100b
+		DB	11001100b
+		DB	01111000b
+		DB	00000000b
+
+		DB	11100110b
+		DB	01100110b
+		DB	01101100b
+		DB	01111000b
+		DB	01101100b
+		DB	01100110b
+		DB	11100110b
+		DB	00000000b
+
+		DB	11110000b
+		DB	01100000b
+		DB	01100000b
+		DB	01100000b
+		DB	01100010b
+		DB	01100110b
+		DB	11111110b
+		DB	00000000b
+
+		DB	11000110b
+		DB	11101110b
+		DB	11111110b
+		DB	11111110b
+		DB	11010110b
+		DB	11000110b
+		DB	11000110b
+		DB	00000000b
+
+		DB	11000110b
+		DB	11100110b
+		DB	11110110b
+		DB	11011110b
+		DB	11001110b
+		DB	11000110b
+		DB	11000110b
+		DB	00000000b
+
+		DB	00111000b
+		DB	01101100b
+		DB	11000110b
+		DB	11000110b
+		DB	11000110b
+		DB	01101100b
+		DB	00111000b
+		DB	00000000b
+
+		DB	11111100b
+		DB	01100110b
+		DB	01100110b
+		DB	01111100b
+		DB	01100000b
+		DB	01100000b
+		DB	11110000b
+		DB	00000000b
+
+		DB	01111000b
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	11011100b
+		DB	01111000b
+		DB	00011100b
+		DB	00000000b
+
+		DB	11111100b
+		DB	01100110b
+		DB	01100110b
+		DB	01111100b
+		DB	01101100b
+		DB	01100110b
+		DB	11100110b
+		DB	00000000b
+
+		DB	01111000b
+		DB	11001100b
+		DB	01100000b
+		DB	00110000b
+		DB	00011000b
+		DB	11001100b
+		DB	01111000b
+		DB	00000000b
+
+		DB	11111100b
+		DB	10110100b
+		DB	00110000b
+		DB	00110000b
+		DB	00110000b
+		DB	00110000b
+		DB	01111000b
+		DB	00000000b
+
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	11111100b
+		DB	00000000b
+
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	01111000b
+		DB	00110000b
+		DB	00000000b
+
+		DB	11000110b
+		DB	11000110b
+		DB	11000110b
+		DB	11010110b
+		DB	11111110b
+		DB	11101110b
+		DB	11000110b
+		DB	00000000b
+
+		DB	11000110b
+		DB	11000110b
+		DB	01101100b
+		DB	00111000b
+		DB	00111000b
+		DB	01101100b
+		DB	11000110b
+		DB	00000000b
+
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	01111000b
+		DB	00110000b
+		DB	00110000b
+		DB	01111000b
+		DB	00000000b
+
+		DB	11111110b
+		DB	11000110b
+		DB	10001100b
+		DB	00011000b
+		DB	00110010b
+		DB	01100110b
+		DB	11111110b
+		DB	00000000b
+
+		DB	01111000b
+		DB	01100000b
+		DB	01100000b
+		DB	01100000b
+		DB	01100000b
+		DB	01100000b
+		DB	01111000b
+		DB	00000000b
+
+		DB	11000000b
+		DB	01100000b
+		DB	00110000b
+		DB	00011000b
+		DB	00001100b
+		DB	00000110b
+		DB	00000010b
+		DB	00000000b
+
+		DB	01111000b
+		DB	00011000b
+		DB	00011000b
+		DB	00011000b
+		DB	00011000b
+		DB	00011000b
+		DB	01111000b
+		DB	00000000b
+
+		DB	00010000b
+		DB	00111000b
+		DB	01101100b
+		DB	11000110b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	11111111b
+
+		DB	00110000b
+		DB	00110000b
+		DB	00011000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	01111000b
+		DB	00001100b
+		DB	01111100b
+		DB	11001100b
+		DB	01110110b
+		DB	00000000b
+
+		DB	11100000b
+		DB	01100000b
+		DB	01100000b
+		DB	01111100b
+		DB	01100110b
+		DB	01100110b
+		DB	11011100b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	01111000b
+		DB	11001100b
+		DB	11000000b
+		DB	11001100b
+		DB	01111000b
+		DB	00000000b
+
+		DB	00011100b
+		DB	00001100b
+		DB	00001100b
+		DB	01111100b
+		DB	11001100b
+		DB	11001100b
+		DB	01110110b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	01111000b
+		DB	11001100b
+		DB	11111100b
+		DB	11000000b
+		DB	01111000b
+		DB	00000000b
+
+		DB	00111000b
+		DB	01101100b
+		DB	01100000b
+		DB	11110000b
+		DB	01100000b
+		DB	01100000b
+		DB	11110000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	01110110b
+		DB	11001100b
+		DB	11001100b
+		DB	01111100b
+		DB	00001100b
+		DB	11111000b
+
+		DB	11100000b
+		DB	01100000b
+		DB	01101100b
+		DB	01110110b
+		DB	01100110b
+		DB	01100110b
+		DB	11100110b
+		DB	00000000b
+
+		DB	00110000b
+		DB	00000000b
+		DB	01110000b
+		DB	00110000b
+		DB	00110000b
+		DB	00110000b
+		DB	01111000b
+		DB	00000000b
+
+		DB	00001100b
+		DB	00000000b
+		DB	00001100b
+		DB	00001100b
+		DB	00001100b
+		DB	11001100b
+		DB	11001100b
+		DB	01111000b
+
+		DB	11100000b
+		DB	01100000b
+		DB	01100110b
+		DB	01101100b
+		DB	01111000b
+		DB	01101100b
+		DB	11100110b
+		DB	00000000b
+
+		DB	01110000b
+		DB	00110000b
+		DB	00110000b
+		DB	00110000b
+		DB	00110000b
+		DB	00110000b
+		DB	01111000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11001100b
+		DB	11111110b
+		DB	11111110b
+		DB	11010110b
+		DB	11000110b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11111000b
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	01111000b
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	01111000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11011100b
+		DB	01100110b
+		DB	01100110b
+		DB	01111100b
+		DB	01100000b
+		DB	11110000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	01110110b
+		DB	11001100b
+		DB	11001100b
+		DB	01111100b
+		DB	00001100b
+		DB	00011110b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11011100b
+		DB	01110110b
+		DB	01100110b
+		DB	01100000b
+		DB	11110000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	01111100b
+		DB	11000000b
+		DB	01111000b
+		DB	00001100b
+		DB	11111000b
+		DB	00000000b
+
+		DB	00010000b
+		DB	00110000b
+		DB	01111100b
+		DB	00110000b
+		DB	00110000b
+		DB	00110100b
+		DB	00011000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	01110110b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	01111000b
+		DB	00110000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11000110b
+		DB	11010110b
+		DB	11111110b
+		DB	11111110b
+		DB	01101100b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11000110b
+		DB	01101100b
+		DB	00111000b
+		DB	01101100b
+		DB	11000110b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	01111100b
+		DB	00001100b
+		DB	11111000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11111100b
+		DB	10011000b
+		DB	00110000b
+		DB	01100100b
+		DB	11111100b
+		DB	00000000b
+
+		DB	00011100b
+		DB	00110000b
+		DB	00110000b
+		DB	11100000b
+		DB	00110000b
+		DB	00110000b
+		DB	00011100b
+		DB	00000000b
+
+		DB	00011000b
+		DB	00011000b
+		DB	00011000b
+		DB	00000000b
+		DB	00011000b
+		DB	00011000b
+		DB	00011000b
+		DB	00000000b
+
+		DB	11100000b
+		DB	00110000b
+		DB	00110000b
+		DB	00011100b
+		DB	00110000b
+		DB	00110000b
+		DB	11100000b
+		DB	00000000b
+
+		DB	01110110b
+		DB	11011100b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00010000b
+		DB	00111000b
+		DB	01101100b
+		DB	11000110b
+		DB	11000110b
+		DB	11111110b
+		DB	00000000b
+
+		DB	00001110b
+		DB	00011110b
+		DB	00110110b
+		DB	01100110b
+		DB	11111110b
+		DB	11000110b
+		DB	11000110b
+		DB	00000000b
+
+		DB	11111100b
+		DB	11000000b
+		DB	11000000b
+		DB	11111100b
+		DB	11000110b
+		DB	11000110b
+		DB	11111100b
+		DB	00000000b
+
+		DB	11111000b
+		DB	11001100b
+		DB	11001100b
+		DB	11111100b
+		DB	11000110b
+		DB	11000110b
+		DB	11111100b
+		DB	00000000b
+
+		DB	11111100b
+		DB	11000000b
+		DB	11000000b
+		DB	11000000b
+		DB	11000000b
+		DB	11000000b
+		DB	11000000b
+		DB	00000000b
+
+		DB	01111110b
+		DB	01100110b
+		DB	01100110b
+		DB	01100110b
+		DB	01100110b
+		DB	01100110b
+		DB	11111111b
+		DB	11000011b
+
+		DB	11111100b
+		DB	11000000b
+		DB	11000000b
+		DB	11111000b
+		DB	11000000b
+		DB	11000000b
+		DB	11111110b
+		DB	00000000b
+
+		DB	11011011b
+		DB	11011011b
+		DB	01111110b
+		DB	00011000b
+		DB	01111110b
+		DB	11011011b
+		DB	11011011b
+		DB	00000000b
+
+		DB	00111100b
+		DB	01100110b
+		DB	00000110b
+		DB	00111100b
+		DB	00000110b
+		DB	11000110b
+		DB	01111100b
+		DB	00000000b
+
+		DB	11000110b
+		DB	11000110b
+		DB	11001110b
+		DB	11011110b
+		DB	11110110b
+		DB	11100110b
+		DB	11000110b
+		DB	00000000b
+
+		DB	11010110b
+		DB	11000110b
+		DB	11001110b
+		DB	11011110b
+		DB	11110110b
+		DB	11100110b
+		DB	11000110b
+		DB	00000000b
+
+		DB	11000110b
+		DB	11001100b
+		DB	11011000b
+		DB	11111000b
+		DB	11001100b
+		DB	11000110b
+		DB	11000110b
+		DB	00000000b
+
+		DB	00000110b
+		DB	00001110b
+		DB	00011110b
+		DB	00110110b
+		DB	01100110b
+		DB	11000110b
+		DB	11000110b
+		DB	00000000b
+
+		DB	11000110b
+		DB	11101110b
+		DB	11111110b
+		DB	11010110b
+		DB	11000110b
+		DB	11000110b
+		DB	11000110b
+		DB	00000000b
+
+		DB	11000110b
+		DB	11000110b
+		DB	11000110b
+		DB	11111110b
+		DB	11000110b
+		DB	11000110b
+		DB	11000110b
+		DB	00000000b
+
+		DB	01111100b
+		DB	11000110b
+		DB	11000110b
+		DB	11000110b
+		DB	11000110b
+		DB	11000110b
+		DB	01111100b
+		DB	00000000b
+
+		DB	11111110b
+		DB	11000110b
+		DB	11000110b
+		DB	11000110b
+		DB	11000110b
+		DB	11000110b
+		DB	11000110b
+		DB	00000000b
+
+		DB	11111100b
+		DB	11000110b
+		DB	11000110b
+		DB	11111100b
+		DB	11000000b
+		DB	11000000b
+		DB	11000000b
+		DB	00000000b
+
+		DB	01111100b
+		DB	11000110b
+		DB	11000000b
+		DB	11000000b
+		DB	11000000b
+		DB	11000110b
+		DB	01111100b
+		DB	00000000b
+
+		DB	11111100b
+		DB	00110000b
+		DB	00110000b
+		DB	00110000b
+		DB	00110000b
+		DB	00110000b
+		DB	00110000b
+		DB	00000000b
+
+		DB	11000110b
+		DB	11000110b
+		DB	11000110b
+		DB	01111110b
+		DB	00000110b
+		DB	11000110b
+		DB	01111100b
+		DB	00000000b
+
+		DB	00011000b
+		DB	01111110b
+		DB	11011011b
+		DB	11011011b
+		DB	11011011b
+		DB	01111110b
+		DB	00011000b
+		DB	00000000b
+
+		DB	11000011b
+		DB	01100110b
+		DB	00111100b
+		DB	00011000b
+		DB	00111100b
+		DB	01100110b
+		DB	11000011b
+		DB	00000000b
+
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	11111110b
+		DB	00000110b
+
+		DB	11000110b
+		DB	11000110b
+		DB	11000110b
+		DB	01111110b
+		DB	00000110b
+		DB	00000110b
+		DB	00000110b
+		DB	00000000b
+
+		DB	11010110b
+		DB	11010110b
+		DB	11010110b
+		DB	11010110b
+		DB	11010110b
+		DB	11010110b
+		DB	11111110b
+		DB	00000000b
+
+		DB	11010110b
+		DB	11010110b
+		DB	11010110b
+		DB	11010110b
+		DB	11010110b
+		DB	11010110b
+		DB	11111111b
+		DB	00000011b
+
+		DB	11110000b
+		DB	00110000b
+		DB	00110000b
+		DB	00111110b
+		DB	00110011b
+		DB	00110011b
+		DB	00111110b
+		DB	00000000b
+
+		DB	11000010b
+		DB	11000010b
+		DB	11000010b
+		DB	11110010b
+		DB	11011010b
+		DB	11011010b
+		DB	11110010b
+		DB	00000000b
+
+		DB	11000000b
+		DB	11000000b
+		DB	11000000b
+		DB	11111100b
+		DB	11000110b
+		DB	11000110b
+		DB	11111100b
+		DB	00000000b
+
+		DB	01111100b
+		DB	11000110b
+		DB	00000110b
+		DB	00011110b
+		DB	00000110b
+		DB	11000110b
+		DB	01111100b
+		DB	00000000b
+
+		DB	11001110b
+		DB	11011011b
+		DB	11011011b
+		DB	11111011b
+		DB	11011011b
+		DB	11011011b
+		DB	11001110b
+		DB	00000000b
+
+		DB	01111110b
+		DB	11000110b
+		DB	11000110b
+		DB	01111110b
+		DB	00110110b
+		DB	01100110b
+		DB	11000110b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	01111000b
+		DB	00001100b
+		DB	01111100b
+		DB	11001100b
+		DB	01111110b
+		DB	00000000b
+
+		DB	00000100b
+		DB	01111000b
+		DB	11000000b
+		DB	11111000b
+		DB	11001100b
+		DB	11001100b
+		DB	01111000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11111000b
+		DB	11001100b
+		DB	11111000b
+		DB	11000110b
+		DB	11111100b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11111100b
+		DB	11000000b
+		DB	11000000b
+		DB	11000000b
+		DB	11000000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	01111110b
+		DB	01100110b
+		DB	01100110b
+		DB	01100110b
+		DB	11111111b
+		DB	11000011b
+
+		DB	00000000b
+		DB	00000000b
+		DB	01111000b
+		DB	11001100b
+		DB	11111100b
+		DB	11000000b
+		DB	01111100b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11011011b
+		DB	01111110b
+		DB	00011000b
+		DB	01111110b
+		DB	11011011b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	01111000b
+		DB	11001100b
+		DB	00011000b
+		DB	11001100b
+		DB	01111000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11001100b
+		DB	11001100b
+		DB	11011100b
+		DB	11101100b
+		DB	11001100b
+		DB	00000000b
+
+		DB	00110000b
+		DB	00000000b
+		DB	11001100b
+		DB	11001100b
+		DB	11011100b
+		DB	11101100b
+		DB	11001100b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11001100b
+		DB	11011000b
+		DB	11110000b
+		DB	11001100b
+		DB	11001100b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	00001110b
+		DB	00011110b
+		DB	00110110b
+		DB	01100110b
+		DB	11000110b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11000110b
+		DB	11101110b
+		DB	11010110b
+		DB	11000110b
+		DB	11000110b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11001100b
+		DB	11001100b
+		DB	11111100b
+		DB	11001100b
+		DB	11001100b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	01111000b
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	01111000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11111100b
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	00000000b
+
+		DB	00100010b
+		DB	10001000b
+		DB	00100010b
+		DB	10001000b
+		DB	00100010b
+		DB	10001000b
+		DB	00100010b
+		DB	10001000b
+
+		DB	01010101b
+		DB	10101010b
+		DB	01010101b
+		DB	10101010b
+		DB	01010101b
+		DB	10101010b
+		DB	01010101b
+		DB	10101010b
+
+		DB	11011011b
+		DB	01110111b
+		DB	11011011b
+		DB	11101110b
+		DB	11011011b
+		DB	01110111b
+		DB	11011011b
+		DB	11101110b
+
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+		DB	11110000b
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+
+		DB	00010000b
+		DB	00010000b
+		DB	11110000b
+		DB	00010000b
+		DB	11110000b
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+		DB	11110100b
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	11111100b
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11110000b
+		DB	00010000b
+		DB	11110000b
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+
+		DB	00010100b
+		DB	00010100b
+		DB	11110100b
+		DB	00000100b
+		DB	11110100b
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11111100b
+		DB	00000100b
+		DB	11110100b
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+
+		DB	00010100b
+		DB	00010100b
+		DB	11110100b
+		DB	00000100b
+		DB	11111100b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+		DB	11111100b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00010000b
+		DB	00010000b
+		DB	11110000b
+		DB	00010000b
+		DB	11110000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	11110000b
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+		DB	00011111b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+		DB	11111111b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	11111111b
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+		DB	00011111b
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	11111111b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+		DB	11111111b
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+
+		DB	00010000b
+		DB	00010000b
+		DB	00011111b
+		DB	00010000b
+		DB	00011111b
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+		DB	00010111b
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+
+		DB	00010100b
+		DB	00010100b
+		DB	00010111b
+		DB	00010000b
+		DB	00011111b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	00011111b
+		DB	00010000b
+		DB	00010111b
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+
+		DB	00010100b
+		DB	00010100b
+		DB	11110111b
+		DB	00000000b
+		DB	11111111b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11111111b
+		DB	00000000b
+		DB	11110111b
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+
+		DB	00010100b
+		DB	00010100b
+		DB	00010111b
+		DB	00010000b
+		DB	00010111b
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11111111b
+		DB	00000000b
+		DB	11111111b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00010100b
+		DB	00010100b
+		DB	11110111b
+		DB	00000000b
+		DB	11110111b
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+
+		DB	00010000b
+		DB	00010000b
+		DB	11111111b
+		DB	00000000b
+		DB	11111111b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+		DB	11111111b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11111111b
+		DB	00000000b
+		DB	11111111b
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	11111111b
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+		DB	00011111b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00010000b
+		DB	00010000b
+		DB	00011111b
+		DB	00010000b
+		DB	00011111b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	00011111b
+		DB	00010000b
+		DB	00011111b
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00011111b
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+		DB	11111111b
+		DB	00010100b
+		DB	00010100b
+		DB	00010100b
+
+		DB	00010000b
+		DB	00010000b
+		DB	11111111b
+		DB	00010000b
+		DB	11111111b
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+		DB	11110000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00011111b
+		DB	00010000b
+		DB	00010000b
+		DB	00010000b
+
+		DB	11111111b
+		DB	11111111b
+		DB	11111111b
+		DB	11111111b
+		DB	11111111b
+		DB	11111111b
+		DB	11111111b
+		DB	11111111b
+
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	11111111b
+		DB	11111111b
+		DB	11111111b
+		DB	11111111b
+
+		DB	11110000b
+		DB	11110000b
+		DB	11110000b
+		DB	11110000b
+		DB	11110000b
+		DB	11110000b
+		DB	11110000b
+		DB	11110000b
+
+		DB	00001111b
+		DB	00001111b
+		DB	00001111b
+		DB	00001111b
+		DB	00001111b
+		DB	00001111b
+		DB	00001111b
+		DB	00001111b
+
+		DB	11111111b
+		DB	11111111b
+		DB	11111111b
+		DB	11111111b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11111000b
+		DB	11001100b
+		DB	11001100b
+		DB	11111000b
+		DB	11000000b
+		DB	11000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	01111000b
+		DB	11001100b
+		DB	11000000b
+		DB	11001100b
+		DB	01111000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11111100b
+		DB	00110000b
+		DB	00110000b
+		DB	00110000b
+		DB	00110000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11001100b
+		DB	11001100b
+		DB	01111100b
+		DB	00001100b
+		DB	11001100b
+		DB	01111000b
+
+		DB	00000000b
+		DB	00011000b
+		DB	01111110b
+		DB	11011011b
+		DB	11011011b
+		DB	01111110b
+		DB	00011000b
+		DB	00011000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11000110b
+		DB	01101100b
+		DB	00111000b
+		DB	01101100b
+		DB	11000110b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	11001100b
+		DB	11111110b
+		DB	00000110b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11001100b
+		DB	11001100b
+		DB	01111100b
+		DB	00001100b
+		DB	00001100b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11010110b
+		DB	11010110b
+		DB	11010110b
+		DB	11010110b
+		DB	11111110b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11010110b
+		DB	11010110b
+		DB	11010110b
+		DB	11010110b
+		DB	11111111b
+		DB	00000011b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11110000b
+		DB	00110000b
+		DB	00111110b
+		DB	00110011b
+		DB	00111110b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11000010b
+		DB	11000010b
+		DB	11110010b
+		DB	11011010b
+		DB	11110010b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11000000b
+		DB	11000000b
+		DB	11111000b
+		DB	11001100b
+		DB	11111000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	01111100b
+		DB	11000110b
+		DB	00011110b
+		DB	11000110b
+		DB	01111100b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	11001110b
+		DB	11011011b
+		DB	11111011b
+		DB	11011011b
+		DB	11001110b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	01111100b
+		DB	11001100b
+		DB	01111100b
+		DB	01101100b
+		DB	11001100b
+		DB	00000000b
+
+		DB	01010000b
+		DB	11111100b
+		DB	11000000b
+		DB	11110000b
+		DB	11000000b
+		DB	11000000b
+		DB	11111110b
+		DB	00000000b
+
+		DB	00101000b
+		DB	00000000b
+		DB	01111000b
+		DB	11011000b
+		DB	11111100b
+		DB	11000000b
+		DB	01111100b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000011b
+		DB	00000110b
+		DB	00001100b
+		DB	00011000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	11000000b
+		DB	01100000b
+		DB	00110000b
+		DB	00011000b
+
+		DB	00011000b
+		DB	00110000b
+		DB	01100000b
+		DB	11000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00011000b
+		DB	00001100b
+		DB	00000110b
+		DB	00000011b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00001100b
+		DB	00000110b
+		DB	11111111b
+		DB	00000110b
+		DB	00001100b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00110000b
+		DB	01100000b
+		DB	11111111b
+		DB	01100000b
+		DB	00110000b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00110000b
+		DB	00110000b
+		DB	00110000b
+		DB	00110000b
+		DB	11111100b
+		DB	01111000b
+		DB	00110000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00110000b
+		DB	01111000b
+		DB	11111100b
+		DB	00110000b
+		DB	00110000b
+		DB	00110000b
+		DB	00110000b
+
+		DB	00110000b
+		DB	00110000b
+		DB	00000000b
+		DB	11111100b
+		DB	00000000b
+		DB	00110000b
+		DB	00110000b
+		DB	00000000b
+
+		DB	00110000b
+		DB	00110000b
+		DB	11111100b
+		DB	00110000b
+		DB	00110000b
+		DB	00000000b
+		DB	11111100b
+		DB	00000000b
+
+		DB	10001011b
+		DB	11001011b
+		DB	11101000b
+		DB	10111000b
+		DB	10011000b
+		DB	10001000b
+		DB	10001000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	11000011b
+		DB	00111100b
+		DB	01100110b
+		DB	01100110b
+		DB	00111100b
+		DB	11000011b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	00111100b
+		DB	00111100b
+		DB	00111100b
+		DB	00111100b
+		DB	00000000b
+		DB	00000000b
+
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	00000000b
+		DB	11111111b
+
+		END

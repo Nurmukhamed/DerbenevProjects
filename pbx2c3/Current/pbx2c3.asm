@@ -1,0 +1,2874 @@
+; Date: 12-Mar-2001 Rev. A
+;--------- Project 'PBX to N5110 interface (3 channels version)' ---------
+; Status: 1 channel is supported for now
+; Schematics Rev 1.1!
+; F=9.216MHz 
+; 1 command=.434027778 mks
+#define CLOCK 9216000
+
+; PIC16F877 (test version) of PIC16C622A (final version)
+#define PIC16F877	0
+#define DEBUG	0
+#define LOG	0
+
+#define	NO_ME	1	; true if testing w/o ME
+
+; settings only for PC terminal
+#define PARITY	0
+
+			TITLE	"Project"
+#if PIC16F877
+			LIST P=16F877
+#include <p16F877.inc>        ; processor specific variable definitions
+	 __CONFIG   _CP_OFF & _WDT_OFF & _BODEN_ON & _PWRTE_ON & _HS_OSC & _WRT_ENABLE_ON & _LVP_OFF & _DEBUG_OFF & _CPD_OFF
+#else
+			LIST P=16C622A
+#include <p16c622a.inc>        ; processor specific variable definitions
+	__CONFIG   _CP_OFF & _WDT_OFF & _PWRTE_ON & _HS_OSC & _BODEN_OFF
+#endif
+
+			INCLUDE	"Ram.asm"
+			INCLUDE	"Pins.asm"
+
+CR			EQU	0x0D
+LF			EQU	0x0A
+
+			ORG	0x0000
+
+			CLRF    PCLATH		; ensure page bits are cleared
+			GOTO	Start		; 0000
+;--------------------------------------------------------------------
+Start:
+			CALL	PowerOnInit
+			CALL	StartupLED_Flash
+			CALL	RedLEDoff
+
+			CALL	Init
+			CALL	InitSerial
+
+#if PIC16F877
+			CALL	CheckTerminalActivity
+			BTFSC	STATUS,Z
+			GOTO	TerminalMenu	; data on PC serial port detected
+			CALL	RedLEDon
+			MOVLW	'R'
+			CALL	T_SendChar
+			MOVLW	'e'
+			CALL	T_SendChar
+			MOVLW	's'
+			CALL	T_SendChar
+			MOVLW	'e'
+			CALL	T_SendChar
+			MOVLW	't'
+			CALL	T_SendChar
+			MOVLW	CR
+			CALL	T_SendChar
+			MOVLW	LF
+			CALL	T_SendChar
+			CALL	RedLEDoff
+#endif
+			GOTO	MainProcessStart
+
+#if PIC16F877
+;--------------------------------------------------------------------
+; out: Z=1 when data detected
+CheckTerminalActivity:
+			CALL	ClearElapsedTime
+			CALL	SetWaitForPulseTimeout
+CheckTerminalActivity01:
+			CALL	CheckT_RX_Status
+			BTFSS	STATUS,Z
+			GOTO	CheckTerminalActivityOn
+; no terminal activity
+			CALL	IncElapsedTime
+			CALL	TimeoutCheck
+			BTFSS	STATUS,Z		; 1
+			GOTO	CheckTerminalActivity01
+; if timeout - no data detected
+			MOVLW	0x01
+			IORLW	0x00
+			RETURN
+CheckTerminalActivityOn:
+			ANDLW	0x00	; set zero flag
+			RETURN
+#endif
+
+;--------------------------------------------------------------------
+#if PIC16F877
+TerminalMenu:
+			CALL	RedLEDon
+			MOVLW	'T'
+			CALL	T_SendChar
+			MOVLW	'e'
+			CALL	T_SendChar
+			MOVLW	's'
+			CALL	T_SendChar
+			MOVLW	't'
+			CALL	T_SendChar
+			MOVLW	':'
+			CALL	T_SendChar
+			MOVLW	CR
+			CALL	T_SendChar
+			MOVLW	LF
+			CALL	T_SendChar
+			CALL	RedLEDoff
+
+TestCC:
+		CALL	RedLEDoff
+		CALL	T_GetChar
+		MOVWF	temp
+		CALL	RedLEDon
+
+		SUBLW	CR
+		BTFSC	STATUS,Z
+		GOTO	TestCC
+
+		MOVF	temp,w
+		SUBLW	'q'
+		BTFSC	STATUS,Z
+		GOTO	Test01
+
+		MOVF	temp,w
+		SUBLW	'w'
+		BTFSC	STATUS,Z
+		GOTO	Test02
+
+		MOVF	temp,w
+		SUBLW	'e'
+		BTFSC	STATUS,Z
+		GOTO	Test03
+
+		MOVF	temp,w
+		SUBLW	'a'
+		BTFSC	STATUS,Z
+		GOTO	Test04
+
+		MOVF	temp,w
+		SUBLW	's'
+		BTFSC	STATUS,Z
+		GOTO	Test05
+
+		MOVF	temp,w
+		MOVWF	Offset
+		CALL	RedLEDoff
+		MOVF	Offset,w
+		CALL	T_SendChar
+		GOTO	TestCC
+Test01:
+		CALL	InitConnectionW
+		GOTO	TestCC
+Test02:
+;	CALL	InitConnectionW
+;	GOTO	TestCC
+		MOVLW	0x2
+		MOVWF	NumberBuffer+3
+		MOVLW	0x1
+		MOVWF	NumberBuffer+4
+		MOVLW	0x1
+		MOVWF	NumberBuffer+5
+		MOVLW	0x4
+		MOVWF	NumberBuffer+6
+		MOVLW	0x4
+		MOVWF	NumberBuffer+7
+		MOVLW	0x5
+		MOVWF	NumberBuffer+8
+		MOVLW	0x6
+		MOVWF	NumberBuffer+9
+		CALL	DialCellNumber
+		BTFSS	STATUS,Z
+		GOTO	Test02a
+;#if DEBUG
+		MOVLW	'c'
+		CALL	T_SendChar
+;#endif
+Test02a:
+		GOTO	TestCC
+
+Test03:
+		CALL	InitConnectionW
+		CALL	DelayRest
+		CALL	SendCommand01b
+		CALL	GetDataFromME_Test
+;		CALL	ReleaseCallW
+		GOTO	TestCC
+Test04:
+		CALL	InitConnection
+		GOTO	TestCC
+Test05:
+		CALL	SendCommand01c
+		CALL	GetDataFromME_Test
+;		CALL	InitConnectionW
+		GOTO	TestCC
+#endif
+
+;--------------------------------------------------------------------
+StartupLED_Flash:
+			CALL	RedLEDon
+			CALL	DelayLED
+			CALL	DelayLED
+			CALL	RedLEDoff
+			RETURN
+
+#if 0
+;--------------------------------------------------------------------
+; Flash LED depending on code
+; in: code in W
+LED_CodeFlash:
+			MOVWF	LED_Code
+			MOVLW	0x8
+			MOVWF	LED_Count
+LED_CodeFlash01:
+			MOVLW	0x01
+			ANDWF	LED_Code,w
+			BTFSS	STATUS,Z
+			GOTO	LED_CodeFlashNz
+; current bit is 0
+			CALL	RedLEDon
+			CALL	DelayLED
+			CALL	RedLEDoff
+			CALL	DelayRest
+			GOTO	LED_CodeFlash02
+LED_CodeFlashNz:
+			CALL	RedLEDon
+			CALL	DelayLED
+			CALL	DelayLED
+			CALL	RedLEDoff
+			CALL	DelayLED
+;			GOTO	LED_CodeFlash02
+LED_CodeFlash02:
+			RRF	LED_Code,f
+			DECFSZ	LED_Count,f
+			GOTO	LED_CodeFlash01
+			RETURN
+#endif
+
+;--------------------------------------------------------------------
+Init:
+			CLRF	RAMportA
+			CLRF	RAMportB
+
+			CLRF	PacketNumberR
+			CLRF	PacketNumberW
+			MOVLW	_Init
+			CALL	SetState
+			RETURN
+
+;--------------------------------------------------------------------
+MainProcessStart:
+; set initial state
+			MOVLW	_Init
+			CALL	SetState
+
+; Main Cycle
+MainProcess:
+; Fixed timing: 25 cycles - not including workload timing
+			CLRWDT
+			CALL	Branch		;
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	MainProcess
+
+;--------------------------------------------------------------------
+; Fixed Timing: 14 cycles (Not incl. CALL)
+Branch:
+			MOVLW	_NumberOfStates
+			SUBWF	State,w			; W:=State-nn
+			BTFSC	STATUS,C
+			GOTO	BranchError		; C=0 if (-)
+			MOVF	State,w
+			MOVWF	Offset
+
+			MOVLW	LOW Branch_Table1		;
+			ADDWF	Offset,f		; Offset is [00..10h]
+			MOVLW	HIGH Branch_Table1
+			BTFSC	STATUS,C
+			ADDLW	1
+			MOVWF	PCLATH
+			MOVF	Offset,w		
+			MOVWF	PCL			; load computed offset in PCL
+Branch_Table1:
+_Init			EQU	0x00
+			GOTO	InitState		; 0
+_WaitingForPBXup	EQU	0x01
+			GOTO	WaitingForPBXup		; 1
+_WaitingForPulse	EQU	0x02
+			GOTO	WaitingForPulse		; 2
+_GotUpperLevel		EQU	0x03
+			GOTO	GotUpperLevel		; 3
+_GotLowerLevel		EQU	0x04
+			GOTO	GotLowerLevel		; 4
+_DigitOutOfRange	EQU	0x05
+			GOTO	DigitOutOfRange		; 5
+_TooManyDigitsError	EQU	0x06
+			GOTO	TooManyDigitsError	; 6
+_NumberIsDialed		EQU	0x07
+			GOTO	NumberIsDialed		; 7
+_Confirmation		EQU	0x08
+			GOTO	Confirmation		; 8
+_NumberOutOfRange	EQU	0x09
+			GOTO	NumberOutOfRange	; 9
+_NothingDialed		EQU	0x0A
+			GOTO	NothingDialed		; 0xA
+_WaitForLineFree	EQU	0x0B
+			GOTO	WaitForLineFree		; 0xB
+BranchTable1_End	EQU	$
+_NumberOfStates		EQU	BranchTable1_End-Branch_Table1
+BranchError:		
+; System error
+			MOVLW	0x01	; error code
+			GOTO	CriticalError
+
+;--------------------------------------------------------------------
+SetState:
+			MOVWF	State
+			RETURN
+
+;--------------------------------------------------------------------
+InitState:
+			CALL	RedLEDoff
+			CALL	ClearNumberBuffer
+			CALL	SetLED_OffTimeout
+			CALL	ClearElapsedTime
+			BCF	Flag,_FlashLED
+			MOVLW	_WaitingForPBXup
+			CALL	SetState
+; change state
+			RETURN
+
+;--------------------------------------------------------------------
+; Waiting for low voltage in the line (when PBX occupies it)
+WaitingForPBXup:
+			CALL	GetLineState
+			BTFSS	STATUS,Z
+			GOTO	WaitingForPBXup01
+; low voltage
+			CALL	RedLEDon
+			CALL	SoftwareResetME		; FirstInitConnectionW
+			BTFSC	STATUS,Z
+			GOTO	WaitingForPBXup00
+; error initializing of ME
+			CALL	RedLEDoff
+			CALL	SetDoBusySignalTimeout
+			CALL	ClearElapsedTime
+			CALL	NothingDialedInit
+			MOVLW	_NothingDialed
+			CALL	SetState
+			GOTO	WaitingForPulseRet
+WaitingForPBXup00:
+			CALL	RedLEDoff
+; change state
+			BSF	Flag,_ToneGen
+			BSF	Flag,_CheckFor8
+			CALL	SetWaitForPulseTimeout
+			CALL	ClearElapsedTime
+			CALL	RedLEDon
+			MOVLW	_WaitingForPulse
+			CALL	SetState
+			GOTO	WaitingForPBXupRet
+WaitingForPBXup01:
+			BTFSC	Flag,_FlashLED
+			GOTO	WaitingForPBXup02
+; 
+			CALL	IncElapsedTime
+			CALL	TimeoutCheck
+			BTFSS	STATUS,Z
+			GOTO	WaitingForPBXupRet
+; if timeout
+			CALL	SetLED_OnTimeout
+			CALL	ClearElapsedTime
+			BSF	Flag,_FlashLED
+			CALL	RedLEDon
+			GOTO	WaitingForPBXupRet
+WaitingForPBXup02:
+			CALL	IncElapsedTime
+			CALL	TimeoutCheck
+			BTFSS	STATUS,Z
+			GOTO	WaitingForPBXupRet
+; if timeout
+			CALL	SetLED_OffTimeout
+			CALL	ClearElapsedTime
+			BCF	Flag,_FlashLED
+			CALL	RedLEDoff
+			GOTO	WaitingForPBXupRet
+WaitingForPBXupRet:
+			RETURN
+
+;--------------------------------------------------------------------
+; 
+WaitingForPulse:
+			CALL	GetLineState		; 10
+			BTFSC	STATUS,Z		; 1
+			GOTO	WaitingForPulse01	; 2
+; high voltage
+; change state
+WaitingForPulse00:
+			CALL	RedLEDoff		; 20
+			CLRF	CurrentDigit		; initialize pulse counter
+			CLRF	DigitsCounter
+			CALL	ClearElapsedTime
+			CALL	SetDigitTimeout
+			MOVLW	_GotUpperLevel
+			CALL	SetState
+			GOTO	WaitingForPulseRet
+WaitingForPulse01:
+			CALL	DialToneGen		; 2801
+			BTFSC	STATUS,Z
+			GOTO	WaitingForPulse00	; high voltage
+			CALL	TimeoutCheck		; 25
+			BTFSS	STATUS,Z		; 1
+			GOTO	WaitingForPulse02	; 2
+; if timeout
+			BCF	RAMportB,_TN1
+			MOVF	RAMportB,w
+			MOVWF	PORTB
+; change state
+			CALL	RedLEDoff
+			CALL	SetDoBusySignalTimeout
+			CALL	ClearElapsedTime
+			CALL	NothingDialedInit
+			MOVLW	_NothingDialed
+			CALL	SetState
+			GOTO	WaitingForPulseRet
+WaitingForPulse02:
+			CALL	IncElapsedTime		; 9
+			GOTO	WaitingForPulseRet	; 2+25(main)
+WaitingForPulseRet:
+			RETURN
+
+;--------------------------------------------------------------------
+; in: Flag,_ToneGen
+; Timing: 2801
+; zero flag is set when high voltage detected
+; 2880 commands for half of the period (400Hz frequency)
+DialToneGen:
+#if CLOCK==9216000
+; 2(CALL)+2+185*15+12+2(RET)=4+2775+12+10=2801
+			MOVLW	.185		; 1
+			MOVWF	DelayTemp1	; 1
+DialToneGen01:
+; 188*15=2820
+			CALL	GetLineState		; 10
+			BTFSS	STATUS,Z		; 1
+			GOTO	DialToneGenRetZ		; 1  High voltage detected
+			DECFSZ	DelayTemp1,f
+			GOTO	DialToneGen01	; nn*15 this cycle
+			NOP
+; Update port (tone bit)
+			MOVLW	0x00		; 1
+			BTFSC	Flag,_ToneGen	; 1
+			MOVLW	1<<_TN1	; 1
+			XORWF	RAMportB,f	; 1
+			MOVF	RAMportB,w	; 1
+			MOVWF	PORTB		; 1
+
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+#else
+		ERROR: Unsupported clock value
+#endif
+; clear zero flag
+			MOVLW	0x01
+			IORLW	0x00
+			RETURN
+; set zero flag
+DialToneGenRetZ:
+			ANDLW	0x00
+			RETURN
+
+;--------------------------------------------------------------------
+GotUpperLevel:
+			CALL	GetLineState	; 10
+			BTFSS	STATUS,Z
+			GOTO	GotUpperLevel01a
+; low voltage
+; change state
+			CALL	ClearElapsedTime	; 7
+			BSF	Flag,_CheckDigitTimeout
+			MOVLW	_GotLowerLevel
+			CALL	SetState
+			CALL	RedLEDoff		; 20
+; 
+			INCF	CurrentDigit,f
+			MOVLW	D'10'+1		; max. pulse count
+			SUBWF	CurrentDigit,w
+			BTFSS	STATUS,C
+			GOTO	GotUpperLevel01
+
+; if >10 pulses counted then error
+			MOVLW	_DigitOutOfRange
+			CALL	SetState
+			GOTO	GotUpperLevelRet
+; high voltage
+GotUpperLevel01a:
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+GotUpperLevel01:
+			CALL	IncElapsedTime	; 9
+			CALL	TimeoutCheck	; 25
+			BTFSS	STATUS,Z
+			GOTO	GotUpperLevelRet
+; if timeout
+; hang up
+
+			CALL	ReleaseCallW
+
+;			BTFSS	STATUS,Z
+;			NOP
+
+			CALL	SetWaitForLineFreeTimeout
+			MOVLW	_WaitForLineFree
+			CALL	SetState
+			GOTO	GotUpperLevelRet
+GotUpperLevelRet:
+			RETURN
+
+;--------------------------------------------------------------------
+GotLowerLevel:
+			CALL	GetLineState	; 10
+			BTFSC	STATUS,Z
+			GOTO	GotLowerLevel00
+; high voltage
+; change state
+			CALL	RedLEDon		; 20
+			CALL	ClearElapsedTime
+			MOVLW	_GotUpperLevel
+			CALL	SetState
+			GOTO	GotLowerLevelRet
+; low voltage
+GotLowerLevel00:
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+
+			CALL	IncElapsedTime	; 9
+			CALL	SetNumberTimeout
+			CALL	TimeoutCheck	; 25
+			BTFSS	STATUS,Z
+			GOTO	GotLowerLevel01
+; number timeout
+			CALL	SetDigitTimeout
+			MOVLW	_NumberIsDialed
+			CALL	SetState
+			GOTO	GotLowerLevelRet
+GotLowerLevel01:
+			CALL	SetDigitTimeout
+			BTFSS	Flag,_CheckDigitTimeout
+			GOTO	GotLowerLevel02
+			CALL	TimeoutCheck		; 25
+			BTFSS	STATUS,Z
+			GOTO	GotLowerLevelRet
+; if Digit Timeout then "Current digit is dialed"
+; Finish dialing of current digit
+; check if it's the first digit
+;;			MOVF	DigitsCounter,f
+;;			BTFSS	STATUS,Z
+;;			GOTO	NotFirstDigit
+; this is the first digit
+; check flag
+			BTFSS	Flag,_CheckFor8
+			GOTO	GotLowerLevel01b
+; check if first digit is '8'
+			MOVLW	0x8
+			SUBWF	CurrentDigit,w
+			BTFSS	STATUS,Z
+			GOTO	GotLowerLevel01a
+; yes it's the first
+; change state
+; clear flag
+			BCF	Flag,_CheckFor8
+			BSF	Flag,_ToneGen
+			CALL	SetWaitForPulseTimeout
+			CALL	ClearElapsedTime
+			CALL	RedLEDon
+			MOVLW	_WaitingForPulse
+			CALL	SetState
+			GOTO	GotLowerLevelRet
+GotLowerLevel01a:
+; first digit is not '8'
+			BCF	Flag,_CheckFor8		; reset flag
+GotLowerLevelBsy:
+#if LOG
+			CALL	ErrorLog
+#endif
+			CALL	SetDoBusySignalTimeout
+			CALL	ClearElapsedTime
+			CALL	NothingDialedInit
+			MOVLW	_NothingDialed
+			CALL	SetState
+			GOTO	GotLowerLevelRet
+GotLowerLevel01b:
+			BCF	Flag,_CheckFor8		; reset flag
+NotFirstDigit:
+			CALL	StoreDigitToNumber
+			BCF	Flag,_CheckDigitTimeout
+			CLRF	CurrentDigit		; Clear Counter for new digit
+			INCF	DigitsCounter,f
+
+			CALL	CheckNumberValidity	; 38
+			BTFSS	STATUS,Z
+			GOTO	GotLowerLevelBsy	; wrong number
+; number verified OK
+; check if we have exact 3+7 digits in number
+			MOVLW	0x0A		; 10
+			SUBWF	DigitsCounter,w
+			BTFSS	STATUS,Z
+			GOTO	GotLowerLevel01y
+; if we got 3+7 digits number
+			CALL	RedLEDon
+			CALL	DialCellNumber
+			BTFSC	STATUS,Z
+			GOTO	GotLowerLevel01x	; continue if OK
+; error while making a call
+			CALL	SetDoBusySignalTimeout
+			CALL	ClearElapsedTime
+			CALL	NothingDialedInit
+			MOVLW	_NothingDialed
+			CALL	SetState
+			GOTO	GotLowerLevelRet
+GotLowerLevel01x:
+			CALL	RedLEDoff
+			CALL	SetWaitForLineFreeTimeout
+			CALL	ClearElapsedTime
+			MOVLW	_WaitForLineFree
+			CALL	SetState
+			GOTO	GotLowerLevelRet
+GotLowerLevel01y:
+			MOVLW	_NumberBufferLength+1
+			SUBWF	DigitsCounter,w
+			BTFSS	STATUS,C
+			GOTO	GotLowerLevelRet
+; number buffer overflow		
+			MOVLW	_TooManyDigitsError
+			MOVWF	State
+			GOTO	GotLowerLevelRet
+GotLowerLevel02:
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	GotLowerLevelRet
+NumOutOfRange:
+			MOVLW	_NumberOutOfRange
+			MOVWF	State
+			GOTO	GotLowerLevelRet
+
+GotLowerLevelRet:
+			RETURN
+
+;--------------------------------------------------------------------
+ClearNumberBuffer:
+			MOVLW	NumberBuffer
+			MOVWF	FSR
+			MOVLW	_NumberBufferLength
+			MOVWF	temp
+ClearNumberBuffer01:
+			CLRF	INDF
+			INCF	FSR,f
+			DECFSZ	temp,f
+			GOTO	ClearNumberBuffer01
+			RETURN
+
+#if LOG
+;--------------------------------------------------------------------
+ErrorLog:
+			MOVLW	NumberBuffer
+			MOVWF	FSR
+			MOVF	DigitsCounter,f
+			BTFSC	STATUS,Z
+			GOTO	ErrorLog02
+;
+ErrorLog01:
+			MOVLW	0x0A		; replace zero (0xA) with 0x0
+			SUBWF	INDF,w
+			BTFSC	STATUS,Z
+			CLRF	INDF		;
+
+			MOVF	INDF,w
+			ADDLW	'0'
+ErrorLog01a:
+			CALL	T_SendChar
+			INCF	FSR,f
+			DECFSZ	DigitsCounter,f
+			GOTO	ErrorLog01
+			MOVLW	'!'
+			CALL	T_SendChar
+			MOVLW	CR
+			CALL	T_SendChar
+			MOVLW	LF
+			CALL	T_SendChar
+			GOTO	ErrorLogRet
+ErrorLog02:
+			MOVLW	0x0A		; replace zero (0xA) with 0x0
+			SUBWF	CurrentDigit,w
+			BTFSC	STATUS,Z
+			CLRF	CurrentDigit	;
+
+			MOVF	CurrentDigit,w
+			ADDLW	'0'
+			CALL	T_SendChar
+			MOVLW	'*'
+			CALL	T_SendChar
+			MOVLW	CR
+			CALL	T_SendChar
+			MOVLW	LF
+			CALL	T_SendChar
+			GOTO	ErrorLogRet
+ErrorLogRet:
+			RETURN
+#endif
+;--------------------------------------------------------------------
+StoreDigitToNumber:
+			MOVLW	NumberBuffer
+			ADDWF	DigitsCounter,w
+			MOVWF	FSR
+			MOVF	CurrentDigit,w
+			MOVWF	INDF
+			RETURN
+
+;aaa:
+; prepare test values
+			MOVLW	NumberBuffer+0
+			MOVWF	FSR
+			MOVLW	0x3
+			MOVWF	INDF
+			INCF	FSR,f
+			MOVWF	INDF
+			INCF	FSR,f
+;			MOVLW	0x2
+			MOVWF	INDF
+			MOVLW	0x00
+			MOVWF	DigitsCounter
+aab:
+			CALL	CheckNumberValidity
+			GOTO	aab
+;--------------------------------------------------------------------
+; Out: Z is set if OK
+; Fixed running time = 2(CALL)+36=38
+CheckNumberValidity:
+			MOVF	DigitsCounter,f
+			BTFSC	STATUS,Z
+			GOTO	CheckNumberValidityOkE	; if nothing in buffer
+;
+; check first 3 digits for '333'
+			MOVLW	0x3+1
+			SUBWF	DigitsCounter,w
+			BTFSC	STATUS,C
+			GOTO	CheckNumberValidityOk0	; if
+; if less or equal than 3 digits in buffer then do checking
+			MOVLW	NumberBuffer+0
+			MOVWF	FSR
+			MOVF	DigitsCounter,w
+			MOVWF	temp			; 13
+; if one of 3 digits
+CheckNumberValidity00:
+			MOVLW	0x03
+			SUBWF	INDF,w
+			BTFSS	STATUS,Z
+			GOTO	CheckNumberValidityErr0
+; current (first) digit has been verified ok
+			INCF	FSR,f
+			DECFSZ	temp,f
+			GOTO	CheckNumberValidity01
+			GOTO	CheckNumberValidityOk1
+CheckNumberValidity01:
+			MOVLW	0x03			; 22
+			SUBWF	INDF,w
+			BTFSS	STATUS,Z
+			GOTO	CheckNumberValidityErr1
+; current (second) digit has been verified ok
+			INCF	FSR,f
+			DECFSZ	temp,f
+			GOTO	CheckNumberValidity02
+			GOTO	CheckNumberValidityOk2
+CheckNumberValidity02:
+			MOVLW	0x03
+			SUBWF	INDF,w
+			BTFSS	STATUS,Z
+			GOTO	CheckNumberValidityErr	; *
+; current (third) digit has been verified ok
+
+; all digits have been verified OK
+			GOTO	CheckNumberValidityOk
+CheckNumberValidityErr0:
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+CheckNumberValidityErr1:
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+CheckNumberValidityErr:
+			MOVLW	0x01
+			IORLW	0x00
+			RETURN
+CheckNumberValidityOkE:
+			GOTO	$+1
+			GOTO	$+1
+CheckNumberValidityOk0:
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+CheckNumberValidityOk1:
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+CheckNumberValidityOk2:
+			GOTO	$+1
+			GOTO	$+1
+			NOP
+CheckNumberValidityOk:
+			ANDLW	0x00
+			RETURN
+
+;--------------------------------------------------------------------
+DigitOutOfRange:
+			CALL	SetDoBusySignalTimeout
+			CALL	ClearElapsedTime
+			CALL	NothingDialedInit
+			MOVLW	_NothingDialed
+			CALL	SetState
+			RETURN
+
+;--------------------------------------------------------------------
+TooManyDigitsError:
+			CALL	SetDoBusySignalTimeout
+			CALL	ClearElapsedTime
+			CALL	NothingDialedInit
+			MOVLW	_NothingDialed
+			CALL	SetState
+			RETURN
+
+;--------------------------------------------------------------------
+NumberIsDialed:
+; check if number consists of 10 digits exactly
+			MOVLW	_NumberBufferLength
+			SUBWF	DigitsCounter,w
+			BTFSS	STATUS,Z
+			GOTO	NumberIsDialed01
+; OK, number consist of 10 digits
+; check number validity (prefix '333')
+			MOVLW	0x3
+			SUBWF	NumberBuffer+0,w
+			BTFSS	STATUS,Z
+			GOTO	NumberIsDialed01	; 
+			MOVLW	0x3
+			SUBWF	NumberBuffer+1,w
+			BTFSS	STATUS,Z
+			GOTO	NumberIsDialed01	; 
+			MOVLW	0x3
+			SUBWF	NumberBuffer+2,w
+			BTFSS	STATUS,Z
+			GOTO	NumberIsDialed01	; 
+; number is valid
+			CALL	RedLEDon
+			CALL	DialCellNumber
+			BTFSC	STATUS,Z
+			GOTO	NumberIsDialed01x	; continue if OK
+; error while making a call
+			CALL	SetDoBusySignalTimeout
+			CALL	ClearElapsedTime
+			CALL	NothingDialedInit
+			MOVLW	_NothingDialed
+			CALL	SetState
+			GOTO	NumberIsDialedRet
+NumberIsDialed01x:
+
+			CALL	RedLEDoff
+			CALL	SetWaitForLineFreeTimeout
+			CALL	ClearElapsedTime
+			MOVLW	_WaitForLineFree
+			CALL	SetState
+			GOTO	NumberIsDialedRet
+; number not valid
+NumberIsDialed01:
+			CALL	SetDoBusySignalTimeout
+			CALL	ClearElapsedTime
+			CALL	NothingDialedInit
+			MOVLW	_NothingDialed
+			CALL	SetState
+			GOTO	NumberIsDialedRet
+NumberIsDialedRet:
+			RETURN
+
+;--------------------------------------------------------------------
+Confirmation:
+			RETURN
+
+;--------------------------------------------------------------------
+; in: number in memory [NumberBuffer+3..+9] as digits 0x00..0x09
+; out: Z=1 if success
+DialCellNumber:
+; process '0' digits in number
+			MOVLW	NumberBuffer+3
+			MOVWF	FSR
+			MOVLW	0x7		; number length
+			MOVWF	temp
+DialCellNumber01:
+			MOVLW	0x0A		; replace zero (0xA) with 0x0
+			SUBWF	INDF,w
+			BTFSC	STATUS,Z
+			CLRF	INDF		;
+
+			INCF	FSR,f
+			DECFSZ	temp,f
+			GOTO	DialCellNumber01
+
+; convert digits of the number to chars
+			MOVLW	'0'
+			ADDWF	NumberBuffer+3,f
+			ADDWF	NumberBuffer+4,f
+			ADDWF	NumberBuffer+5,f
+			ADDWF	NumberBuffer+6,f
+			ADDWF	NumberBuffer+7,f
+			ADDWF	NumberBuffer+8,f
+			ADDWF	NumberBuffer+9,f
+
+#if LOG
+			MOVF	NumberBuffer+3,w
+			CALL	T_SendChar
+			MOVF	NumberBuffer+4,w
+			CALL	T_SendChar
+			MOVF	NumberBuffer+5,w
+			CALL	T_SendChar
+			MOVF	NumberBuffer+6,w
+			CALL	T_SendChar
+			MOVF	NumberBuffer+7,w
+			CALL	T_SendChar
+			MOVF	NumberBuffer+8,w
+			CALL	T_SendChar
+			MOVF	NumberBuffer+9,w
+			CALL	T_SendChar
+#endif
+#if 1
+
+			CALL	CreateCallW
+			BTFSC	STATUS,Z
+#endif
+			GOTO	DialCellNumber02
+; error
+#if LOG
+			MOVLW	'-'
+			CALL	T_SendChar
+			MOVLW	CR
+			CALL	T_SendChar
+			MOVLW	LF
+			CALL	T_SendChar
+#endif
+			MOVLW	0x01
+			IORLW	0x00
+			GOTO	DialCellNumberRet
+DialCellNumber02:
+#if LOG
+			MOVLW	'+'
+			CALL	T_SendChar
+			MOVLW	CR
+			CALL	T_SendChar
+			MOVLW	LF
+			CALL	T_SendChar
+#endif
+			ANDLW	0x00		; set zero flag
+DialCellNumberRet:
+			RETURN
+
+;--------------------------------------------------------------------
+NumberOutOfRange:
+			CALL	SetDoBusySignalTimeout
+			CALL	ClearElapsedTime
+			CALL	NothingDialedInit
+			MOVLW	_NothingDialed
+			CALL	SetState
+			RETURN
+
+;--------------------------------------------------------------------
+_BysySignalHalfLength	EQU	D'200'
+NothingDialedInit:
+			MOVLW	_BysySignalHalfLength
+			MOVWF	TempCount
+			BSF	Flag,_ToneGen
+			RETURN
+;--------------------------------------------------------------------
+NothingDialed:
+			CALL	GetLineState		; 10
+			BTFSC	STATUS,Z		; 1
+			GOTO	NothingDialed01		; 2
+; high voltage
+NothingDialed0x:
+; change state
+			CALL	RedLEDoff
+			CALL	ClearElapsedTime
+			CALL	SetWaitForLineFreeTimeout
+			MOVLW	_WaitForLineFree
+			CALL	SetState
+			GOTO	NothingDialedRet
+; low voltage
+; create BUSY signal for PBX
+NothingDialed01:
+			CALL	DialToneGen		; 2801
+			BTFSC	STATUS,Z
+			GOTO	NothingDialed0x		; high voltage
+			CALL	TimeoutCheck		; 25
+			BTFSS	STATUS,Z		; 1
+			GOTO	NothingDialed02		; 2
+			GOTO	NothingDialedTimeout
+NothingDialed02:
+#if 0
+; send busy signal forever (until line released)
+			CALL	IncElapsedTime		; 9
+#else
+; send busy signal only during specified time interval
+			CALL	ClearElapsedTime		; 7
+			GOTO	$+1
+#endif
+
+			DECFSZ	TempCount,f
+			GOTO	NothingDialedRet00
+			NOP
+; reload counter
+			MOVLW	_BysySignalHalfLength
+			MOVWF	TempCount
+; enable/disable tone generation
+			MOVLW	1<<_ToneGen
+			XORWF	Flag,f
+
+			GOTO	NothingDialedRet
+
+NothingDialedTimeout:
+; if timeout
+; clear sound bit
+			BCF	RAMportB,_TN1
+			MOVF	RAMportB,w
+			MOVWF	PORTB
+; change state
+			CALL	RedLEDoff
+			CALL	ClearElapsedTime
+			CALL	SetWaitForLineFreeTimeout
+			MOVLW	_WaitForLineFree
+			CALL	SetState
+			GOTO	NothingDialedRet
+NothingDialedRet00:
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+NothingDialedRet:
+
+			RETURN
+
+•;--------------------------------------------------------------------
+; Wait until line voltage is high (for specified time duration)
+WaitForLineFree:
+			CALL	GetLineState		; 10
+			BTFSC	STATUS,Z		; 1
+			GOTO	WaitForLineFree02	; 2
+; high voltage
+			CALL	IncElapsedTime		; 9
+			CALL	TimeoutCheck		; 25
+			BTFSS	STATUS,Z		; 1
+			GOTO	WaitForLineFreeRet
+; timeout
+			CALL	ReleaseCallW
+
+			MOVLW	_Init
+			CALL	SetState
+			GOTO	WaitForLineFreeRet
+; if low voltage
+WaitForLineFree02:
+			CALL	FlashRedLED
+			CALL	ClearElapsedTime
+			GOTO	WaitForLineFreeRet
+WaitForLineFreeRet:
+			RETURN
+
+;--------------------------------------------------------------------
+FlashRedLED:
+			DECFSZ	FlashCountL,f
+			GOTO	FlashRedLED01
+			DECF	FlashCountH,f
+FlashRedLED01:
+			MOVF	FlashCountL,w
+			IORWF	FlashCountH,w
+			BTFSS	STATUS,Z
+			GOTO	FlashRedRet	; not zero
+; zero counter
+			CALL	InitFlashCounter
+			CALL	InverseRedLED
+FlashRedRet:
+			RETURN
+
+;--------------------------------------------------------------------
+InitFlashCounter:
+			MOVLW	0x90
+			MOVWF	FlashCountL
+			MOVLW	0x80
+			MOVWF	FlashCountH
+			RETURN
+
+;--------------------------------------------------------------------
+InverseRedLED:
+			MOVLW	1<<_RedLED
+			XORWF	RAMportA,f
+			GOTO	UpdatePortA
+
+;--------------------------------------------------------------------
+_WaitForPulseTimeout	EQU	D'8000'		; appx 10 seconds
+SetWaitForPulseTimeout:
+			MOVLW	0x00
+			MOVWF	TimeoutG
+			MOVLW	HIGH	_WaitForPulseTimeout
+			MOVWF	TimeoutH
+			MOVLW	LOW	_WaitForPulseTimeout
+			MOVWF	TimeoutL
+			RETURN
+
+;--------------------------------------------------------------------
+_DoBusySignalTimeout	EQU	D'48000'	; appx 60 seconds
+SetDoBusySignalTimeout:
+			MOVLW	0x00
+			MOVWF	TimeoutG
+			MOVLW	HIGH	_DoBusySignalTimeout
+			MOVWF	TimeoutH
+			MOVLW	LOW	_DoBusySignalTimeout
+			MOVWF	TimeoutL
+			RETURN
+
+;--------------------------------------------------------------------
+_WaitForLineFreeTimeout		EQU	D'50'		;
+SetWaitForLineFreeTimeout:
+			MOVLW	0x00
+			MOVWF	TimeoutG
+			MOVLW	HIGH	_WaitForLineFreeTimeout
+			MOVWF	TimeoutH
+			MOVLW	LOW	_WaitForLineFreeTimeout
+			MOVWF	TimeoutL
+			RETURN
+
+;--------------------------------------------------------------------
+_DigitTimeout		EQU	D'3714'		;
+SetDigitTimeout:
+			MOVLW	0x00
+			MOVWF	TimeoutG
+			MOVLW	HIGH	_DigitTimeout
+			MOVWF	TimeoutH
+			MOVLW	LOW	_DigitTimeout
+			MOVWF	TimeoutL
+			RETURN
+
+;--------------------------------------------------------------------
+_NumberTimeout		EQU	D'45530'		;
+_NumberTimeoutG		EQU	D'1'
+SetNumberTimeout:
+			MOVLW	_NumberTimeoutG
+			MOVWF	TimeoutG
+			MOVLW	HIGH	_NumberTimeout
+			MOVWF	TimeoutH
+			MOVLW	LOW	_NumberTimeout
+			MOVWF	TimeoutL
+			RETURN
+
+;--------------------------------------------------------------------
+_LED_OffTimeout		EQU	D'65000'		;
+_LED_OffTimeoutG	EQU	D'0'
+SetLED_OffTimeout:
+			MOVLW	_LED_OffTimeoutG
+			MOVWF	TimeoutG
+			MOVLW	HIGH	_LED_OffTimeout
+			MOVWF	TimeoutH
+			MOVLW	LOW	_LED_OffTimeout
+			MOVWF	TimeoutL
+			RETURN
+;--------------------------------------------------------------------
+_LED_OnTimeout		EQU	D'1000'		;
+_LED_OnTimeoutG		EQU	D'0'
+SetLED_OnTimeout:
+			MOVLW	_LED_OnTimeoutG
+			MOVWF	TimeoutG
+			MOVLW	HIGH	_LED_OnTimeout
+			MOVWF	TimeoutH
+			MOVLW	LOW	_LED_OnTimeout
+			MOVWF	TimeoutL
+			RETURN
+;--------------------------------------------------------------------
+ClearElapsedTime:
+			CLRF	ElapsedTimeG
+			CLRF	ElapsedTimeH
+			CLRF	ElapsedTimeL
+			RETURN
+
+;--------------------------------------------------------------------
+; Timing: 9 commands (incl. CALL)
+IncElapsedTime:
+			INCFSZ	ElapsedTimeL,f
+			GOTO	IE0
+			INCFSZ	ElapsedTimeH,f
+			GOTO	IncElapsedTimeRet
+			INCF	ElapsedTimeG,f
+			RETURN
+IE0:
+			GOTO	IncElapsedTimeRet
+IncElapsedTimeRet:
+			RETURN
+;--------------------------------------------------------------------
+; Fixed timing: 25 cycles (incl. CALL)
+TimeoutCheck:
+; Compare ElapsedTime And specified Time
+; Compare highest bytes
+			MOVF	TimeoutG,w		;
+			SUBWF	ElapsedTimeG,w		; W:=ElapsedTimeG-nn
+			BTFSS	STATUS,C
+			GOTO	TE_ExitG		; C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+			BTFSS	STATUS,Z
+			GOTO	TE_TimeoutG		; ElapsedTimeH>SpecifiedTimeH
+			NOP
+; Compare higher bytes
+; 18 cycles (incl. CALL)
+;TimeoutCheck:
+			MOVF	TimeoutH,w		;
+			SUBWF	ElapsedTimeH,w		; W:=ElapsedTimeH-nn
+			BTFSS	STATUS,C
+			GOTO	TE_Exit01		; C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+			BTFSC	STATUS,Z
+			GOTO	CompareL
+			GOTO	Timeout01		; ElapsedTimeH>SpecifiedTimeH
+Timeout01:
+			GOTO	$+1
+			GOTO	Timeout
+TE_TimeoutG:
+			GOTO	$+1
+TE_ExitG:
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			NOP
+TE_Exit01:
+			GOTO	$+1
+			GOTO	$+1
+			NOP
+			GOTO	TE_Exit
+CompareL:
+; Compare lower bytes
+			MOVF	TimeoutL,W		;
+			SUBWF	ElapsedTimeL,w		;W:=ElapsedTimeL-nn
+			BTFSS	STATUS,C		;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+			GOTO	TE_Exit
+			NOP
+; If ElapsedTime>Timeout Value then we're here
+Timeout:
+			NOP
+			ANDLW	0x00
+			RETURN			; Timeout has been reached
+TE_Exit:
+			MOVLW	0x01
+			IORLW	0x00		; Timeout hasn't been reached
+			RETURN
+
+;--------------------------------------------------------------------
+; Create a Call Command	(guaranteed)
+_NumberOfAttempts2Call	EQU	3
+CreateCallW:
+			MOVLW	_NumberOfAttempts2Call
+			MOVWF	TempCount
+
+; delay (for reset to complete)
+			MOVLW	D'25'	; 10*250ms=2.5sec
+			MOVWF	temp
+CreateCallW01a:
+			CALL	Delay100ms
+			CALL	GetLineState
+			BTFSS	STATUS,Z
+			GOTO	CreateCallW_Err	; if high voltage
+; low voltage
+			DECFSZ	temp,f
+			GOTO	CreateCallW01a
+
+CreateCallW01:
+; initialize connection
+			CALL	InitConnectionW
+			BTFSS	STATUS,Z
+			GOTO	CreateCallW_Err
+			CALL	DelayRest
+			CALL	SendCommand02
+
+			CALL	CheckResponse02a
+			BTFSC	STATUS,Z
+			GOTO	CreateCallW02		; continue if OK
+CreateCallW02x:
+; if no data from ME
+			DECFSZ	TempCount,f
+			GOTO	CreateCallW01	; try again
+			GOTO	CreateCallW_Err	; out of attempts
+CreateCallW02:
+			CALL	CheckResponse02b
+			BTFSC	STATUS,Z
+			GOTO	CreateCallW02a		; continue if OK
+			GOTO	CreateCallW02x
+CreateCallW02a:
+
+; Result is OK
+			ANDLW	0x00
+			RETURN
+CreateCallW_Err:
+			MOVLW	0x01
+			IORLW	0x00
+			RETURN
+
+;--------------------------------------------------------------------
+; Release a Call Command
+_NumberOfAttempts2Release	EQU	3
+ReleaseCallW:
+			MOVLW	_NumberOfAttempts2Release
+			MOVWF	TempCount
+ReleaseCallW01:
+; initialize connection
+			CALL	InitConnectionW
+			BTFSS	STATUS,Z
+			GOTO	ReleaseCallW_Err
+
+			CALL	DelayRest
+			CALL	SendCommand03
+
+			CALL	CheckResponse02a	; ==3a
+			BTFSC	STATUS,Z
+			GOTO	ReleaseCallW02a		; continue if OK
+ReleaseCallW02x:
+; if no data from ME
+			DECFSZ	TempCount,f
+			GOTO	ReleaseCallW01		; try again
+			GOTO	ReleaseCallW_Err	; out of attempts
+ReleaseCallW02a:
+			CALL	CheckResponse03b
+			BTFSC	STATUS,Z
+			GOTO	ReleaseCallW02		; continue if OK
+			GOTO	ReleaseCallW02x
+ReleaseCallW02:
+; Result is OK
+#if DEBUG
+			MOVLW	'r'
+			CALL	T_SendChar
+#endif
+			ANDLW	0x00
+			RETURN
+ReleaseCallW_Err:
+			MOVLW	0x01
+			IORLW	0x00
+			RETURN
+
+;--------------------------------------------------------------------
+DataSet03w:
+			RETLW	0x1F
+			RETLW	0x00
+			RETLW	0x10
+			RETLW	0x40
+			RETLW	0x00
+			RETLW	0x04	; DataLength
+			RETLW	0x00
+			RETLW	0x01
+			RETLW	0x7C
+			RETLW	0x03
+_DataSet03wLength	EQU	$-DataSet03w
+
+;--------------------------------------------------------------------
+; Release a Call command
+SendCommand03:
+; Send command sequence
+; 1F 00 10 40 00 DataLength=04 00 01 7C 03 pn cs
+; initialize checksum
+			CLRF	ChecksumW
+
+			MOVLW	HIGH	DataSet03w
+			MOVWF	DataSetAddrH
+			MOVLW	LOW	DataSet03w
+			MOVWF	DataSetAddrL
+			MOVLW	_DataSet03wLength
+			MOVWF	DataSetLength
+			CLRF	ChecksumW
+
+			CALL	SendDataSet
+			CALL	SendDataSetTail
+			RETURN
+
+;--------------------------------------------------------------------
+DataSet02w:
+			RETLW	0x1F
+			RETLW	0x00
+			RETLW	0x10
+			RETLW	0x40
+			RETLW	0x00
+			RETLW	0x0C	; DataLength
+			RETLW	0x00
+			RETLW	0x01
+			RETLW	0x7C
+			RETLW	0x01
+_DataSet02wLength	EQU	$-DataSet02w
+
+;--------------------------------------------------------------------
+; Create a Call command
+SendCommand02:
+; Send command sequence
+; 1F 00 10 40 00 DataLength=0C 00 01 7C 01 n1 n2 n3 n4 n5 n6 n7 00 pn cs
+; where n1..n7 - number to dial as chars of string
+
+			MOVLW	HIGH	DataSet02w
+			MOVWF	DataSetAddrH
+			MOVLW	LOW	DataSet02w
+			MOVWF	DataSetAddrL
+			MOVLW	_DataSet02wLength
+			MOVWF	DataSetLength
+; initialize checksum
+			CLRF	ChecksumW
+
+			CALL	SendDataSet
+
+; send number to dial
+			MOVF	NumberBuffer+3,w
+			XORWF	ChecksumW,f
+			CALL	P_SendSerial
+
+			MOVF	NumberBuffer+4,w
+			XORWF	ChecksumW,f
+			CALL	P_SendSerial
+
+			MOVF	NumberBuffer+5,w
+			XORWF	ChecksumW,f
+			CALL	P_SendSerial
+
+			MOVF	NumberBuffer+6,w
+			XORWF	ChecksumW,f
+			CALL	P_SendSerial
+
+			MOVF	NumberBuffer+7,w
+			XORWF	ChecksumW,f
+			CALL	P_SendSerial
+
+			MOVF	NumberBuffer+8,w
+			XORWF	ChecksumW,f
+			CALL	P_SendSerial
+
+			MOVF	NumberBuffer+9,w
+			XORWF	ChecksumW,f
+			CALL	P_SendSerial
+
+			MOVLW	0x00
+;			XORWF	ChecksumW,f
+			CALL	P_SendSerial
+
+			CALL	SendDataSetTail
+			RETURN
+
+;--------------------------------------------------------------------
+; Initialize Connection Command
+InitConnection:
+			CALL	SendCommand01
+
+			CALL	CheckResponse01
+			BTFSS	STATUS,Z
+			GOTO	InitConnectionErr
+; increment packet number after successful transfer
+			INCF	PacketNumberW,f
+;;			CALL	SendConfirmation01
+;;			CALL	SendConfirmation01
+
+#if DEBUG
+			MOVLW	'O'
+			CALL	T_SendChar
+#endif
+			GOTO	InitConnection_Ret
+InitConnectionErr:
+;			MOVLW	'x'
+;			CALL	T_SendChar
+			INCF	PacketNumberW,f
+InitConnection_Ret:
+			RETURN
+
+;--------------------------------------------------------------------
+; Initialize Connection Command
+_NumberOfAttempts2Init	EQU	3
+FirstInitConnectionW:
+			MOVLW	_NumberOfAttempts2Init
+			MOVWF	InitConnectionCounter
+FirstInitConnectionW01:
+			CALL	SendCommand01
+
+			CALL	CheckResponse01
+			BTFSS	STATUS,Z
+			GOTO	FirstInitConnectionErrW
+; increment packet number after successful transfer
+			INCF	PacketNumberW,f
+			CALL	DelayRest
+			CALL	SendConfirmation01
+			CALL	SendConfirmation01
+			CALL	DelayRest
+			CALL	SendCommand01a
+			CALL	CheckResponse01a
+			BTFSS	STATUS,Z
+			GOTO	FirstInitConnectionErrW
+			CALL	DelayRest
+			CALL	SendCommand01b
+			CALL	CheckResponseNoVerify
+;			BTFSS	STATUS,Z
+;			GOTO	FirstInitConnectionErrW
+;			CALL	GetDataFromME_Test
+#if DEBUG
+			MOVLW	'i'
+			CALL	T_SendChar
+#endif
+; OK
+			ANDLW	0x00
+			GOTO	FirstInitConnectionW_Ret
+FirstInitConnectionErrW:
+			INCF	PacketNumberW,f
+			DECFSZ	InitConnectionCounter,f
+			GOTO	FirstInitConnectionW01
+; error
+			MOVLW	0x01
+			IORLW	0x00
+FirstInitConnectionW_Ret:
+			RETURN
+
+;--------------------------------------------------------------------
+; Initialize Connection Command
+InitConnectionW:
+			MOVLW	_NumberOfAttempts2Init
+			MOVWF	InitConnectionCounter
+InitConnectionW01:
+			CALL	SendCommand01
+
+			CALL	CheckResponse01
+			BTFSS	STATUS,Z
+			GOTO	InitConnectionErrW
+; increment packet number after successful transfer
+			INCF	PacketNumberW,f
+#if DEBUG
+			MOVLW	'i'
+			CALL	T_SendChar
+#endif
+; OK
+			ANDLW	0x00
+			GOTO	InitConnectionW_Ret
+InitConnectionErrW:
+			INCF	PacketNumberW,f
+			DECFSZ	InitConnectionCounter,f
+			GOTO	InitConnectionW01
+; error
+			MOVLW	0x01
+			IORLW	0x00
+InitConnectionW_Ret:
+			RETURN
+
+;--------------------------------------------------------------------
+; out: Z=1 if OK
+SoftwareResetME:
+; initialize connection
+		CALL	InitConnectionW
+		BTFSC	STATUS,Z
+		GOTO	SoftwareResetMEok
+; error resetting
+		MOVLW	0x01
+		ANDLW	0x00
+		RETURN
+SoftwareResetMEok:
+; software reset
+		CALL	DelayRest
+		CALL	SendCommand01c
+		MOVLW	0x00
+		ANDLW	0x00
+		RETURN
+
+#if 1
+;--------------------------------------------------------------------
+; Confirmation command
+SendConfirmation01:
+; Send sequence
+; [00] [02] [01] 7F [PacketNumber] cs
+; 
+; initialize checksum
+			CLRF	ChecksumW
+
+; [00]
+			MOVF	DATA00,w
+			XORWF	ChecksumW,f
+			CALL	P_SendSerial
+; [02]
+			MOVF	DATA02,w
+			XORWF	ChecksumW,f
+			CALL	P_SendSerial
+; [01]
+			MOVF	DATA01,w
+			XORWF	ChecksumW,f
+			CALL	P_SendSerial
+
+			MOVLW	0x7F
+			XORWF	ChecksumW,f
+			CALL	P_SendSerial
+
+; send current packet number (which was read from the ME)
+			MOVF	PacketNumberR,w
+			XORWF	ChecksumW,f
+			CALL	P_SendSerial
+; send checksum
+			MOVF	ChecksumW,w
+			CALL	P_SendSerial
+			RETURN
+#endif
+;--------------------------------------------------------------------
+DataSet01w:
+			RETLW	0x00
+			RETLW	0xF8
+			RETLW	0x05
+			RETLW	0xE9
+			RETLW	0x00
+			RETLW	0x02
+			RETLW	0x1D
+			RETLW	0x00
+			RETLW	0x1D
+_DataSet01wLength	EQU	$-DataSet01w
+
+;--------------------------------------------------------------------
+; Initialize Connection command
+SendCommand01:
+; Send command sequence
+; 00 F8 05 E9 00 02 1D 00 1D pn cs
+
+			MOVLW	HIGH	DataSet01w
+			MOVWF	DataSetAddrH
+			MOVLW	LOW	DataSet01w
+			MOVWF	DataSetAddrL
+			MOVLW	_DataSet01Length
+			MOVWF	DataSetLength
+; initialize checksum
+			CLRF	ChecksumW
+
+			CALL	SendDataSet
+			CALL	SendDataSetTail
+			RETURN
+
+;--------------------------------------------------------------------
+DataSet01a:
+			RETLW	0x1F
+			RETLW	0x00
+			RETLW	0x1D
+			RETLW	0xD0
+			RETLW	0x00
+			RETLW	0x01
+			RETLW	0x04
+_DataSet01aLength	EQU	$-DataSet01a
+
+;--------------------------------------------------------------------
+SendCommand01a:
+; Send command sequence
+; 1F 00 1D D0 00 01 04 pn cs
+
+			MOVLW	HIGH	DataSet01a
+			MOVWF	DataSetAddrH
+			MOVLW	LOW	DataSet01a
+			MOVWF	DataSetAddrL
+			MOVLW	_DataSet01aLength
+			MOVWF	DataSetLength
+; initialize checksum
+			CLRF	ChecksumW
+
+			CALL	SendDataSet
+			CALL	SendDataSetTail
+			RETURN
+
+;--------------------------------------------------------------------
+DataSet01b:
+			RETLW	0x1F
+			RETLW	0x00
+			RETLW	0x10
+			RETLW	0x40
+			RETLW	0x00
+			RETLW	0x04
+			RETLW	0x00
+			RETLW	0x01
+			RETLW	0x64
+			RETLW	0x01
+_DataSet01bLength	EQU	$-DataSet01b
+
+;--------------------------------------------------------------------
+SendCommand01b:
+; Send command sequence
+; 1F 00 10 40 00 04(==Length) 00 01 64 01 pn cs
+
+			MOVLW	HIGH	DataSet01b
+			MOVWF	DataSetAddrH
+			MOVLW	LOW	DataSet01b
+			MOVWF	DataSetAddrL
+			MOVLW	_DataSet01bLength
+			MOVWF	DataSetLength
+; initialize checksum
+			CLRF	ChecksumW
+
+			CALL	SendDataSet
+			CALL	SendDataSetTail
+			RETURN
+
+;--------------------------------------------------------------------
+DataSet01c:
+			RETLW	0x1F
+			RETLW	0x00
+			RETLW	0x10
+			RETLW	0x40
+			RETLW	0x00
+			RETLW	0x04
+			RETLW	0x00
+			RETLW	0x01
+			RETLW	0x64
+			RETLW	0x03
+_DataSet01cLength	EQU	$-DataSet01c
+
+;--------------------------------------------------------------------
+; Software Reset?
+SendCommand01c:
+; Send command sequence
+; 1F 00 10 40 00 04(==Length) 00 01 64 03 pn cs
+
+			MOVLW	HIGH	DataSet01c
+			MOVWF	DataSetAddrH
+			MOVLW	LOW	DataSet01c
+			MOVWF	DataSetAddrL
+			MOVLW	_DataSet01cLength
+			MOVWF	DataSetLength
+; initialize checksum
+			CLRF	ChecksumW
+
+			CALL	SendDataSet
+			CALL	SendDataSetTail
+			RETURN
+
+;--------------------------------------------------------------------
+; get current character from table in program memory
+; in: W=offset
+GetDataByte:
+			MOVWF	Offset
+			MOVF	DataSetAddrL,w
+			ADDWF	Offset,f	
+			MOVF	DataSetAddrH,w
+			BTFSC	STATUS,C
+			ADDLW	1
+			MOVWF	PCLATH
+			MOVF	Offset,w		
+			MOVWF	PCL			; load computed offset in PCL
+
+;--------------------------------------------------------------------
+; in: DataSetAddrH, DataSetAddrL, DataSetLength
+; out: Z=1 if data is the same (compare successful)
+; also updates ChecksumW
+SendDataSet:
+			CLRF	ByteCounter	; pointer
+SendDataSet01:
+; get data byte from program memory
+			MOVF	ByteCounter,w
+			CALL	GetDataByte
+			XORWF	ChecksumW,f
+			CALL	P_SendSerial
+
+			INCF	ByteCounter,f
+			INCF	ByteCounter,w
+			SUBWF	DataSetLength,w
+			BTFSC	STATUS,C
+			GOTO	SendDataSet01
+			RETURN
+
+;--------------------------------------------------------------------
+; sends PacketNumberW and calculates and sends ChecksumW
+SendDataSetTail:
+; sends packet number
+			MOVF	PacketNumberW,w
+			XORWF	ChecksumW,f
+			CALL	P_SendSerial
+; sends checksum
+			MOVF	ChecksumW,w
+			CALL	P_SendSerial
+			RETURN
+
+;--------------------------------------------------------------------
+VerifyDataSetC:
+			BCF	Flag,_NoDataCompare
+;--------------------------------------------------------------------
+; in: DataSetAddrH, DataSetAddrL, DataSetLength
+; in: Flag,_NoDataCompare
+; out: Z=1 if data is the same (compare successful)
+; also updates Checksum
+VerifyDataSet:
+			CLRF	DATA00
+			CLRF	DATA01
+			CLRF	DATA02
+			CLRF	ByteCounter	; pointer
+VerifyDataSet01:
+			CALL	GetByteFromME
+			BTFSC	STATUS,Z
+			GOTO	VerifyDataSet1FalseA
+; current byte received OK
+			XORWF	ChecksumR,f
+			MOVWF	DataTemp
+		MOVLW	0x00
+		SUBWF	ByteCounter,w
+		BTFSS	STATUS,Z
+		GOTO	VDS01
+; remember first byte from phone to DATA00
+		MOVF	DataTemp,w
+		MOVWF	DATA00
+		GOTO	VDSnxt
+VDS01:
+		MOVLW	0x01
+		SUBWF	ByteCounter,w
+		BTFSS	STATUS,Z
+		GOTO	VDS02
+; remember second byte from phone to DATA01
+		MOVF	DataTemp,w
+		MOVWF	DATA01
+		GOTO	VDSnxt
+VDS02:
+		MOVLW	0x02
+		SUBWF	ByteCounter,w
+		BTFSS	STATUS,Z
+		GOTO	VDS03
+; remember first byte from phone to DATA02
+		MOVF	DataTemp,w
+		MOVWF	DATA02
+		GOTO	VDSnxt
+VerifyDataSet01x:
+			INCF	ByteCounter,f
+			GOTO	VerifyDataSet01
+VDS03:
+VDSnxt:
+			BTFSC	Flag,_NoDataCompare
+			GOTO	VerifyDataSet01x
+; compare with current byte from program memory array
+			MOVF	ByteCounter,w
+			CALL	GetDataByte
+			SUBWF	DataTemp,w
+			BTFSS	STATUS,Z
+			GOTO	VerifyDataSet1False		; compare error
+; compare OK
+			INCF	ByteCounter,f
+			INCF	ByteCounter,w
+			SUBWF	DataSetLength,w
+			BTFSC	STATUS,C
+			GOTO	VerifyDataSet01
+; all data verified OK
+			GOTO	VerifyDataSet1Ok
+VerifyDataSet1FalseA:
+			BTFSS	Flag,_NoDataCompare
+			GOTO	VerifyDataSet1False
+; Result is always OK
+VerifyDataSet1Ok:
+			ANDLW	0x00	; set zero flag
+			GOTO	VerifyDataSetRet
+VerifyDataSet1False:
+			MOVLW	0x01
+			IORLW	0x00	; reset zero flag
+;			GOTO	VerifyDataSetRet
+VerifyDataSetRet:
+			RETURN
+
+;--------------------------------------------------------------------
+; reads packet number (nn) and checksum (sc) and verifies checksum
+; in: Flag,_ReadPacketNumber (if 1 then Reads PacketNumberR)
+; out: Z=1 if data is OK (checksum verified)
+VerifyDataSetTail:
+			CALL	GetByteFromME
+			BTFSC	STATUS,Z
+			GOTO	VerifyDataSetTailFalse
+; current byte received OK
+			BTFSC	Flag,_ReadPacketNumber
+			MOVWF	PacketNumberR
+
+			XORWF	ChecksumR,f
+
+; compare packet number (just read) with PacketNumberR
+			BTFSC	Flag,_ReadPacketNumber
+			GOTO	VerifyDataSetTail0	; skip compare
+			SUBWF	PacketNumberR,w
+			BTFSS	STATUS,Z
+			GOTO	VerifyDataSetTailFalse
+; compare OK
+VerifyDataSetTail0:
+; get checksum value (last byte of the packet)
+			CALL	GetByteFromME
+			BTFSC	STATUS,Z
+			GOTO	VerifyDataSetTailFalse
+; current byte received OK
+			XORWF	ChecksumR,f
+			BTFSS	STATUS,Z
+			GOTO	VerifyDataSetTailFalse	; Checksum error
+; checksum is OK
+			ANDLW	0x00	
+			GOTO	VerifyDataSetTailRet
+VerifyDataSetTailFalse:
+			MOVLW	0x01
+			IORLW	0x00	; reset zero flag
+			GOTO	VerifyDataSetTailRet
+VerifyDataSetTailRet:
+			RETURN
+
+;--------------------------------------------------------------------
+; only checksum is verified
+CheckResponseNoVerify:
+			BSF	Flag,_NoDataCompare
+			CALL	VerifyDataSet
+			BTFSS	STATUS,Z
+			GOTO	CheckResponseNoVerifyFalse
+			BSF	Flag,_ReadPacketNumber
+			CALL	VerifyDataSetTail
+			BTFSS	STATUS,Z
+			GOTO	CheckResponseNoVerifyFalse
+; verified OK
+CheckResponseNoVerifyOk:
+			ANDLW	0x00
+			GOTO	CheckResponseNoVerifyRet
+CheckResponseNoVerifyFalse:
+; response is not recognized
+			MOVLW	0x01
+			IORLW	0x00	; clear zero flag
+;			GOTO	CheckResponseNoVerifyRet
+CheckResponseNoVerifyRet:
+			RETURN
+
+;--------------------------------------------------------------------
+DataSet01:
+			RETLW	0x1F
+			RETLW	0xF8
+			RETLW	0x00
+			RETLW	0xD8
+			RETLW	0x00
+			RETLW	0x01
+			RETLW	0x55
+_DataSet01Length	EQU	$-DataSet01
+
+;--------------------------------------------------------------------
+; Z=1 if OK
+; Should be 3 equal packets:
+; 1F F8 00 D8 00 01 55 nn cs
+; 1F F8 00 D8 00 01 55 nn cs
+; 1F F8 00 D8 00 01 55 nn cs
+CheckResponse01:
+; Packet #1
+			MOVLW	HIGH	DataSet01
+			MOVWF	DataSetAddrH
+			MOVLW	LOW	DataSet01
+			MOVWF	DataSetAddrL
+			MOVLW	_DataSet01Length
+			MOVWF	DataSetLength
+			CLRF	ChecksumR
+
+			CALL	VerifyDataSetC
+			BTFSS	STATUS,Z
+			GOTO	CheckResponse01_False
+			BSF	Flag,_ReadPacketNumber
+			CALL	VerifyDataSetTail
+			BTFSS	STATUS,Z
+			GOTO	CheckResponse01_False
+; Packet #2
+			CLRF	ChecksumR
+			CALL	VerifyDataSetC
+			BTFSS	STATUS,Z
+			GOTO	CheckResponse01_False
+			BCF	Flag,_ReadPacketNumber
+			CALL	VerifyDataSetTail
+			BTFSS	STATUS,Z
+			GOTO	CheckResponse01_False
+; Packet #3
+			CLRF	ChecksumR
+			CALL	VerifyDataSetC
+			BTFSS	STATUS,Z
+			GOTO	CheckResponse01_False
+			BCF	Flag,_ReadPacketNumber
+			CALL	VerifyDataSetTail
+			BTFSS	STATUS,Z
+			GOTO	CheckResponse01_False
+; verified OK
+CheckResponse01_Ok:
+			ANDLW	0x00
+			GOTO	CheckResponse01_Ret
+CheckResponse01_False:
+; response is not recognized
+			MOVLW	0x01
+			IORLW	0x00	; clear zero flag
+;			GOTO	CheckResponse01_Ret
+CheckResponse01_Ret:
+			RETURN
+
+;--------------------------------------------------------------------
+DataSet01ar:
+			RETLW	0x1F
+			RETLW	0x1D
+			RETLW	0x00
+			RETLW	0xD0
+			RETLW	0x00
+			RETLW	0x01
+			RETLW	0x05
+_DataSet01arLength	EQU	$-DataSet01ar
+
+;--------------------------------------------------------------------
+; Should be the following:
+; 1F 1D 00 D0 00 01 05 nn cs
+CheckResponse01a:
+			MOVLW	HIGH	DataSet01ar
+			MOVWF	DataSetAddrH
+			MOVLW	LOW	DataSet01ar
+			MOVWF	DataSetAddrL
+			MOVLW	_DataSet01arLength
+			MOVWF	DataSetLength
+			CLRF	ChecksumR
+
+			CALL	VerifyDataSetC
+			BTFSS	STATUS,Z
+			GOTO	CheckResponse01a_False
+			BSF	Flag,_ReadPacketNumber
+			CALL	VerifyDataSetTail
+			BTFSS	STATUS,Z
+			GOTO	CheckResponse01a_False
+; verified OK
+CheckResponse01a_Ok:
+			ANDLW	0x00
+			GOTO	CheckResponse01a_Ret
+CheckResponse01a_False:
+; response is not recognized
+			MOVLW	0x01
+			IORLW	0x00	; clear zero flag
+;			GOTO	CheckResponse01a_Ret
+CheckResponse01a_Ret:
+			RETURN
+
+;--------------------------------------------------------------------
+DataSet02a:
+			RETLW	0x1F
+			RETLW	0x10
+			RETLW	0x00
+			RETLW	0x7F
+_DataSet02aLength	EQU	$-DataSet02a
+
+;--------------------------------------------------------------------
+; Should be the following:
+; 1F 10 00 7F nn cs
+CheckResponse02a:
+			MOVLW	HIGH	DataSet02a
+			MOVWF	DataSetAddrH
+			MOVLW	LOW	DataSet02a
+			MOVWF	DataSetAddrL
+			MOVLW	_DataSet02aLength
+			MOVWF	DataSetLength
+			CLRF	ChecksumR
+
+			CALL	VerifyDataSetC
+			BTFSS	STATUS,Z
+			GOTO	CheckResponse02a_False
+			BSF	Flag,_ReadPacketNumber
+			CALL	VerifyDataSetTail
+			BTFSS	STATUS,Z
+			GOTO	CheckResponse02a_False
+; verified OK
+CheckResponse02a_Ok:
+			ANDLW	0x00
+			GOTO	CheckResponse02a_Ret
+CheckResponse02a_False:
+; response is not recognized
+			MOVLW	0x01
+			IORLW	0x00	; clear zero flag
+;			GOTO	CheckResponse02a_Ret
+CheckResponse02a_Ret:
+			RETURN
+
+;--------------------------------------------------------------------
+DataSet02b:
+			RETLW	0x1F
+			RETLW	0x10
+			RETLW	0x00
+			RETLW	0x40
+			RETLW	0x00
+			RETLW	0x04
+			RETLW	0x01
+			RETLW	0x01
+			RETLW	0x7C
+			RETLW	0x01
+_DataSet02bLength	EQU	$-DataSet02b
+
+;--------------------------------------------------------------------
+; Should be the following:
+; 1F 10 00 40 00 04 01 01 7C 01 nn cs
+CheckResponse02b:
+			MOVLW	HIGH	DataSet02b
+			MOVWF	DataSetAddrH
+			MOVLW	LOW	DataSet02b
+			MOVWF	DataSetAddrL
+			MOVLW	_DataSet02bLength
+			MOVWF	DataSetLength
+			CLRF	ChecksumR
+
+			CALL	VerifyDataSetC
+			BTFSS	STATUS,Z
+			GOTO	CheckResponse02b_False
+			BSF	Flag,_ReadPacketNumber
+			CALL	VerifyDataSetTail
+			BTFSS	STATUS,Z
+			GOTO	CheckResponse02b_False
+; verified OK
+CheckResponse02b_Ok:
+			ANDLW	0x00
+			GOTO	CheckResponse02b_Ret
+CheckResponse02b_False:
+; response is not recognized
+			MOVLW	0x01
+			IORLW	0x00	; clear zero flag
+;			GOTO	CheckResponse02b_Ret
+CheckResponse02b_Ret:
+			RETURN
+
+;--------------------------------------------------------------------
+DataSet03b:
+			RETLW	0x1F
+			RETLW	0x10
+			RETLW	0x00
+			RETLW	0x40
+			RETLW	0x00
+			RETLW	0x04
+			RETLW	0x01
+			RETLW	0x01
+			RETLW	0x7C
+			RETLW	0x03
+_DataSet03bLength	EQU	$-DataSet03b
+
+;--------------------------------------------------------------------
+; Should be the following:
+; 1F 10 00 40 00 04 01 01 7C 03 nn cs
+CheckResponse03b:
+			MOVLW	HIGH	DataSet03b
+			MOVWF	DataSetAddrH
+			MOVLW	LOW	DataSet03b
+			MOVWF	DataSetAddrL
+			MOVLW	_DataSet03bLength
+			MOVWF	DataSetLength
+			CLRF	ChecksumR
+
+			CALL	VerifyDataSetC
+			BTFSS	STATUS,Z
+			GOTO	CheckResponse03b_False
+			BSF	Flag,_ReadPacketNumber
+			CALL	VerifyDataSetTail
+			BTFSS	STATUS,Z
+			GOTO	CheckResponse03b_False
+; verified OK
+CheckResponse03b_Ok:
+			ANDLW	0x00
+			GOTO	CheckResponse03b_Ret
+CheckResponse03b_False:
+; response is not recognized
+			MOVLW	0x01
+			IORLW	0x00	; clear zero flag
+;			GOTO	CheckResponse03b_Ret
+CheckResponse03b_Ret:
+			RETURN
+
+;--------------------------------------------------------------------
+; send serial data to the phone
+P_SendSerial:
+			GOTO	SendChar
+
+;--------------------------------------------------------------------
+; Checks line voltage (status)
+; Z flag is set if low line voltage (when PBX connects to the line)
+; Timing: 10 commands (including CALL)
+GetLineState:
+			MOVWF	KeepW		; keep accumulator
+			SWAPF	KeepW,f		;
+
+			ANDLW	0x00		; set zero flag
+			BTFSC	PORTB,_LS1	; 
+			ADDLW	0x01		; reset zero flag
+			SWAPF	KeepW,w		; restore accumulator
+			RETURN
+
+;--------------------------------------------------------------------
+; Get current byte from the ME
+; Z=1 if timeout
+;_Timeout		EQU	0x0134	; 0x0134 = (0x150-0x118)/2 = time to detect single packet
+_Timeout		EQU	0x3020	; 50ms (appx) phone timeout
+_TimeoutG		EQU	0x00
+GetByteFromME:
+; Set timeout value
+			MOVLW	_TimeoutG
+			MOVWF	TimeoutG
+			MOVLW	HIGH	_Timeout
+			MOVWF	TimeoutH
+			MOVLW	LOW	_Timeout
+			MOVWF	TimeoutL
+GetByteFromME01:
+			CALL	CheckRX_Status
+			BTFSC	STATUS,Z
+			GOTO	GetByteFromME02	; still no data from the phone
+			GOTO	GetByteFromME03
+GetByteFromME02:
+; Check timeout
+			DECF	TimeoutL,f
+			MOVLW	0xFF
+			SUBWF	TimeoutL,w
+			BTFSS	STATUS,Z
+			GOTO	GetByteFromME01	; continue waiting
+			DECF	TimeoutH,f
+			MOVLW	0xFF
+			SUBWF	TimeoutH,w
+			BTFSS	STATUS,Z
+			GOTO	GetByteFromME01	; continue waiting
+			DECF	TimeoutG,f
+			MOVLW	0xFF
+			SUBWF	TimeoutG,w
+			BTFSS	STATUS,Z
+			GOTO	GetByteFromME01	; continue waiting
+; timeout expired
+			MOVLW	0x00
+			BSF	STATUS,Z
+			GOTO	GetByteFromMEFin
+GetByteFromME03:
+; get phone data
+			GOTO	GetChar_
+GetChar_Ret:		BCF	STATUS,Z
+;			GOTO	GetByteFromMEFin
+GetByteFromMEFin:
+			RETURN
+
+;--------------------------------------------------------------------
+; Controller to ME communications
+; get character from serial port
+; RX1 pin on PORTB
+; Do not make a CALL to here
+GetChar:
+; software implemented communication routines
+; Wait for start pulse
+; check RX line
+GetChar_:
+			BSF	Flag,_Parity
+			CLRF	RX_TempChar
+			CALL	RS232_Delay
+; check RX line
+			BTFSS	PORTB,_RX1	;^
+			GOTO	RX_Error_
+			CALL	RS232_Delay2
+; Get 8 bits
+; 0
+			BTFSS	PORTB,_RX1	;^
+			BSF	RX_TempChar,0
+			CALL	RS232_Delay2
+; 1
+			BTFSS	PORTB,_RX1	;^
+			BSF	RX_TempChar,1
+			CALL	RS232_Delay2
+; 2
+			BTFSS	PORTB,_RX1	;^
+			BSF	RX_TempChar,2
+			CALL	RS232_Delay2
+; 3
+			BTFSS	PORTB,_RX1	;^
+			BSF	RX_TempChar,3
+			CALL	RS232_Delay2
+; 4
+			BTFSS	PORTB,_RX1	;^
+			BSF	RX_TempChar,4
+			CALL	RS232_Delay2
+; 5
+			BTFSS	PORTB,_RX1	;^
+			BSF	RX_TempChar,5
+			CALL	RS232_Delay2
+; 6
+			BTFSS	PORTB,_RX1	;^
+			BSF	RX_TempChar,6
+			CALL	RS232_Delay2
+; 7
+			BTFSS	PORTB,_RX1	;^
+			BSF	RX_TempChar,7
+			CALL	RS232_Delay2
+
+			BTFSS	PORTB,_RX1	;^
+			BCF	Flag,_Parity
+			CALL	RS232_Delay2
+
+; Check Stop bit - should be always 1
+			BTFSC	PORTB,_RX1	;^
+			GOTO	RX_Error_
+
+; calculate parity bit
+			MOVF	RX_TempChar,w
+			MOVWF	temp
+			SWAPF	temp,w
+			XORWF	temp,f
+
+			MOVF	temp,w
+			RRF	temp,f
+			RRF	temp,f
+			XORWF	temp,f
+
+			MOVF	temp,w
+			RRF	temp,f
+			XORWF	temp,f
+
+; check parity validity
+			MOVF	temp,w
+			XORWF	Flag,w
+			ANDLW	0x01
+			BTFSS	STATUS,Z
+			GOTO	RX_Error_
+; do nothing
+RX_Error_:
+			MOVF	RX_TempChar,w
+			GOTO	GetChar_Ret	; RETURN
+
+;--------------------------------------------------------------------
+CheckRX_Status:
+; Zero flag is SET when data is NOT ready
+; software implementation
+; checks presense of START pulse in this case
+			MOVWF	temp
+			SWAPF	temp,f
+			MOVLW	0x01
+			BTFSS	PORTB,_RX1	;^
+			MOVLW	0x00
+			IORLW	0x00		; check for zero
+			SWAPF	temp,w		; no flags affected
+			RETURN
+
+;--------------------------------------------------------------------
+InitSerial:
+			RETURN
+		
+#if CLOCK==9216000
+; OK
+#else
+	Error "Different Clock Speed"
+#endif
+RS232_Delay:	; 114 commands here (incl. CALL)
+;#if !DEBUG
+; half period == 120 commands
+			MOVLW	.10
+			MOVWF	temp
+RS232_Delay01:
+			GOTO	$+1	; 2
+			GOTO	$+1	; 2
+			GOTO	$+1	; 2
+			NOP		; 1
+			DECFSZ	temp,f	; 3
+			GOTO	RS232_Delay01	;
+			NOP		;
+
+			GOTO	$+1
+			GOTO	$+1
+
+			GOTO	$+1
+			GOTO	$+1
+;#endif
+			RETURN
+
+;--------------------------------------------------------------------
+RS232_Delay2:
+; delay half pariod of required frequency
+; for 9.216MHz resonator and 9600 bits/sec
+; 1 command=.434027778 mks
+; Period T=1000000/9600=104.166mks or 240 commands
+#if CLOCK==9216000
+; OK
+#else
+	Error "Different Clock Speed"
+#endif
+;#if !DEBUG
+; period == 240 commands ; 230 here (including CALL)
+			MOVLW	.22
+			MOVWF	temp
+RS232_Delay2_01:
+			GOTO	$+1	; 2
+			GOTO	$+1	; 2
+			GOTO	$+1	; 2
+			NOP		; 1
+			DECFSZ	temp,f	; 3
+			GOTO	RS232_Delay2_01	;
+			NOP		;
+
+			GOTO	$+1
+			GOTO	$+1
+;#endif
+			RETURN
+
+;--------------------------------------------------------------------
+; Controller to ME communications
+; send char to serial port
+SendChar:
+; software implemented serial communications
+			MOVWF	TempChar	; remember value
+; assume that TX is 1 initially
+
+; Calculate parity bit (if needed)
+			BCF	Flag,_Parity
+			MOVWF	temp
+			SWAPF	temp,w
+			XORWF	temp,f
+
+			MOVF	temp,w
+			RRF	temp,f
+			RRF	temp,f
+			XORWF	temp,f
+
+			MOVF	temp,w
+			RRF	temp,f
+			XORWF	temp,f
+			BTFSS	temp,0
+			BSF	Flag,_Parity	; set parity bit
+
+; Send 'Start' bit
+			ANDLW	0x00
+			CALL	TX_Out_
+
+			MOVLW	0x01
+			ANDWF	TempChar,w
+			CALL	TX_Out_
+			MOVLW	0x02
+			ANDWF	TempChar,w
+			CALL	TX_Out_
+			MOVLW	0x04
+			ANDWF	TempChar,w
+			CALL	TX_Out_
+			MOVLW	0x08
+			ANDWF	TempChar,w
+			CALL	TX_Out_
+			MOVLW	0x10
+			ANDWF	TempChar,w
+			CALL	TX_Out_
+			MOVLW	0x20
+			ANDWF	TempChar,w
+			CALL	TX_Out_
+			MOVLW	0x40
+			ANDWF	TempChar,w
+			CALL	TX_Out_
+			MOVLW	0x80
+			ANDWF	TempChar,w
+			CALL	TX_Out_
+
+; send PARITY bit
+			MOVLW	(1<<_Parity)	; just test bit
+			ANDWF	Flag,w
+			CALL	TX_Out_
+
+; Send 'Stop' bit
+			CLRW
+			ADDLW	0x01
+			CALL	TX_Out_
+; set TX back to 1
+			MOVF	TempChar,w
+			RETURN
+
+;--------------------------------------------------------------------
+TX_Out_:
+			BTFSC	STATUS,Z	;^
+			GOTO	TX_OUT01_
+			NOP
+			BCF	RAMportB,_TX1
+			MOVF	RAMportB,w
+			MOVWF	PORTB
+			GOTO	RS232_Delay2
+TX_OUT01_:		
+			BSF	RAMportB,_TX1
+			MOVF	RAMportB,w
+			MOVWF	PORTB
+			GOTO	RS232_Delay2
+
+#if PIC16F877
+; Controller to PC terminal communications
+; _TTX pin on PORTC
+;--------------------------------------------------------------------
+; send char to serial port
+T_SendChar:
+; software implemented serial communications
+
+			MOVWF	TempChar	; remember value
+; assume that TX is 1 initially
+
+#if PARITY
+; Calculate parity bit (if needed)
+			BCF	Flag,_Parity
+			MOVWF	temp
+			SWAPF	temp,w
+			XORWF	temp,f
+
+			MOVF	temp,w
+			RRF	temp,f
+			RRF	temp,f
+			XORWF	temp,f
+
+			MOVF	temp,w
+			RRF	temp,f
+			XORWF	temp,f
+			BTFSS	temp,0
+			BSF	Flag,_Parity	; set parity bit
+#endif
+; Send 'Start' bit
+			ANDLW	0x00
+			CALL	T_TX_Out_
+
+			MOVLW	0x01
+			ANDWF	TempChar,w
+			CALL	T_TX_Out_
+			MOVLW	0x02
+			ANDWF	TempChar,w
+			CALL	T_TX_Out_
+			MOVLW	0x04
+			ANDWF	TempChar,w
+			CALL	T_TX_Out_
+			MOVLW	0x08
+			ANDWF	TempChar,w
+			CALL	T_TX_Out_
+			MOVLW	0x10
+			ANDWF	TempChar,w
+			CALL	T_TX_Out_
+			MOVLW	0x20
+			ANDWF	TempChar,w
+			CALL	T_TX_Out_
+			MOVLW	0x40
+			ANDWF	TempChar,w
+			CALL	T_TX_Out_
+			MOVLW	0x80
+			ANDWF	TempChar,w
+			CALL	T_TX_Out_
+
+#if PARITY
+; send PARITY bit
+			MOVLW	(1<<_Parity)	; just test bit
+			ANDWF	Flag,w
+			CALL	T_TX_Out_
+#endif
+; Send 'Stop' bit
+			MOVLW	0x01
+			BCF	STATUS,Z
+			CALL	T_TX_Out_
+; set TX back to 1
+			MOVF	TempChar,w
+			RETURN
+
+;--------------------------------------------------------------------
+T_TX_Out_:
+			BTFSS	STATUS,Z
+			GOTO	T_TX_OUT01_
+			NOP
+			BCF	RAMportC,_TTX
+			MOVF	RAMportC,w
+			MOVWF	PORTC
+			GOTO	RS232_Delay2
+T_TX_OUT01_:		
+			BSF	RAMportC,_TTX
+			MOVF	RAMportC,w
+			MOVWF	PORTC
+			GOTO	RS232_Delay2
+#endif
+
+;--------------------------------------------------------------------
+DelayLED:
+; 250ms
+			MOVLW	D'250'
+			MOVWF	DelayTemp2
+			GOTO	Delay100ms01
+;--------------------------------------------------------------------
+Delay100ms:
+			MOVLW	D'1'
+			MOVWF	DelayTemp2
+			GOTO	Delay100ms01
+;--------------------------------------------------------------------
+DelayRest1:
+			MOVLW	D'200'
+			MOVWF	DelayTemp2
+			GOTO	Delay100ms01
+DelayRest:
+; 255ms
+			MOVLW	D'255'
+			MOVWF	DelayTemp2
+Delay100ms01:
+			GOTO	$+1
+			GOTO	$+1
+; Delay1ms
+#if CLOCK==9216000
+; =1000mks=2304 commands
+; 2(call)+4+17+23*99+2(return)
+			MOVLW	D'100'
+			MOVWF	DelayTemp1
+			GOTO	Delay100mks02
+Delay100mks01:
+			GOTO	$+1
+			GOTO	$+1
+Delay100mks02:
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			DECFSZ	DelayTemp1,f
+			GOTO	Delay100mks01	; 23 commands this cycle
+#else
+		ERROR
+#endif
+			DECFSZ	DelayTemp2,f
+			GOTO	Delay100ms01
+			RETURN
+
+#if PIC16F877
+;--------------------------------------------------------------------
+CheckT_RX_Status:
+; Zero flag is SET when data is NOT ready
+; software implementation
+; checks presense of START pulse in this case
+			MOVWF	temp
+			SWAPF	temp,f
+			MOVLW	0x01
+			BTFSC	PORTC,_TRX
+			MOVLW	0x00
+			IORLW	0x00		; check for zero
+			SWAPF	temp,w		; no flags affected
+			RETURN
+
+;--------------------------------------------------------------------
+; Controller to PC terminal communications
+; get character from serial port
+; TRX pin on PORTC
+T_GetChar:
+; software implemented communication routines
+; Wait for start pulse
+; check RX line
+T_SW_GetCharW_:
+			BTFSC	PORTC,_TRX
+			GOTO	T_SW_GetCharW_
+T_GetChar_:
+#if PARITY
+			BSF	Flag,_Parity
+#endif
+			CLRF	RX_TempChar
+			CALL	RS232_Delay
+; check RX line
+			BTFSC	PORTC,_TRX
+			GOTO	T_RX_Error_
+			CALL	RS232_Delay2
+; Get 8 bits
+; 0
+			BTFSC	PORTC,_TRX
+			BSF	RX_TempChar,0
+			CALL	RS232_Delay2
+; 1
+			BTFSC	PORTC,_TRX
+			BSF	RX_TempChar,1
+			CALL	RS232_Delay2
+; 2
+			BTFSC	PORTC,_TRX
+			BSF	RX_TempChar,2
+			CALL	RS232_Delay2
+; 3
+			BTFSC	PORTC,_TRX
+			BSF	RX_TempChar,3
+			CALL	RS232_Delay2
+; 4
+			BTFSC	PORTC,_TRX
+			BSF	RX_TempChar,4
+			CALL	RS232_Delay2
+; 5
+			BTFSC	PORTC,_TRX
+			BSF	RX_TempChar,5
+			CALL	RS232_Delay2
+; 6
+			BTFSC	PORTC,_TRX
+			BSF	RX_TempChar,6
+			CALL	RS232_Delay2
+; 7
+			BTFSC	PORTC,_TRX
+			BSF	RX_TempChar,7
+			CALL	RS232_Delay2
+
+#if PARITY
+			BTFSC	PORTC,_TRX
+			BCF	Flag,_Parity
+			CALL	RS232_Delay2
+#endif
+; Check Stop bit - should be always 1
+			BTFSS	PORTC,_TRX
+			GOTO	T_RX_Error_
+
+#if PARITY
+; calculate parity bit
+			MOVF	RX_TempChar,w
+			MOVWF	temp
+			SWAPF	temp,w
+			XORWF	temp,f
+
+			MOVF	temp,w
+			RRF	temp,f
+			RRF	temp,f
+			XORWF	temp,f
+
+			MOVF	temp,w
+			RRF	temp,f
+			XORWF	temp,f
+
+; check parity validity
+			MOVF	temp,w
+			XORWF	Flag,w
+			ANDLW	0x01
+			BTFSS	STATUS,Z
+			GOTO	T_RX_Error_
+; do nothing
+#endif
+T_RX_Error_:
+			MOVF	RX_TempChar,w
+			RETURN
+#endif
+
+;--------------------------------------------------------------------
+CriticalError:
+CriticalError01:
+			CALL	RedLEDon
+			CALL	DelayRest
+			CALL	RedLEDoff
+			CALL	DelayRest
+			GOTO	CriticalError01
+
+;--------------------------------------------------------------------
+; Timing: 20 commands
+RedLEDon:
+			BCF	RAMportA,_RedLED		; 1
+			GOTO	UpdatePortA		; 19
+
+;--------------------------------------------------------------------
+; Timing: 20 commands
+RedLEDoff:
+			BSF	RAMportA,_RedLED		; 1
+			GOTO	UpdatePortA		; 19
+
+;--------------------------------------------------------------------
+;----------- Update PORTA based on memory mirror cell ---------------
+UpdatePortA:
+			MOVWF	temp
+			MOVF	RAMportA,w
+			MOVWF	PORTA
+			MOVF	temp,w
+			RETURN
+
+;--------------------------------------------------------------------
+;----------- Update PORTB based on memory mirror cell ---------------
+UpdatePortB:
+			MOVWF	temp
+			MOVF	RAMportB,w
+			MOVWF	PORTB
+			MOVF	temp,w
+			RETURN
+
+
+;--------------------------------------------------------------------
+PowerOnInit:
+; disable interrupts
+			CLRF	INTCON
+
+			BSF	STATUS,RP0	; select bank 1
+#if PIC16F877
+; configure AN0..AN7 for digital operation
+			MOVLW	B'10000110'
+			MOVWF	ADCON0	; select ADCON1
+#endif
+			MOVLW	_Init_A
+			MOVWF	PORTA		; TRISA
+			MOVLW	_Init_B
+			MOVWF	PORTB		; TRISB
+#if PIC16F877
+			MOVLW	_Init_C
+			MOVWF	PORTC		; TRISC
+#endif
+			BCF	STATUS,RP0	; select bank 0
+
+#if !PIC16F877
+			MOVLW	0x00	;(1<<_TX1)|(1<<_TX2)	;^
+#else
+			MOVLW	0x00	; (1<<_TX1)	;^
+#endif
+			MOVWF	RAMportB
+			MOVWF	PORTB
+
+#if !PIC16F877
+			MOVLW	0x00	;(1<<_TX3)	;^
+#else
+			MOVLW	0x00
+#endif
+			MOVWF	RAMportA
+			MOVWF	PORTA
+
+#if PIC16F877
+			MOVLW	(1<<_TTX)
+			MOVWF	PORTC
+#endif
+			RETURN
+
+
+#if PIC16F877
+;--------------------------------------------------------------------
+GetDataFromME_Test:
+	; used for testing - works fine (on PIC16F877)
+; place bytes to test buffer
+		MOVLW	TestBuffer
+		MOVWF	FSR
+Cycle00r:
+		CALL	GetByteFromME
+		BTFSC	STATUS,Z
+		GOTO	CheckResponse01_False00
+; current byte received OK
+		MOVWF	INDF
+		INCF	FSR,f
+		MOVLW	TestBuffer+_TestBufferLength
+		SUBWF	FSR,w
+		BTFSS	STATUS,Z
+		GOTO	Cycle00r
+		MOVLW	TestBuffer+_TestBufferLength
+		MOVWF	CurrentFSR
+CheckResponse01_False00:
+; remember current FSR value
+		MOVF	FSR,w
+		MOVWF	CurrentFSR
+		MOVLW	TestBuffer
+		MOVWF	FSR
+Cycle00:
+; compare FSR
+		MOVF	CurrentFSR,w
+		SUBWF	FSR,w
+		BTFSC	STATUS,Z
+		GOTO	Finish
+; send current byte to PC
+		MOVF	INDF,w
+		CALL	T_SendChar
+		INCF	FSR,f
+		GOTO	Cycle00
+Finish:
+		RETURN
+#endif
+
+	END
+

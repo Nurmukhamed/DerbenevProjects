@@ -1,0 +1,1417 @@
+MPASM  5.06                        3IM_VF.ASM   7-13-2007  17:24:02         PAGE  1
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00001 ;******************************************************************
+                      00002 ;PROGRAM                :       V/F control of 3-Phase Induction Motor
+                      00003 ;MICROCONTROLLER        :       PIC18XXX        
+                      00004 ;CRYSTAL FREQUENCY      :       20MHz
+                      00005 ;DRIVER IC USED         :       IR21XX
+                      00006 ;IGBT used              :       CPV364M4U
+                      00007 ;******************************************************************
+                      00008 ;Documents to be refered with this :
+                      00009 ;  a)  Diagram of control circuit
+                      00010 ;  b)  Application note: 3-Phase Induction Motor control using PIC18XXX
+                      00011 ;******************************************************************
+                      00012 ;AUTHOR         :       Padmaraja Yedamale , Appliance Group
+                      00013 ;DATE           :       20-Dec-2001
+                      00014 ;Version        :       V1.0
+                      00015 ;******************************************************************
+                      00016 ;Description:-
+                      00017 ;------------
+                      00018 ;By varying the frequency of supply to the Induction motor we can control the 
+                      00019 ;speed of the motor. But by varying only frequency, changes the flux
+                      00020 ;also which results in changes in torque. So to keep the flux, hence
+                      00021 ;torque, the magnitude of voltage applied also needs to be changed. Or in other
+                      00022 ;words, the ration of V/F needs to be kept constant throughout the
+                      00023 ;operating range. 
+                      00024 ;To control a 3 phase Induction motor, it needs 3 PWMs to control the 3
+                      00025 ;phase inverter. PIC18XXX has 2 hardware PWMs. Third PWM is generated in
+                      00026 ;the software and output to one of the port pins.
+                      00027 ;
+                      00028 ;----------------------------------------------------------------
+                      00029         include         <p18f452.inc>
+                      00001         LIST
+                      00002 ; P18F452.INC  Standard Header File, Version 1.4   Microchip Technology, Inc.
+                      00983         LIST
+                      00030         include         <3im_vf.inc>
+                      00001 ;User defined variables
+                      00002 ;---------------------------------------------------------------------------------------
+                      00003 ;Oscillator frequency
+                      00004 #define OSCILLATOR      d'20000000'
+                      00005 ;---------------------------------------------------------------------------------------
+                      00006 ;Timer0 prescaler
+                      00007 #define TIMER0_PRESCALE d'16'
+                      00008 ;---------------------------------------------------------------------------------------
+                      00009 ;number of entries in the sine table, or the sampling frequency
+                      00010 #define SINE_TABLE_ENTRIES      d'19'
+                      00011 ;---------------------------------------------------------------------------------------
+  00000024            00012 SAMPLES_PER_CYCLE = (SINE_TABLE_ENTRIES-1)*d'2'
+  004C4B40            00013 INSTRUCTION_CYCLE = (OSCILLATOR)/d'4'
+  000087A2            00014 FREQUENCY_SCALE = (INSTRUCTION_CYCLE/SAMPLES_PER_CYCLE)/(TIMER0_PRESCALE/4)
+                      00015 ;Timer prescale/4 is done to componsate ADC multiplication factor of 4 to the frequency)
+                      00016 ;---------------------------------------------------------------------------------------
+                      00017 ;PWM frequency definition
+                      00018 #define TIMER2_PRESCALE d'01'
+                      00019 #define PWM_FREQUENCY   d'20000'
+  000000F9            00020 PR2_VALUE = (OSCILLATOR/(4*PWM_FREQUENCY*TIMER2_PRESCALE))-1
+MPASM  5.06                        3IM_VF.ASM   7-13-2007  17:24:02         PAGE  2
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00021 ;---------------------------------------------------------------------------------------
+                      00022 ;ADC initialization
+                      00023 #define Fosc_by_2       b'000'
+                      00024 #define Fosc_by_8       b'001'
+                      00025 #define Fosc_by_32      b'010'
+                      00026 #define FRC             b'011'
+                      00027 #define Fosc_by_4       b'100'
+                      00028 #define Fosc_by_16      b'101'
+                      00029 #define Fosc_by_64      b'110'
+                      00030 
+                      00031 #define ADC_CLOCK       Fosc_by_32
+                      00032 #define ADC_CHANNEL     d'0'
+                      00033 #define ADC_ON_BIT      b'1'
+                      00034 #define LEFT_JUSTIFIED
+                      00035 #define ADC_PORT_CONFIG b'1110' ;Refer the table in the manual for selection
+                      00036 
+  00000081            00037 ADCON0_VALUE = ((ADC_CLOCK<<6)|(ADC_CHANNEL<<4)|(ADC_ON_BIT))
+                      00038 
+                      00039         if ((ADC_CLOCK==Fosc_by_2)||(ADC_CLOCK ==Fosc_by_8)||(ADC_CLOCK ==Fosc_by_32)||(ADC_CLOCK==FRC))
+                      00040         ifndef  LEFT_JUSTIFIED
+                      00041 ADCON1_VALUE = ((1<<7) | (ADC_PORT_CONFIG))
+                      00042         else
+  0000000E            00043 ADCON1_VALUE = ADC_PORT_CONFIG
+                      00044         endif
+                      00045         endif
+                      00046         if      ((ADC_CLOCK==Fosc_by_4)||(ADC_CLOCK==Fosc_by_16)||(ADC_CLOCK==Fosc_by_64))      
+                      00047         ifndef  LEFT_JUSTIFIED
+                      00048 ADCON1_VALUE = ((1<<7) |(1<<6)| (ADC_PORT_CONFIG))
+                      00049         else
+                      00050 ADCON1_VALUE = ( (1<<6)| (ADC_PORT_CONFIG))
+                      00051         endif
+                      00052         endif
+                      00053 ;---------------------------------------------------------------------------------------
+                      00054 ;Port definitions
+                      00055 #define DRIVER_ENABLE_PORT      PORTB
+                      00056 #define DRIVER_ENABLE_BIT       3
+                      00057 #define FAULT_BIT       4
+                      00058 #define FWD_REV_KEY     4
+                      00059 #define RUN_STOP_KEY    5
+                      00060 #define PWM3_PORT       PORTC
+                      00061 #define PWM3_PORT_PIN   3
+                      00062 #define PORT_LED1       PORTA
+                      00063 #define LED1            2
+                      00064 #define PORT_LED2       PORTA
+                      00065 #define LED2            3
+                      00066 ;---------------------------------------------------------------------------------------
+                      00067 
+                      00031 #include "ram.asm"
+                      00001 #define BASERAM 0x20
+                      00002 
+  00000020            00003 PWM3_DUTYCYCLE          EQU     BASERAM+0x00    ;Duty cycle setting of software PWM
+  00000021            00004 TABLE_OFFSET1           EQU     BASERAM+0x01    ;Phase1 offset to the Sine table(0)
+  00000022            00005 TABLE_OFFSET2           EQU     BASERAM+0x02    ;Phase2 offset to the Sine table(120)
+MPASM  5.06                        3IM_VF.ASM   7-13-2007  17:24:02         PAGE  3
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+  00000023            00006 TABLE_OFFSET3           EQU     BASERAM+0x03    ;Phase3 offset to the Sine table(240)
+  00000024            00007 COUNTER                 EQU     BASERAM+0x04    ;General counters
+  00000025            00008 COUNTER1                EQU     BASERAM+0x05
+  00000026            00009 FLAGS                   EQU     BASERAM+0x06    ;Flags registers used to indicate different status
+  00000027            00010 FLAGS1                  EQU     BASERAM+0x07
+  00000028            00011 FREQ_REF_H              EQU     BASERAM+0x08    ;Referance Frequency input in counts
+  00000029            00012 FREQ_REF_L              EQU     BASERAM+0x09
+  0000002A            00013 FREQUENCY               EQU     BASERAM+0x0A
+  0000002B            00014 CCPR1L_TEMP             EQU     BASERAM+0x0B   ;Temporary locations
+  0000002C            00015 CCPR2L_TEMP             EQU     BASERAM+0x0C
+  0000002D            00016 TEMP                    EQU     BASERAM+0x0D
+  0000002E            00017 TEMP1                   EQU     BASERAM+0x0E
+  0000002F            00018 TEMP_LOCATION           EQU     BASERAM+0x0F    ; 2 bytes
+  00000031            00019 SINE_TABLE              EQU     BASERAM+0x11                    ;Sine table
+                      00020 
+                      00032 ;----------------------------------------------------------------
+                      00033 
+                      00034 #define TIMER0_OV_FLAG  0
+                      00035 #define OFFSET1_FLAG    4
+                      00036 #define OFFSET2_FLAG    5
+                      00037 #define OFFSET3_FLAG    6
+                      00038 #define MOTOR_DIRECTION 7
+                      00039 #define MOTOR_RUNNING   1
+                      00040 #define DEBOUNCE        0
+                      00041 #define ON_OFF_FLAG     1
+                      00042 #define DELAY_COUNT1    0xFF
+                      00043 #define DELAY_COUNT2    0xFF
+                      00044 
+                      00045 ;===============================================================
+                      00046 ;RAM locations in Access bank, uninitialized
+                      00047 
+                      00048 ;----------------------------------------------------------------
+000000                00049                 ORG     0x0000
+000000                00050 STARTUP:
+000000 EF0E F000      00051         goto    Start           ;Reset Vector address 
+                      00052         
+000008                00053                 ORG     0x0008
+000008 EF47 F000      00054         goto    ISR_HIGH        ;Higher priority ISR at 0x0008
+                      00055 
+000018                00056                 ORG     0x0018
+000018                00057 PRG_LOW:
+000018 EF62 F000      00058         goto    ISR_LOW         ;Lower priority ISR at 0x0018
+                      00059 
+                      00060 ;****************************************************************
+                      00061 ;PROG1  code
+00001C                00062 Start
+                      00063 ;****************************************************************
+                      00064 ;Initialization of the Ports and timers
+00001C 6A26           00065         clrf    FLAGS                           ;Clear the flags
+00001E 6A94           00066         clrf    TRISC                           ;PORTC all output
+000020 6A82           00067         clrf    PORTC
+000022 6A93           00068         clrf    TRISB                           ;PORTB all output
+000024 6A81           00069         clrf    PORTB
+MPASM  5.06                        3IM_VF.ASM   7-13-2007  17:24:02         PAGE  4
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+000026 8893           00070         bsf     TRISB,FAULT_BIT         ;Fault input from driver
+000028 0E0C           00071         movlw   0x0C
+00002A 6EBD           00072         movwf   CCP1CON                 ;CCP1 and CCP2 configured to PWM
+00002C 6EBA           00073         movwf   CCP2CON
+00002E 84CA           00074         bsf     T2CON,2                 ;Timer2 ON
+000030 0EF9           00075         movlw   PR2_VALUE                       ;Load PR2 value to PR2 register
+000032 6ECB           00076         movwf   PR2
+000034 0E90           00077         movlw   0x90                            
+000036 6EBE           00078         movwf   CCPR1L
+000038 6EBB           00079         movwf   CCPR2L
+00003A 0E81           00080         movlw   0x81                    ;Timer1 prescaler 1:2
+00003C 6ECD           00081         movwf   T1CON
+                      00082 
+00003E ECE7 F000      00083         call    Init_Motor_Parameters   ;Initialize motor parameters
+000042 ECFD F000      00084         call    COPY_TABLE_TO_RAM               
+                      00085 ;******************************************************************
+                      00086 ;Initialize ADC registers
+000046 0E81           00087         movlw   ADCON0_VALUE    ;From ".inc" file
+000048 6EC2           00088         movwf   ADCON0
+00004A 0E0E           00089         movlw   ADCON1_VALUE    ;From ".inc" file
+00004C 6EC1           00090         movwf   ADCON1
+00004E 0E33           00091         movlw   0x33            ;RA0,RA4,RA5 inputs,RA2&RA3-Outputs
+000050 6E92           00092         movwf   TRISA   ;
+                      00093         
+000052 8681           00094         bsf     DRIVER_ENABLE_PORT,DRIVER_ENABLE_BIT    ;Enable the driver chip
+                      00095 
+                      00096 ;******************************************************************
+                      00097 ;Timre0 Initialization with prescaler
+                      00098 ;******************************************************************
+000054 0E83           00099         movlw   0X83            ;Load the T0CON with value
+000056 6ED5           00100         movwf   T0CON           ;TMR0 ON and prescalar is 1:16
+                      00101 
+000058 0EF8           00102         movlw   0xF8            ;Timer0 Initialisation 
+00005A 6ED7           00103         movwf   TMR0H
+00005C 0E5E           00104         movlw   0x5E    ;
+00005E 6ED6           00105         movwf   TMR0L   
+                      00106 
+                      00107 ;---------------------------------------
+000060 8AF2           00108         bsf     INTCON,TMR0IE   ;Timer0 overflow Interrupt enable
+000062 829D           00109         bsf     PIE1,TMR2IE     ;"Timer2 to PR2 match" Interrupt enable
+000064 809D           00110         bsf     PIE1,TMR1IE     ;Timer1 overflow Interrupt enable
+000066 8C9D           00111         bsf     PIE1,ADIE       ;AD Converter over Interrupt enable
+000068 9C9F           00112         bcf     IPR1,ADIP       ;Low priority for ADC interrupt
+00006A 86F2           00113         bsf     INTCON,RBIE     ;PortB interrupt enable with low priority
+00006C 90F1           00114         bcf     INTCON2,RBIP    ;for Fault checking
+00006E 0E93           00115         movlw   0x093           ;Power ON reset status bit/Brownout reset status bit
+000070 6ED0           00116         movwf   RCON            ;and Instruction flag bits are set
+                      00117                                 ;Priority level on Interrupots enabled
+                      00118 
+                      00119 
+000072 8CF2           00120         bsf     INTCON,PEIE     ;Port interrupts enable
+000074 8EF2           00121         bsf     INTCON,GIE      ;Global interrupt enable
+                      00122 
+MPASM  5.06                        3IM_VF.ASM   7-13-2007  17:24:02         PAGE  5
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00123 
+                      00124 ;******************************************************************
+                      00125 ;Main loop where the program will be looping
+000076                00126 MAIN_LOOP
+000076 A026           00127         btfss   FLAGS,TIMER0_OV_FLAG            ;back from Timer0 overflow?
+000078 D005           00128         bra     bypass                          ;No
+00007A EC7C F000      00129         call    UPDATE_PWM_DUTYCYCLES           ;Yes, update the PWM duty cycle with new value
+00007E ECA7 F000      00130         call    UPDATE_TABLE_OFFSET             ;Update 3 offsets
+000082 9026           00131         bcf     FLAGS,TIMER0_OV_FLAG            ;Clear the flag
+000084                00132 bypass
+000084 ECE2 F000      00133         call    SET_ADC_GO                              ;Start AD conversion
+000088 EC13 F001      00134         call    KEY_CHECK                               ;Check keys change
+00008C D7F4           00135         bra     MAIN_LOOP
+                      00136 ;******************************************************************
+                      00137 ;Higher priority interrupt service routine
+                      00138 ;"Timer2 to PR2 match", "Timer1 overflow" and Timer0 overflow are checked
+                      00139 ;******************************************************************
+00008E                00140 ISR_HIGH
+00008E B29E           00141         btfsc   PIR1,TMR2IF                     ;Timer2 to PR2 match?   
+000090 D005           00142         bra     TIMER2_PR2_Match                
+000092 B09E           00143         btfsc   PIR1,TMR1IF                     ;Timer1 overflow Interrupt?     
+000094 D00D           00144         bra     TIMER1_OVERFLOW
+000096 B4F2           00145         btfsc   INTCON,TMR0IF           ;Timer0 overflow Interrupt?     
+000098 D00E           00146         bra     TIMER0_OVERFLOW         ;Yes
+00009A 0011           00147         RETFIE  FAST
+                      00148 
+                      00149 ;******************************************************************
+00009C                00150 TIMER2_PR2_Match
+00009C 929E           00151         bcf     PIR1,TMR2IF             ;
+00009E 6620           00152         tstfsz  PWM3_DUTYCYCLE          ;If Software PWM duty cycle=0, then 
+0000A0 D001           00153         bra     PWM3_NOT_0              ;no need to set the PWM3 port pin
+0000A2 0011           00154         RETFIE  FAST
+0000A4                00155 PWM3_NOT_0
+0000A4 0EFF           00156         movlw   0xFF                    ;Higher byte of Timer1 loaded with FFh
+0000A6 6ECF           00157         movwf   TMR1H
+0000A8 C020 FFCE      00158         movff   PWM3_DUTYCYCLE,TMR1L    ;Lower byte of Timer1 loaded with Duty cycle
+0000AC 8682           00159         bsf     PWM3_PORT,PWM3_PORT_PIN ;PWM3 pin set high
+0000AE 0011           00160         RETFIE  FAST
+                      00161 ;******************************************************************
+0000B0                00162 TIMER1_OVERFLOW
+0000B0 9682           00163         bcf     PWM3_PORT,PWM3_PORT_PIN ;PWM3 pin cleared after the duty cycle time expires
+0000B2 909E           00164         bcf     PIR1,TMR1IF     
+0000B4 0011           00165         RETFIE  FAST
+                      00166 
+                      00167 ;******************************************************************
+0000B6                00168 TIMER0_OVERFLOW                         ;TMR0 overflow ISR
+0000B6 C028 FFD7      00169         movff   FREQ_REF_H,TMR0H        ;Load the Higher byte of SpeedCommand to TMR0H
+0000BA C029 FFD6      00170         movff   FREQ_REF_L,TMR0L        ;Load the Lower byte of SpeedCommand to TMR0L
+                      00171         
+0000BE 8026           00172         bsf     FLAGS,TIMER0_OV_FLAG
+0000C0 94F2           00173         bcf     INTCON,TMR0IF   ;Clear TMR0IF
+                      00174         
+0000C2 0011           00175         RETFIE  FAST    
+MPASM  5.06                        3IM_VF.ASM   7-13-2007  17:24:02         PAGE  6
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00176 ;******************************************************************
+                      00177 ;Lower priority interrupt service routine
+                      00178 ;Change on PortB(Fault checking) interrupt & "ADConversion over" interrupt are checked
+                      00179 ;******************************************************************
+0000C4                00180 ISR_LOW
+0000C4 B0F2           00181         btfsc   INTCON,RBIF                     ;RB interrupt?  
+0000C6 D003           00182         bra     CHECK_FAULT                     ;Yes
+0000C8 BC9E           00183         btfsc   PIR1,ADIF
+0000CA D00C           00184         bra     AD_CONV_COMPLETE
+0000CC 0011           00185         RETFIE  FAST
+                      00186 ;******************************************************************
+0000CE                00187 CHECK_FAULT
+0000CE 5081           00188         movf    PORTB,W                 ;Check for fault bit
+0000D0 A8E8           00189         btfss   WREG,FAULT_BIT
+0000D2 D004           00190         bra     THERE_IS_FAULT  
+0000D4 EC57 F001      00191         call    RUN_MOTOR_AGAIN         ;Fault cleared?
+0000D8 90F2           00192         bcf     INTCON,RBIF                     ;Run motor again
+0000DA 0011           00193         RETFIE  FAST
+0000DC                00194 THERE_IS_FAULT                          ;Yes,fault is there
+0000DC EC4B F001      00195         call    STOP_MOTOR                      ;Stop motor
+0000E0 90F2           00196         bcf     INTCON,RBIF     
+0000E2 0011           00197         RETFIE  FAST
+                      00198 ;******************************************************************
+0000E4                00199 AD_CONV_COMPLETE                        ;ADC interrupt
+0000E4 CFC4 F02A      00200         movff   ADRESH,FREQUENCY 
+0000E8 0E14           00201         movlw   0x14                    ;Minimum Frequency set to 5Hz (scaling factor X4) 
+0000EA 642A           00202         cpfsgt  FREQUENCY
+0000EC 6E2A           00203         movwf   FREQUENCY
+0000EE 0EF0           00204         movlw   0xF0                    ;Limiting V/F to F= 60Hz (scaling factor X4) 
+0000F0 602A           00205         cpfslt  FREQUENCY
+0000F2 6E2A           00206         movwf   FREQUENCY
+                      00207 ;;      movwf   PORTD                   ;Out frequency to PORTD for set value
+0000F4 9C9E           00208         bcf     PIR1,ADIF               ;ADIF flag is cleared for next interrupt
+0000F6 0011           00209         RETFIE  FAST            
+                      00210 
+                      00211 ;*************************************************************************
+                      00212 ;This routine will update the PWM duty cycle on CCPx according to the 
+                      00213 ;offset to the table with 0-120-240 degrees.
+                      00214 ;This routine scales the PWM value from the table based on the frequency to keep V/F
+                      00215 ;constant.
+                      00216 ;*************************************************************************
+0000F8                00217 UPDATE_PWM_DUTYCYCLES
+0000F8 5021           00218         movf    TABLE_OFFSET1,W
+0000FA 50EB           00219         movf    PLUSW0,W
+0000FC E004           00220         bz      PWM1_IS_0
+0000FE 022A           00221         mulwf   FREQUENCY                       ;Table_value X Frequency
+000100 CFF4 F02B      00222         movff   PRODH,CCPR1L_TEMP
+000104 D003           00223         bra     UPDATE_PWM2
+000106                00224 PWM1_IS_0
+000106 6A2B           00225         clrf    CCPR1L_TEMP                     ;Clear the PWM duty cycle register
+000108 98BD           00226         bcf     CCP1CON,4       
+00010A 9ABD           00227         bcf     CCP1CON,5
+                      00228 
+MPASM  5.06                        3IM_VF.ASM   7-13-2007  17:24:02         PAGE  7
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00010C                00229 UPDATE_PWM2
+00010C 5022           00230         movf    TABLE_OFFSET2,W
+00010E 50EB           00231         movf    PLUSW0,W
+000110 E004           00232         bz      PWM2_IS_0
+000112 022A           00233         mulwf   FREQUENCY               ;Table_value X Frequency
+000114 CFF4 F02C      00234         movff   PRODH,CCPR2L_TEMP
+000118 D003           00235         bra     UPDATE_PWM3
+00011A                00236 PWM2_IS_0
+00011A 6A2C           00237         clrf    CCPR2L_TEMP                     ;Clear the PWM duty cycle register
+00011C 98BA           00238         bcf     CCP2CON,4       
+00011E 9ABA           00239         bcf     CCP2CON,5
+                      00240         
+000120                00241 UPDATE_PWM3
+000120 5023           00242         movf    TABLE_OFFSET3,W
+000122 50EB           00243         movf    PLUSW0,W
+000124 E005           00244         bz      PWM3_IS_0
+000126 022A           00245         mulwf   FREQUENCY               ;Table_value X Frequency
+000128 1CF4           00246         comf    PRODH,W                 ;For directly loading to the Timer reg.
+00012A 28E8           00247         incf    WREG,W
+00012C 6E20           00248         movwf   PWM3_DUTYCYCLE
+00012E D001           00249         bra     SET_PWM12
+000130                00250 PWM3_IS_0
+000130 6A20           00251         clrf    PWM3_DUTYCYCLE          ;Clear the PWM duty cycle register
+                      00252 
+000132                00253 SET_PWM12
+000132 AE26           00254         btfss   FLAGS,MOTOR_DIRECTION
+000134 D006           00255         bra     ROTATE_REVERSE
+000136 C02B FFBE      00256         movff   CCPR1L_TEMP,CCPR1L
+00013A C02C FFBB      00257         movff   CCPR2L_TEMP,CCPR2L
+00013E 8480           00258         bsf     PORT_LED1,LED1
+000140 0012           00259         return  
+000142                00260 ROTATE_REVERSE
+000142 C02C FFBE      00261         movff   CCPR2L_TEMP,CCPR1L
+000146 C02B FFBB      00262         movff   CCPR1L_TEMP,CCPR2L
+00014A 9480           00263         bcf     PORT_LED1,LED1
+00014C 0012           00264         return  
+                      00265 ;*******************************************************************************
+                      00266 ;This routine Updates the offset pointers to the table after every access
+                      00267 ;*******************************************************************************
+00014E                00268 UPDATE_TABLE_OFFSET
+00014E A826           00269         btfss   FLAGS,OFFSET1_FLAG      ;If set incr. on table
+000150 D006           00270         bra     DECREMENT_OFFSET1
+000152 0E12           00271         movlw   (SINE_TABLE_ENTRIES-1)  ;Check for the last value on the table
+000154 6021           00272         cpfslt  TABLE_OFFSET1
+000156 D002           00273         bra     CLEAR_OFFSET1_FLAG
+000158 2A21           00274         incf    TABLE_OFFSET1,F         ;Increment offset1
+00015A D003           00275         bra     UPDATE_OFFSET2
+00015C                00276 CLEAR_OFFSET1_FLAG
+00015C 9826           00277         bcf     FLAGS,OFFSET1_FLAG
+00015E                00278 DECREMENT_OFFSET1
+00015E 4E21           00279         dcfsnz  TABLE_OFFSET1,F         ;Decrement offset1
+000160 8826           00280         bsf     FLAGS,OFFSET1_FLAG
+                      00281 
+MPASM  5.06                        3IM_VF.ASM   7-13-2007  17:24:02         PAGE  8
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+000162                00282 UPDATE_OFFSET2
+000162 AA26           00283         btfss   FLAGS,OFFSET2_FLAG      ;If set incr. on table
+000164 D006           00284         bra     DECREMENT_OFFSET2
+000166 0E12           00285         movlw   (SINE_TABLE_ENTRIES-1)  ;Check for the last value on the table
+000168 6022           00286         cpfslt  TABLE_OFFSET2
+00016A D002           00287         bra     CLEAR_OFFSET2_FLAG
+00016C 2A22           00288         incf    TABLE_OFFSET2,F         ;Increment offset2
+00016E D003           00289         bra     UPDATE_OFFSET3
+000170                00290 CLEAR_OFFSET2_FLAG
+000170 9A26           00291         bcf     FLAGS,OFFSET2_FLAG
+000172                00292 DECREMENT_OFFSET2
+000172 4E22           00293         dcfsnz  TABLE_OFFSET2,F         ;Decrement offset2
+000174 8A26           00294         bsf     FLAGS,OFFSET2_FLAG
+                      00295 
+000176                00296 UPDATE_OFFSET3
+000176 AC26           00297         btfss   FLAGS,OFFSET3_FLAG      ;If set incr. on table
+000178 D006           00298         bra     DECREMENT_OFFSET3
+00017A 0E12           00299         movlw   (SINE_TABLE_ENTRIES-1)  ;Check for the last value on the table
+00017C 6023           00300         cpfslt  TABLE_OFFSET3
+00017E D002           00301         bra     CLEAR_OFFSET3_FLAG
+000180 2A23           00302         incf    TABLE_OFFSET3,F         ;Increment offset3
+000182 0012           00303         return  
+000184                00304 CLEAR_OFFSET3_FLAG
+000184 9C26           00305         bcf     FLAGS,OFFSET3_FLAG
+000186                00306 DECREMENT_OFFSET3
+000186 4E23           00307         dcfsnz  TABLE_OFFSET3,F         ;Decrement offset3
+000188 8C26           00308         bsf     FLAGS,OFFSET3_FLAG
+00018A 0012           00309         return  
+                      00310 
+                      00311 ;*******************************************************************************
+                      00312 ;This routine calculates the Timer0 reload value based on ADC read value and the 
+                      00313 ;scaling factor calculated based on the main clock and number of Sine table entries.
+                      00314 ;Timer0 value = FFFF - (FREQUENCY_SCALE/Frequency)      Frequ = (adc result)
+                      00315 ;*******************************************************************************
+00018C                00316 CALCULATE_FREQUENCY
+                      00317 ;;      movff   FREQUENCY,PORTD
+00018C 6A2D           00318         clrf    TEMP
+00018E 6A2E           00319         clrf    TEMP1
+000190 0E87           00320         movlw   HIGH(FREQUENCY_SCALE)   ;FREQUENCY_SCALE/Frequency
+000192 6E2F           00321         movwf   TEMP_LOCATION           ;16 bit by 8 bit division               
+000194 0EA2           00322         movlw   LOW(FREQUENCY_SCALE)    ;
+000196 6E30           00323         movwf   TEMP_LOCATION+1
+000198                00324 continue_subtraction
+000198 80D8           00325         bsf     STATUS,C
+00019A 502A           00326         movf    FREQUENCY,W
+00019C 5A30           00327         subwfb  TEMP_LOCATION+1,F
+00019E 6AE8           00328         clrf    WREG
+0001A0 5A2F           00329         subwfb  TEMP_LOCATION,F
+0001A2 A0D8           00330         btfss   STATUS,C
+0001A4 EFD9 F000      00331         goto    keep_result_in_rpm      
+0001A8 2A2D           00332         incf    TEMP,F
+0001AA B0D8           00333         btfsc   STATUS,C                ;Result of the division is stored in TEMP&TEMP1
+0001AC 2A2E           00334         incf    TEMP1,F
+MPASM  5.06                        3IM_VF.ASM   7-13-2007  17:24:02         PAGE  9
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0001AE EFCC F000      00335         goto    continue_subtraction    
+0001B2                00336 keep_result_in_rpm      
+                      00337 ;Timer0 value = FFFF-Timer0 
+0001B2 80D8           00338         bsf     STATUS,C
+0001B4 0EFF           00339         movlw   0xFF
+0001B6 562D           00340         subfwb  TEMP,F
+0001B8 562E           00341         subfwb  TEMP1,F                 ;The Timer0 reload value stored in 
+0001BA C02E F028      00342         movff   TEMP1,FREQ_REF_H        ;FREQ_REF_H & FREQ_REF_L 
+0001BE C02D F029      00343         movff   TEMP,FREQ_REF_L         ;These values will be loaded to
+0001C2 0012           00344         return                          ;Timer0 in Timer0 overflow interrupt
+                      00345                 
+                      00346 ;*******************************************************************************
+                      00347 ;This routine sets the ADC GO bit high after an aquisition time of 20uS approx. 
+                      00348 ;*******************************************************************************
+0001C4                00349 SET_ADC_GO
+0001C4 ECC6 F000      00350         call    CALCULATE_FREQUENCY
+0001C8 A4C2           00351         btfss   ADCON0,GO       
+0001CA 84C2           00352         bsf     ADCON0,GO       ;Set GO bit for ADC conversion start    
+0001CC 0012           00353         return  
+                      00354 
+                      00355 ;*******************************************************************************
+                      00356 ;This routine initializes the parameters required for motor initialization.
+                      00357 ;*******************************************************************************
+                      00358 
+0001CE                00359 Init_Motor_Parameters
+0001CE 6ABE           00360         clrf    CCPR1L                  ;Initialize all duty cycles to 0
+0001D0 6ABB           00361         clrf    CCPR2L
+0001D2 6A20           00362         clrf    PWM3_DUTYCYCLE
+                      00363 
+0001D4 0E09           00364         movlw   0x09                    ;Initialize the table offset to 3 registers
+0001D6 6E21           00365         movwf   TABLE_OFFSET1           ;to form 0-120-240 degrees
+0001D8 0E03           00366         movlw   0x03
+0001DA 6E22           00367         movwf   TABLE_OFFSET2
+0001DC 0E0F           00368         movlw   0x0F
+0001DE 6E23           00369         movwf   TABLE_OFFSET3
+0001E0 8826           00370         bsf     FLAGS,OFFSET1_FLAG      ;Offset flags initialization
+0001E2 9A26           00371         bcf     FLAGS,OFFSET2_FLAG
+0001E4 9C26           00372         bcf     FLAGS,OFFSET3_FLAG
+                      00373 
+0001E6 0E30           00374         movlw   0x30                    ;Initialize frequency to 12Hz
+0001E8 6E2A           00375         movwf   FREQUENCY
+0001EA 0EFD           00376         movlw   0xFD                    ;Timer0 Initialisation 
+0001EC 6E28           00377         movwf   FREQ_REF_H
+0001EE 6ED7           00378         movwf   TMR0H
+0001F0 0E2C           00379         movlw   0x2C    ;
+0001F2 6ED6           00380         movwf   TMR0L   
+0001F4 6E29           00381         movwf   FREQ_REF_L
+0001F6 8026           00382         bsf     FLAGS,TIMER0_OV_FLAG    
+0001F8 0012           00383         return
+                      00384 
+                      00385 ;*******************************************************************************
+                      00386 ;Upon initialization the Sine table contents are copied to the RAM from 
+                      00387 ;Program memory 
+MPASM  5.06                        3IM_VF.ASM   7-13-2007  17:24:02         PAGE 10
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00388 ;*******************************************************************************
+0001FA                00389 COPY_TABLE_TO_RAM
+0001FA 0E00           00390         movlw   UPPER sine_table        ;Initialize Table pointer to the first  
+0001FC 6EF8           00391         movwf   TBLPTRU                 ;location of the table
+0001FE 0E02           00392         movlw   HIGH sine_table
+000200 6EF7           00393         movwf   TBLPTRH
+000202 0ED2           00394         movlw   LOW sine_table
+000204 6EF6           00395         movwf   TBLPTRL
+000206 0E31           00396         movlw   LOW(SINE_TABLE)
+000208 6EE9           00397         movwf   FSR0L
+00020A 0E00           00398         movlw   HIGH(SINE_TABLE)
+00020C 6EEA           00399         movwf   FSR0H
+00020E 0E14           00400         movlw   0x14
+000210 6E2D           00401         movwf   TEMP
+000212                00402 COPY_AGAIN
+000212 0009           00403         TBLRD*+
+000214 CFF5 FFEE      00404         movff   TABLAT,POSTINC0
+000218 2E2D           00405         decfsz  TEMP,F
+00021A D7FB           00406         bra     COPY_AGAIN
+                      00407 
+00021C 0E31           00408         movlw   LOW(SINE_TABLE)         ;FSR0 points to the starting of the table
+00021E 6EE9           00409         movwf   FSR0L
+000220 0E00           00410         movlw   HIGH(SINE_TABLE)
+000222 6EEA           00411         movwf   FSR0H
+000224 0012           00412         return          
+                      00413 
+                      00414 ;*******************************************************************************
+                      00415 ;This routine checks for the keys status. 2 keys are checked, Run/Stop and 
+                      00416 ;Forward(FWD)/Reverse(REV)  
+                      00417 ;*******************************************************************************
+000226                00418 KEY_CHECK
+000226 BA80           00419         btfsc   PORTA,RUN_STOP_KEY                      ;Is key pressed "RUN/STOP"?
+000228 D005           00420         bra     KEY_IS_RUN
+00022A 9680           00421         bcf     PORT_LED2,LED2
+00022C EC4B F001      00422         call    STOP_MOTOR
+000230 8226           00423         bsf     FLAGS,MOTOR_RUNNING
+000232 0012           00424         return
+                      00425 
+000234                00426 KEY_IS_RUN      
+000234 8680           00427         bsf     PORT_LED2,LED2
+000236 A226           00428         btfss   FLAGS,MOTOR_RUNNING
+000238 D004           00429         bra     CONT_RUN_KEY
+00023A EC57 F001      00430         call    RUN_MOTOR_AGAIN
+00023E 9226           00431         bcf     FLAGS,MOTOR_RUNNING
+000240 0012           00432         return
+000242                00433 CONT_RUN_KEY
+000242 A880           00434         btfss   PORTA,FWD_REV_KEY                       ;Fwd/Rev key pressed?
+000244 D014           00435         bra     MOTOR_SET_FWD
+000246 BE26           00436         btfsc   FLAGS,MOTOR_DIRECTION   
+000248 0012           00437         return
+00024A EC4B F001      00438         call    STOP_MOTOR
+00024E EC5E F001      00439         call    DELAY
+000252 EC5E F001      00440         call    DELAY
+MPASM  5.06                        3IM_VF.ASM   7-13-2007  17:24:02         PAGE 11
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+000256 EC5E F001      00441         call    DELAY
+00025A EC5E F001      00442         call    DELAY
+00025E EC5E F001      00443         call    DELAY
+000262 EC5E F001      00444         call    DELAY
+000266 EC57 F001      00445         call    RUN_MOTOR_AGAIN
+00026A 8E26           00446         bsf     FLAGS,MOTOR_DIRECTION
+00026C 0012           00447         return
+                      00448 
+00026E                00449 MOTOR_SET_FWD
+00026E AE26           00450         btfss   FLAGS,MOTOR_DIRECTION   
+000270 0012           00451         return
+000272 EC4B F001      00452         call    STOP_MOTOR
+000276 EC5E F001      00453         call    DELAY
+00027A EC5E F001      00454         call    DELAY
+00027E EC5E F001      00455         call    DELAY
+000282 EC5E F001      00456         call    DELAY
+000286 EC5E F001      00457         call    DELAY
+00028A EC5E F001      00458         call    DELAY
+00028E EC57 F001      00459         call    RUN_MOTOR_AGAIN
+000292 9E26           00460         bcf     FLAGS,MOTOR_DIRECTION
+000294 0012           00461         return
+                      00462 
+                      00463 
+                      00464 ;*******************************************************************************
+                      00465 ;This routine stops the motor by driving the PWMs to 0% duty cycle.
+                      00466 ;*******************************************************************************
+000296                00467 STOP_MOTOR
+000296 6ABE           00468         clrf    CCPR1L
+000298 6ABB           00469         clrf    CCPR2L
+00029A 6A20           00470         clrf    PWM3_DUTYCYCLE
+00029C 6A21           00471         clrf    TABLE_OFFSET1
+00029E 6A22           00472         clrf    TABLE_OFFSET2
+0002A0 6A23           00473         clrf    TABLE_OFFSET3
+0002A2 9682           00474         bcf     PWM3_PORT,PWM3_PORT_PIN
+0002A4 9AF2           00475         bcf     INTCON,TMR0IE
+0002A6 929D           00476         bcf     PIE1,TMR2IE
+0002A8 909D           00477         bcf     PIE1,TMR1IE
+0002AA 9C9D           00478         bcf     PIE1,ADIE
+0002AC 0012           00479         return
+                      00480 ;*******************************************************************************
+                      00481 ;This routine starts motor from previous stop with motor parameters initialized
+                      00482 ;*******************************************************************************
+0002AE                00483 RUN_MOTOR_AGAIN
+0002AE ECE7 F000      00484         call    Init_Motor_Parameters
+0002B2 8AF2           00485         bsf     INTCON,TMR0IE
+0002B4 829D           00486         bsf     PIE1,TMR2IE
+0002B6 809D           00487         bsf     PIE1,TMR1IE
+0002B8 8C9D           00488         bsf     PIE1,ADIE
+0002BA 0012           00489         return
+                      00490 
+                      00491 ;*******************************************************************************
+                      00492 ;Delay routine.
+                      00493 ;*******************************************************************************
+MPASM  5.06                        3IM_VF.ASM   7-13-2007  17:24:02         PAGE 12
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0002BC                00494 DELAY
+0002BC 0EFF           00495         movlw   DELAY_COUNT1
+0002BE 6E24           00496         movwf   COUNTER
+0002C0                00497 dec_count       
+0002C0 0EFF           00498         movlw   DELAY_COUNT2
+0002C2 6E25           00499         movwf   COUNTER1
+0002C4                00500 dec_count1
+0002C4 2E25           00501         decfsz  COUNTER1,F
+0002C6 D7FE           00502         bra     dec_count1
+0002C8 2E24           00503         decfsz  COUNTER,F
+0002CA D7FA           00504         bra     dec_count
+0002CC 6A24           00505         clrf    COUNTER
+0002CE 6A25           00506         clrf    COUNTER1
+0002D0 0012           00507         return          
+                      00508 ;*******************************************************************************
+                      00509 ;Sine table for the inverter. 
+                      00510 ;*******************************************************************************
+                      00511 ;        ORG     0x0300
+0002D2                00512 TABLE:
+                      00513 ;       code 0x0100
+                      00514 ;below table is from 270 eg. to 90 deg @ 10 deg. resolution; for 20MHz, PR2 = F9, Timer2 1:1 prescale
+0002D2 0300 1007 281B 00515 sine_table db   0x0,0x3,0x07,0x10,0x1B,0x28,0x38,0x4A,0x5C,0x70,0x83,0x96,0xA7,0xB7,0xC4,0xD0,0xD8,0xDD,
+                            0xDE
+       4A38 705C 9683 
+       B7A7 D0C4 DDD8 
+       00DE 
+                      00516 ;*******************************************************************************
+                      00517 
+                      00518 
+                      00519 
+                      00520         END
+MPASM  5.06                        3IM_VF.ASM   7-13-2007  17:24:02         PAGE 13
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+A                                 00000000
+ACCESS                            00000000
+ACKDT                             00000005
+ACKEN                             00000004
+ACKSTAT                           00000006
+ADCON0                            00000FC2
+ADCON0_VALUE                      00000081
+ADCON1                            00000FC1
+ADCON1_VALUE                      0000000E
+ADCS0                             00000006
+ADCS1                             00000007
+ADCS2                             00000006
+ADC_CHANNEL                       d'0'
+ADC_CLOCK                         Fosc_by_32
+ADC_ON_BIT                        b'1'
+ADC_PORT_CONFIG                   b'1110'
+ADDEN                             00000003
+ADFM                              00000007
+ADIE                              00000006
+ADIF                              00000006
+ADIP                              00000006
+ADON                              00000000
+ADRESH                            00000FC4
+ADRESL                            00000FC3
+AD_CONV_COMPLETE                  000000E4
+AN0                               00000000
+AN1                               00000001
+AN2                               00000002
+AN3                               00000003
+AN4                               00000005
+AN5                               00000000
+AN6                               00000001
+AN7                               00000002
+BANKED                            00000001
+BASERAM                           0x20
+BCLIE                             00000003
+BCLIF                             00000003
+BCLIP                             00000003
+BF                                00000000
+BOR                               00000000
+BRGH                              00000002
+BSR                               00000FE0
+C                                 00000000
+CALCULATE_FREQUENCY               0000018C
+CCP1                              00000002
+CCP1CON                           00000FBD
+CCP1IE                            00000002
+CCP1IF                            00000002
+CCP1IP                            00000002
+CCP1M0                            00000000
+CCP1M1                            00000001
+CCP1M2                            00000002
+CCP1M3                            00000003
+MPASM  5.06                        3IM_VF.ASM   7-13-2007  17:24:02         PAGE 14
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+CCP1X                             00000005
+CCP1Y                             00000004
+CCP2                              00000001
+CCP2A                             00000003
+CCP2CON                           00000FBA
+CCP2IE                            00000000
+CCP2IF                            00000000
+CCP2IP                            00000000
+CCP2M0                            00000000
+CCP2M1                            00000001
+CCP2M2                            00000002
+CCP2M3                            00000003
+CCP2X                             00000005
+CCP2Y                             00000004
+CCPR1H                            00000FBF
+CCPR1L                            00000FBE
+CCPR1L_TEMP                       0000002B
+CCPR2H                            00000FBC
+CCPR2L                            00000FBB
+CCPR2L_TEMP                       0000002C
+CFGS                              00000006
+CHECK_FAULT                       000000CE
+CHS0                              00000003
+CHS1                              00000004
+CHS2                              00000005
+CK                                00000006
+CKE                               00000006
+CKP                               00000004
+CLEAR_OFFSET1_FLAG                0000015C
+CLEAR_OFFSET2_FLAG                00000170
+CLEAR_OFFSET3_FLAG                00000184
+CLKO                              00000006
+CONT_RUN_KEY                      00000242
+COPY_AGAIN                        00000212
+COPY_TABLE_TO_RAM                 000001FA
+COUNTER                           00000024
+COUNTER1                          00000025
+CREN                              00000004
+CS                                00000002
+CSRC                              00000007
+D                                 00000005
+DATA_ADDRESS                      00000005
+DC                                00000001
+DC1B0                             00000004
+DC1B1                             00000005
+DC2B0                             00000004
+DC2B1                             00000005
+DDRA                              TRISA
+DDRB                              TRISB
+DDRC                              TRISC
+DDRD                              TRISD
+DDRE                              TRISE
+DEBOUNCE                          0
+MPASM  5.06                        3IM_VF.ASM   7-13-2007  17:24:02         PAGE 15
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+DECREMENT_OFFSET1                 0000015E
+DECREMENT_OFFSET2                 00000172
+DECREMENT_OFFSET3                 00000186
+DELAY                             000002BC
+DELAY_COUNT1                      0xFF
+DELAY_COUNT2                      0xFF
+DONE                              00000002
+DRIVER_ENABLE_BIT                 3
+DRIVER_ENABLE_PORT                PORTB
+D_A                               00000005
+EEADR                             00000FA9
+EECON1                            00000FA6
+EECON2                            00000FA7
+EEDATA                            00000FA8
+EEIE                              00000004
+EEIF                              00000004
+EEIP                              00000004
+EEPGD                             00000007
+FAST                              00000001
+FAULT_BIT                         4
+FERR                              00000002
+FLAGS                             00000026
+FLAGS1                            00000027
+FRC                               b'011'
+FREE                              00000004
+FREQUENCY                         0000002A
+FREQUENCY_SCALE                   000087A2
+FREQ_REF_H                        00000028
+FREQ_REF_L                        00000029
+FSR0                              00000000
+FSR0H                             00000FEA
+FSR0L                             00000FE9
+FSR1                              00000001
+FSR1H                             00000FE2
+FSR1L                             00000FE1
+FSR2                              00000002
+FSR2H                             00000FDA
+FSR2L                             00000FD9
+FWD_REV_KEY                       4
+Fosc_by_16                        b'101'
+Fosc_by_2                         b'000'
+Fosc_by_32                        b'010'
+Fosc_by_4                         b'100'
+Fosc_by_64                        b'110'
+Fosc_by_8                         b'001'
+GCEN                              00000007
+GIE                               00000007
+GIEH                              00000007
+GIEL                              00000006
+GO                                00000002
+GO_DONE                           00000002
+I2C_DAT                           00000005
+I2C_READ                          00000002
+MPASM  5.06                        3IM_VF.ASM   7-13-2007  17:24:02         PAGE 16
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+I2C_START                         00000003
+I2C_STOP                          00000004
+IBF                               00000007
+IBOV                              00000005
+INDF0                             00000FEF
+INDF1                             00000FE7
+INDF2                             00000FDF
+INSTRUCTION_CYCLE                 004C4B40
+INT0                              00000000
+INT0E                             00000004
+INT0F                             00000001
+INT0IE                            00000004
+INT0IF                            00000001
+INT1                              00000001
+INT1IE                            00000003
+INT1IF                            00000000
+INT1IP                            00000006
+INT2                              00000002
+INT2IE                            00000004
+INT2IF                            00000001
+INT2IP                            00000007
+INTCON                            00000FF2
+INTCON1                           00000FF2
+INTCON2                           00000FF1
+INTCON3                           00000FF0
+INTEDG0                           00000006
+INTEDG1                           00000005
+INTEDG2                           00000004
+IPEN                              00000007
+IPR1                              00000F9F
+IPR2                              00000FA2
+IRVST                             00000005
+ISR_HIGH                          0000008E
+ISR_LOW                           000000C4
+Init_Motor_Parameters             000001CE
+KEY_CHECK                         00000226
+KEY_IS_RUN                        00000234
+LATA                              00000F89
+LATB                              00000F8A
+LATC                              00000F8B
+LATD                              00000F8C
+LATE                              00000F8D
+LED1                              2
+LED2                              3
+LEFT_JUSTIFIED                    
+LVDCON                            00000FD2
+LVDEN                             00000004
+LVDIE                             00000002
+LVDIF                             00000002
+LVDIN                             00000005
+LVDIP                             00000002
+LVDL0                             00000000
+LVDL1                             00000001
+MPASM  5.06                        3IM_VF.ASM   7-13-2007  17:24:02         PAGE 17
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+LVDL2                             00000002
+LVDL3                             00000003
+MAIN_LOOP                         00000076
+MOTOR_DIRECTION                   7
+MOTOR_RUNNING                     1
+MOTOR_SET_FWD                     0000026E
+N                                 00000004
+NOT_A                             00000005
+NOT_ADDRESS                       00000005
+NOT_BOR                           00000000
+NOT_DONE                          00000002
+NOT_PD                            00000002
+NOT_POR                           00000001
+NOT_RBPU                          00000007
+NOT_RC8                           00000006
+NOT_RI                            00000004
+NOT_T1SYNC                        00000002
+NOT_T3SYNC                        00000002
+NOT_TO                            00000003
+NOT_TX8                           00000006
+NOT_W                             00000002
+NOT_WRITE                         00000002
+OBF                               00000006
+OERR                              00000001
+OFFSET1_FLAG                      4
+OFFSET2_FLAG                      5
+OFFSET3_FLAG                      6
+ON_OFF_FLAG                       1
+OSC2                              00000006
+OSCCON                            00000FD3
+OSCILLATOR                        d'20000000'
+OV                                00000003
+P                                 00000004
+PCFG0                             00000000
+PCFG1                             00000001
+PCFG2                             00000002
+PCFG3                             00000003
+PCL                               00000FF9
+PCLATH                            00000FFA
+PCLATU                            00000FFB
+PD                                00000002
+PEIE                              00000006
+PEN                               00000002
+PIE1                              00000F9D
+PIE2                              00000FA0
+PIR1                              00000F9E
+PIR2                              00000FA1
+PLUSW0                            00000FEB
+PLUSW1                            00000FE3
+PLUSW2                            00000FDB
+POR                               00000001
+PORTA                             00000F80
+PORTB                             00000F81
+MPASM  5.06                        3IM_VF.ASM   7-13-2007  17:24:02         PAGE 18
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+PORTC                             00000F82
+PORTD                             00000F83
+PORTE                             00000F84
+PORT_LED1                         PORTA
+PORT_LED2                         PORTA
+POSTDEC0                          00000FED
+POSTDEC1                          00000FE5
+POSTDEC2                          00000FDD
+POSTINC0                          00000FEE
+POSTINC1                          00000FE6
+POSTINC2                          00000FDE
+PR2                               00000FCB
+PR2_VALUE                         000000F9
+PREINC0                           00000FEC
+PREINC1                           00000FE4
+PREINC2                           00000FDC
+PRG_LOW                           00000018
+PRODH                             00000FF4
+PRODL                             00000FF3
+PSA                               00000003
+PSP0                              00000000
+PSP1                              00000001
+PSP2                              00000002
+PSP3                              00000003
+PSP4                              00000004
+PSP5                              00000005
+PSP6                              00000006
+PSP7                              00000007
+PSPIE                             00000007
+PSPIF                             00000007
+PSPIP                             00000007
+PSPMODE                           00000004
+PWM1_IS_0                         00000106
+PWM2_IS_0                         0000011A
+PWM3_DUTYCYCLE                    00000020
+PWM3_IS_0                         00000130
+PWM3_NOT_0                        000000A4
+PWM3_PORT                         PORTC
+PWM3_PORT_PIN                     3
+PWM_FREQUENCY                     d'20000'
+R                                 00000002
+RA0                               00000000
+RA1                               00000001
+RA2                               00000002
+RA3                               00000003
+RA4                               00000004
+RA5                               00000005
+RA6                               00000006
+RB0                               00000000
+RB1                               00000001
+RB2                               00000002
+RB3                               00000003
+RB4                               00000004
+MPASM  5.06                        3IM_VF.ASM   7-13-2007  17:24:02         PAGE 19
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+RB5                               00000005
+RB6                               00000006
+RB7                               00000007
+RBIE                              00000003
+RBIF                              00000000
+RBIP                              00000000
+RBPU                              00000007
+RC0                               00000000
+RC1                               00000001
+RC2                               00000002
+RC3                               00000003
+RC4                               00000004
+RC5                               00000005
+RC6                               00000006
+RC7                               00000007
+RC8_9                             00000006
+RC9                               00000006
+RCD8                              00000000
+RCEN                              00000003
+RCIE                              00000005
+RCIF                              00000005
+RCIP                              00000005
+RCON                              00000FD0
+RCREG                             00000FAE
+RCSTA                             00000FAB
+RD                                00000000
+RD0                               00000000
+RD1                               00000001
+RD16                              00000007
+RD2                               00000002
+RD3                               00000003
+RD4                               00000004
+RD5                               00000005
+RD6                               00000006
+RD7                               00000007
+RE0                               00000000
+RE1                               00000001
+RE2                               00000002
+READ_WRITE                        00000002
+RI                                00000004
+ROTATE_REVERSE                    00000142
+RSEN                              00000001
+RUN_MOTOR_AGAIN                   000002AE
+RUN_STOP_KEY                      5
+RX                                00000007
+RX9                               00000006
+RX9D                              00000000
+R_W                               00000002
+S                                 00000003
+SAMPLES_PER_CYCLE                 00000024
+SCK                               00000003
+SCL                               00000003
+SCS                               00000000
+MPASM  5.06                        3IM_VF.ASM   7-13-2007  17:24:02         PAGE 20
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+SDA                               00000004
+SDI                               00000004
+SDO                               00000005
+SEN                               00000000
+SET_ADC_GO                        000001C4
+SET_PWM12                         00000132
+SINE_TABLE                        00000031
+SINE_TABLE_ENTRIES                d'19'
+SMP                               00000007
+SPBRG                             00000FAF
+SPEN                              00000007
+SREN                              00000005
+SS                                00000005
+SSPADD                            00000FC8
+SSPBUF                            00000FC9
+SSPCON1                           00000FC6
+SSPCON2                           00000FC5
+SSPEN                             00000005
+SSPIE                             00000003
+SSPIF                             00000003
+SSPIP                             00000003
+SSPM0                             00000000
+SSPM1                             00000001
+SSPM2                             00000002
+SSPM3                             00000003
+SSPOV                             00000006
+SSPSTAT                           00000FC7
+STARTUP                           00000000
+STATUS                            00000FD8
+STKFUL                            00000007
+STKPTR                            00000FFC
+STKUNF                            00000006
+STOP_MOTOR                        00000296
+SWDTE                             00000000
+SWDTEN                            00000000
+SYNC                              00000004
+Start                             0000001C
+T08BIT                            00000006
+T0CKI                             00000004
+T0CON                             00000FD5
+T0CS                              00000005
+T0IE                              00000005
+T0IF                              00000002
+T0IP                              00000002
+T0PS0                             00000000
+T0PS1                             00000001
+T0PS2                             00000002
+T0SE                              00000004
+T1CKI                             00000000
+T1CKPS0                           00000004
+T1CKPS1                           00000005
+T1CON                             00000FCD
+T1INSYNC                          00000002
+MPASM  5.06                        3IM_VF.ASM   7-13-2007  17:24:02         PAGE 21
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+T1OSCEN                           00000003
+T1OSI                             00000001
+T1OSO                             00000000
+T1SYNC                            00000002
+T2CKPS0                           00000000
+T2CKPS1                           00000001
+T2CON                             00000FCA
+T3CCP1                            00000003
+T3CCP2                            00000006
+T3CKPS0                           00000004
+T3CKPS1                           00000005
+T3CON                             00000FB1
+T3INSYNC                          00000002
+T3SYNC                            00000002
+TABLAT                            00000FF5
+TABLE                             000002D2
+TABLE_OFFSET1                     00000021
+TABLE_OFFSET2                     00000022
+TABLE_OFFSET3                     00000023
+TBLPTRH                           00000FF7
+TBLPTRL                           00000FF6
+TBLPTRU                           00000FF8
+TEMP                              0000002D
+TEMP1                             0000002E
+TEMP_LOCATION                     0000002F
+THERE_IS_FAULT                    000000DC
+TIMER0_OVERFLOW                   000000B6
+TIMER0_OV_FLAG                    0
+TIMER0_PRESCALE                   d'16'
+TIMER1_OVERFLOW                   000000B0
+TIMER2_PR2_Match                  0000009C
+TIMER2_PRESCALE                   d'01'
+TMR0H                             00000FD7
+TMR0IE                            00000005
+TMR0IF                            00000002
+TMR0IP                            00000002
+TMR0L                             00000FD6
+TMR0ON                            00000007
+TMR1CS                            00000001
+TMR1H                             00000FCF
+TMR1IE                            00000000
+TMR1IF                            00000000
+TMR1IP                            00000000
+TMR1L                             00000FCE
+TMR1ON                            00000000
+TMR2                              00000FCC
+TMR2IE                            00000001
+TMR2IF                            00000001
+TMR2IP                            00000001
+TMR2ON                            00000002
+TMR3CS                            00000001
+TMR3H                             00000FB3
+TMR3IE                            00000001
+MPASM  5.06                        3IM_VF.ASM   7-13-2007  17:24:02         PAGE 22
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+TMR3IF                            00000001
+TMR3IP                            00000001
+TMR3L                             00000FB2
+TMR3ON                            00000000
+TO                                00000003
+TOSH                              00000FFE
+TOSL                              00000FFD
+TOSU                              00000FFF
+TOUTPS0                           00000003
+TOUTPS1                           00000004
+TOUTPS2                           00000005
+TOUTPS3                           00000006
+TRISA                             00000F92
+TRISB                             00000F93
+TRISC                             00000F94
+TRISD                             00000F95
+TRISE                             00000F96
+TRISE0                            00000000
+TRISE1                            00000001
+TRISE2                            00000002
+TRMT                              00000001
+TX                                00000006
+TX8_9                             00000006
+TX9                               00000006
+TX9D                              00000000
+TXD8                              00000000
+TXEN                              00000005
+TXIE                              00000004
+TXIF                              00000004
+TXIP                              00000004
+TXREG                             00000FAD
+TXSTA                             00000FAC
+UA                                00000001
+UPDATE_OFFSET2                    00000162
+UPDATE_OFFSET3                    00000176
+UPDATE_PWM2                       0000010C
+UPDATE_PWM3                       00000120
+UPDATE_PWM_DUTYCYCLES             000000F8
+UPDATE_TABLE_OFFSET               0000014E
+VREFM                             00000002
+VREFP                             00000003
+W                                 00000000
+WCOL                              00000007
+WDTCON                            00000FD1
+WR                                00000001
+WREG                              00000FE8
+WREN                              00000002
+WRERR                             00000003
+Z                                 00000002
+_BORV_20_2L                       000000FF
+_BORV_27_2L                       000000FB
+_BORV_42_2L                       000000F7
+_BORV_45_2L                       000000F3
+MPASM  5.06                        3IM_VF.ASM   7-13-2007  17:24:02         PAGE 23
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+_BOR_OFF_2L                       000000FD
+_BOR_ON_2L                        000000FF
+_CCP2MX_OFF_3H                    000000FE
+_CCP2MX_ON_3H                     000000FF
+_CONFIG1H                         00300001
+_CONFIG1L                         00300000
+_CONFIG2H                         00300003
+_CONFIG2L                         00300002
+_CONFIG3H                         00300005
+_CONFIG3L                         00300004
+_CONFIG4H                         00300007
+_CONFIG4L                         00300006
+_CONFIG5H                         00300009
+_CONFIG5L                         00300008
+_CONFIG6H                         0030000B
+_CONFIG6L                         0030000A
+_CONFIG7H                         0030000D
+_CONFIG7L                         0030000C
+_CP0_OFF_5L                       000000FF
+_CP0_ON_5L                        000000FE
+_CP1_OFF_5L                       000000FF
+_CP1_ON_5L                        000000FD
+_CP2_OFF_5L                       000000FF
+_CP2_ON_5L                        000000FB
+_CP3_OFF_5L                       000000FF
+_CP3_ON_5L                        000000F7
+_CPB_OFF_5H                       000000FF
+_CPB_ON_5H                        000000BF
+_CPD_OFF_5H                       000000FF
+_CPD_ON_5H                        0000007F
+_DEBUG_OFF_4L                     000000FF
+_DEBUG_ON_4L                      0000007F
+_DEVID1                           003FFFFE
+_DEVID2                           003FFFFF
+_EBTR0_OFF_7L                     000000FF
+_EBTR0_ON_7L                      000000FE
+_EBTR1_OFF_7L                     000000FF
+_EBTR1_ON_7L                      000000FD
+_EBTR2_OFF_7L                     000000FF
+_EBTR2_ON_7L                      000000FB
+_EBTR3_OFF_7L                     000000FF
+_EBTR3_ON_7L                      000000F7
+_EBTRB_OFF_7H                     000000FF
+_EBTRB_ON_7H                      000000BF
+_ECIO_OSC_1H                      000000FD
+_EC_OSC_1H                        000000FC
+_HSPLL_OSC_1H                     000000FE
+_HS_OSC_1H                        000000FA
+_IDLOC0                           00200000
+_IDLOC1                           00200001
+_IDLOC2                           00200002
+_IDLOC3                           00200003
+_IDLOC4                           00200004
+MPASM  5.06                        3IM_VF.ASM   7-13-2007  17:24:02         PAGE 24
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+_IDLOC5                           00200005
+_IDLOC6                           00200006
+_IDLOC7                           00200007
+_LP_OSC_1H                        000000F8
+_LVP_OFF_4L                       000000FB
+_LVP_ON_4L                        000000FF
+_OSCS_OFF_1H                      000000FF
+_OSCS_ON_1H                       000000DF
+_PWRT_OFF_2L                      000000FF
+_PWRT_ON_2L                       000000FE
+_RCIO_OSC_1H                      000000FF
+_RC_OSC_1H                        000000FB
+_STVR_OFF_4L                      000000FE
+_STVR_ON_4L                       000000FF
+_WDTPS_128_2H                     000000FF
+_WDTPS_16_2H                      000000F9
+_WDTPS_1_2H                       000000F1
+_WDTPS_2_2H                       000000F3
+_WDTPS_32_2H                      000000FB
+_WDTPS_4_2H                       000000F5
+_WDTPS_64_2H                      000000FD
+_WDTPS_8_2H                       000000F7
+_WDT_OFF_2H                       000000FE
+_WDT_ON_2H                        000000FF
+_WRT0_OFF_6L                      000000FF
+_WRT0_ON_6L                       000000FE
+_WRT1_OFF_6L                      000000FF
+_WRT1_ON_6L                       000000FD
+_WRT2_OFF_6L                      000000FF
+_WRT2_ON_6L                       000000FB
+_WRT3_OFF_6L                      000000FF
+_WRT3_ON_6L                       000000F7
+_WRTB_OFF_6H                      000000FF
+_WRTB_ON_6H                       000000BF
+_WRTC_OFF_6H                      000000FF
+_WRTC_ON_6H                       000000DF
+_WRTD_OFF_6H                      000000FF
+_WRTD_ON_6H                       0000007F
+_XT_OSC_1H                        000000F9
+__18F452                          00000001
+bypass                            00000084
+continue_subtraction              00000198
+dec_count                         000002C0
+dec_count1                        000002C4
+keep_result_in_rpm                000001B2
+sine_table                        000002D2
+MPASM  5.06                        3IM_VF.ASM   7-13-2007  17:24:02         PAGE 25
+
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+
+0000 : XXXX----XXXX---- --------XXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0040 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0080 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+00C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0100 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0140 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0180 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+01C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0200 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0240 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0280 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+02C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXX---------- ----------------
+
+All other memory blocks unused.
+
+Program Memory Bytes Used:   726
+Program Memory Bytes Free: 32042
+
+
+Errors   :     0
+Warnings :     0 reported,     0 suppressed
+Messages :     0 reported,     0 suppressed
+
+

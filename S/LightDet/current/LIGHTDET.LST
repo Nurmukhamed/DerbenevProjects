@@ -1,0 +1,1027 @@
+MPASM 03.10 Released         LIGHTDET.ASM   1-16-2003  13:49:02         PAGE  1
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00001 ; Date: 16-Jan-2003 Rev. A
+                      00002 ;
+                      00003 ;----- Day/Night light detector -----
+                      00004 
+                      00005 ; F=32768Hz
+                      00006 ; 1 command=.122073125 ms
+                      00007 
+  00000001            00008 TRUE    equ     1
+  00000000            00009 FALSE   equ     0
+                      00010 
+                      00011 ; PIC 12C508A (fully functional version) or 16F628 (test version)
+                      00012 
+                      00013 #define CLOCK   D'32768'
+                      00014 
+                      00015 #define         PIC16F628       0
+                      00016 
+                      00017 
+                      00018                         TITLE   "Project"
+                      00019 
+                      00020 #if PIC16F628
+                      00021                         LIST P=16F628
+                      00022 #include <p16F628.inc>        ; processor specific variable definitions
+                      00023         __CONFIG _CP_ALL & _WDT_ON & _BODEN_OFF & _PWRTE_ON & _LP_OSC & _MCLRE_ON & _LVP_OFF
+                      00024 #else
+                      00025                         LIST P=12C508A
+                      00026 #include <p12c508a.inc>        ; processor specific variable definitions
+                      00001         LIST
+                      00002 ; P12C508A.INC  Standard Header File, Version 1.00    Microchip Technology, Inc.
+                      00108         LIST
+0FFF   0FEC           00027                         __CONFIG   _MCLRE_OFF & _CP_OFF & _WDT_ON & _LP_OSC
+                      00028 #endif
+                      00029 
+                      00030                         INCLUDE "ram.asm"
+                      00001 #if PIC16F628
+                      00002 ; PIC 16F84
+                      00003 ; 20..7F - register file
+                      00004 #else
+                      00005 ; PIC 12C508A
+                      00006 ; 07..1F - register file
+                      00007 #endif
+                      00008 
+                      00009 #if PIC16F628
+                      00010 BASERAM         EQU     0x20    ;
+                      00011 #else
+  00000007            00012 BASERAM         EQU     0x07    ;
+                      00013 #endif
+                      00014 
+                      00015 #if PIC16F628
+                      00016 RAMportB                EQU     BASERAM+0x00    ;
+                      00017 #else
+  00000007            00018 RAM_GPIO                EQU     BASERAM+0x00    ;
+                      00019 #endif
+                      00020 
+MPASM 03.10 Released         LIGHTDET.ASM   1-16-2003  13:49:02         PAGE  2
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+  00000008            00021 temp                    EQU     BASERAM+0x01
+  00000009            00022 Mode                    EQU     BASERAM+0x02
+                      00023 
+  0000000A            00024 TimeoutG                EQU     BASERAM+0x03
+  0000000B            00025 TimeoutH                EQU     BASERAM+0x04
+  0000000C            00026 TimeoutL                EQU     BASERAM+0x05
+                      00027 
+  0000000D            00028 ElapsedTimeG            EQU     BASERAM+0x06
+  0000000E            00029 ElapsedTimeH            EQU     BASERAM+0x07
+  0000000F            00030 ElapsedTimeL            EQU     BASERAM+0x08
+                      00031 
+  00000010            00032 FuncValueH              EQU     BASERAM+0x09
+  00000011            00033 FuncValueL              EQU     BASERAM+0x0A
+                      00034 
+  00000012            00035 Flag                    EQU     BASERAM+0x0B
+  00000000            00036 _FuncResult             EQU     0x0
+  00000001            00037 _SensorStatus           EQU     0x1
+  00000002            00038 _OutControl             EQU     0x2
+                      00039 
+  00000013            00040 State                   EQU     BASERAM+0x0C
+                      00041 
+  00000014            00042 DelayVal01              EQU     BASERAM+0x0D
+  00000015            00043 DelayVal02              EQU     BASERAM+0x0E
+  00000016            00044 RT_AdjustCounter        EQU     BASERAM+0x0F
+  00000017            00045 OperatingMode           EQU     BASERAM+0x10
+                      00046 
+                      00031                         INCLUDE "pins.asm"
+                      00001 ;----------------- Pins descriptions --------------
+                      00002 #if PIC16F628
+                      00003 ; PORTA
+                      00004 _Init_A         EQU     B'00000000'     ; everything's for out (for test)
+                      00005 
+                      00006 ; POTRB
+                      00007 _Config0        EQU     0x0     ; in
+                      00008 _Config1        EQU     0x1     ; in
+                      00009 _OutSignal      EQU     0x2     ; out
+                      00010 _LightSensor    EQU     0x3     ; in
+                      00011 
+                      00012 _Init_B1        EQU     (1<<_Config0)|(1<<_Config1)|(1<<_LightSensor)
+                      00013 
+                      00014 #else
+                      00015 ; GPIO  bits
+  00000000            00016 _Config0        EQU     0x0     ; in
+  00000001            00017 _Config1        EQU     0x1     ; in
+  00000002            00018 _OutSignal      EQU     0x2     ; out
+  00000003            00019 _LightSensor    EQU     0x3     ; in
+                      00020 
+  0000000B            00021 _TRIS1          EQU     (1<<_Config0)|(1<<_Config1)|(1<<_LightSensor)   ; (GP3 should be always IN)
+                      00022 #endif
+                      00023 
+                      00024 
+                      00032                         INCLUDE "const.asm"
+                      00001 ;
+MPASM 03.10 Released         LIGHTDET.ASM   1-16-2003  13:49:02         PAGE  3
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00002 ;--------------------------------------------------------------------
+                      00003 ; for 60 seconds
+  00000258            00004 _MaxFuncValue   EQU     D'600'          ; in 100ms intervals
+                      00005 
+  00000BB8            00006 _ActiveTimeInterval0    EQU     D'3000' ; in 100ms intervals
+  00000000            00007 _ActiveTimeInterval0G   EQU     D'0'    ;
+                      00008 
+  00008CA0            00009 _OneHour                SET     D'36000'        ; in 100ms intervals
+                      00010 
+  0002BF20            00011 _Time1                  SET     _OneHour*5
+  0000BF20            00012 _ActiveTimeInterval1    EQU     _Time1 & 0xFFFF ; in 100ms intervals
+  00000002            00013 _ActiveTimeInterval1G   EQU     _Time1>>D'16' & 0xFF    ;
+                      00014 
+  0003D860            00015 _Time2                  SET     _OneHour*7
+  0000D860            00016 _ActiveTimeInterval2    EQU     _Time2 & 0xFFFF ; in 100ms intervals
+  00000003            00017 _ActiveTimeInterval2G   EQU     _Time2>>D'16' & 0xFF    ;
+                      00018 
+  0004F1A0            00019 _Time3                  SET     _OneHour*9
+  0000F1A0            00020 _ActiveTimeInterval3    EQU     _Time3 & 0xFFFF ; in 100ms intervals
+  00000004            00021 _ActiveTimeInterval3G   EQU     _Time3>>D'16' & 0xFF    ;
+                      00022 
+                      00023 
+                      00033 
+                      00034 
+0000                  00035                         ORG     0000h
+                      00036 
+0000   0B67           00037                         GOTO    PowerOnInit
+                      00038 #if !PIC16F628
+0001   084C           00039                         RETLW   'L'
+0002   0849           00040                         RETLW   'I'
+0003   0847           00041                         RETLW   'G'
+0004   0848           00042                         RETLW   'H'
+0005   0854           00043                         RETLW   'T'
+0006   0820           00044                         RETLW   ' '
+0007   0844           00045                         RETLW   'D'
+0008   0865           00046                         RETLW   'e'
+0009   0874           00047                         RETLW   't'
+000A   0865           00048                         RETLW   'e'
+000B   0863           00049                         RETLW   'c'
+000C   0874           00050                         RETLW   't'
+000D   086F           00051                         RETLW   'o'
+000E   0872           00052                         RETLW   'r'
+000F   0820           00053                         RETLW   ' '
+                      00054 #else
+                      00055 
+                      00056                         ORG     0005h
+                      00057 #endif
+                      00058 ;--------------------------------------------------------------------
+0010                  00059 Init:
+                      00060 #if 0
+                      00061                 BSF     STATUS,RP0
+                      00062                 MOVLW   0x00
+                      00063                 MOVWF   PORTB           ; Set data direction for Port_B
+MPASM 03.10 Released         LIGHTDET.ASM   1-16-2003  13:49:02         PAGE  4
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00064                 BCF     STATUS,RP0
+                      00065 aaa:
+                      00066                 INCF    PORTB,f
+                      00067                 GOTO    aaa
+                      00068 #endif
+                      00069 ; startup sequence
+0010   0939           00070                         CALL    Delay1s
+                      00071 ;                       CALL    EnableOut
+                      00072 ;                       CALL    Delay1s
+                      00073 ;                       CALL    DisableOut
+                      00074 
+                      00075 ;--------------------------------------------------------------------
+                      00076 ; 100ms this cycle (819.2 commands @ 32768Hz OSC)
+0011                  00077 MainProcess:
+                      00078 ; timing correction (9/10 clocks) adjusts to +2 during 10 cycles
+0011   02B6           00079                         INCF    RT_AdjustCounter,f
+0012   0C0A           00080                         MOVLW   D'10'
+0013   0096           00081                         SUBWF   RT_AdjustCounter,w
+0014   0643           00082                         BTFSC   STATUS,Z
+0015   0076           00083                         CLRF    RT_AdjustCounter
+                      00084 
+0016   0C02           00085                         MOVLW   D'2'    ; 2 of 10 are +1
+0017   0096           00086                         SUBWF   RT_AdjustCounter,w
+0018   0703           00087                         BTFSS   STATUS,C
+0019   0A1A           00088                         GOTO    $+1     ;
+                      00089 
+001A   0004           00090                         CLRWDT                          ; 1
+001B   095C           00091                         CALL    SensorCheck             ; 7
+001C   0432           00092                         BCF     Flag,_SensorStatus      ; 1
+001D   0743           00093                         BTFSS   STATUS,Z                ; 1
+001E   0532           00094                         BSF     Flag,_SensorStatus      ; 1
+                      00095 
+001F   0927           00096                         CALL    FuncCheck               ; 30
+                      00097 #if 0
+                      00098                 BTFSS   Flag,_FuncResult        ; 1
+                      00099                 CALL    DisableOut              ; 7/1
+                      00100                 BTFSC   Flag,_FuncResult        ; 1
+                      00101                 CALL    EnableOut               ; 1/7
+                      00102 #endif
+0020   094A           00103                         CALL    TimingRoutine           ; 64
+                      00104 
+0021   0752           00105                         BTFSS   Flag,_OutControl        ; 1
+0022   0960           00106                         CALL    DisableOut              ; 7
+0023   0652           00107                         BTFSC   Flag,_OutControl        ; 1
+0024   0964           00108                         CALL    EnableOut               ; 7
+                      00109 
+0025   092B           00110                         CALL    Delay694
+0026   0A11           00111                         GOTO    MainProcess             ; 2
+                      00112 
+                      00113 ;--------------------------------------------------------------------
+                      00114 ; integrate sensor result
+                      00115 ; timing: 30 (incl. CALL)
+0027                  00116 FuncCheck:
+MPASM 03.10 Released         LIGHTDET.ASM   1-16-2003  13:49:02         PAGE  5
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0027   0632           00117                         BTFSC   Flag,_SensorStatus
+0028   0B30           00118                         GOTO    IncFuncValue
+0029   0B50           00119                         GOTO    DecFuncValue
+002A                  00120 FuncCheck01:
+                      00121 
+002A   0800           00122                         RETLW   0x00
+                      00123 
+                      00124 ;--------------------------------------------------------------------
+002B                  00125 Delay694:
+002B   0C44           00126                         MOVLW   D'68'
+002C   0034           00127                         MOVWF   DelayVal01
+002D                  00128 Delay01:
+002D   0A2E           00129                         GOTO    $+1
+002E   0A2F           00130                         GOTO    $+1
+002F   0A30           00131                         GOTO    $+1
+0030   0000           00132                         NOP     ;                       CLRWDT
+0031   02F4           00133                         DECFSZ  DelayVal01,f
+0032   0A2D           00134                         GOTO    Delay01
+0033   0000           00135                         NOP
+                      00136 
+0034   0A35           00137                         GOTO    $+1
+0035   0A36           00138                         GOTO    $+1
+0036   0A37           00139                         GOTO    $+1
+0037   0A38           00140                         GOTO    $+1
+0038   0800           00141                         RETLW   0x00
+                      00142 
+                      00143 ;--------------------------------------------------------------------
+                      00144 #if CLOCK !=D'32768'
+                      00145         ERROR   "Unsupported Clock value"
+                      00146 #endif
+                      00147 
+0039                  00148 Delay1s:
+                      00149 ; 8000
+0039   0C0A           00150                         MOVLW   D'10'
+003A   0034           00151                         MOVWF   DelayVal01
+003B                  00152 Delay1_01:
+003B   0C4F           00153                 MOVLW   D'79'
+003C   0035           00154                 MOVWF   DelayVal02
+003D                  00155 Delay1_02:
+003D   0A3E           00156                 GOTO    $+1
+003E   0A3F           00157                 GOTO    $+1
+003F   0A40           00158                 GOTO    $+1
+0040   0004           00159                 CLRWDT
+0041   02F5           00160                 DECFSZ  DelayVal02,f
+0042   0A3D           00161                 GOTO    Delay1_02
+0043   0000           00162                 NOP
+0044   0A45           00163                 GOTO    $+1
+0045   0A46           00164                 GOTO    $+1
+0046   0A47           00165                 GOTO    $+1
+0047   02F4           00166                         DECFSZ  DelayVal01,f
+0048   0A3B           00167                         GOTO    Delay1_01
+0049   0800           00168                         RETLW   0x00
+                      00169 
+MPASM 03.10 Released         LIGHTDET.ASM   1-16-2003  13:49:02         PAGE  6
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00170 ;--------------------------------------------------------------------
+  00000000            00171 _InitState              EQU     0x00
+  00000001            00172 _WaitDarkState          EQU     0x01
+  00000002            00173 _ProcessDarkState       EQU     0x02
+  00000003            00174 _WaitLightState         EQU     0x03
+                      00175 ;--------------------------------------------------------------------
+004A                  00176 TimingRoutine:
+004A   0C00           00177                         MOVLW   _InitState
+004B   0093           00178                         SUBWF   State,w
+004C   0643           00179                         BTFSC   STATUS,Z
+004D   0AC1           00180                         GOTO    InitState
+004E   0C01           00181                         MOVLW   _WaitDarkState
+004F   0093           00182                         SUBWF   State,w
+0050   0643           00183                         BTFSC   STATUS,Z
+0051   0ACB           00184                         GOTO    WaitDarkState
+0052   0C02           00185                         MOVLW   _ProcessDarkState
+0053   0093           00186                         SUBWF   State,w
+0054   0643           00187                         BTFSC   STATUS,Z
+0055   0AEB           00188                         GOTO    ProcessDarkState
+0056   0C03           00189                         MOVLW   _WaitLightState
+0057   0093           00190                         SUBWF   State,w
+0058   0643           00191                         BTFSC   STATUS,Z
+0059   0B11           00192                         GOTO    WaitLightState
+005A   0B2B           00193                         GOTO    CriticalError
+005B                  00194 TimingRoutineRet:
+005B   0800           00195                         RETLW   0x00
+                      00196 
+                      00197 ;--------------------------------------------------------------------
+                      00198 ; zero flag is set if dark
+                      00199 ; timing: 7 (incl. CALL)
+005C                  00200 SensorCheck:
+005C   0E00           00201                         ANDLW   0x00
+                      00202 #if PIC16F628
+                      00203                         BTFSS   PORTB,_LightSensor
+                      00204 #else
+005D   0766           00205                         BTFSS   GPIO,_LightSensor
+                      00206 #endif
+005E   0D01           00207                         IORLW   0x01
+005F   0800           00208                         RETLW   0x00
+                      00209 ;--------------------------------------------------------------------
+0060                  00210 DisableOut:
+                      00211 #if PIC16F628
+                      00212                         BCF     RAMportB,_OutSignal
+                      00213                         MOVF    RAMportB,w
+                      00214                         MOVWF   PORTB
+                      00215 #else
+0060   0447           00216                         BCF     RAM_GPIO,_OutSignal
+0061   0207           00217                         MOVF    RAM_GPIO,w
+0062   0026           00218                         MOVWF   GPIO
+                      00219 #endif
+0063   0800           00220                         RETLW   0x00
+                      00221 
+                      00222 ;--------------------------------------------------------------------
+MPASM 03.10 Released         LIGHTDET.ASM   1-16-2003  13:49:02         PAGE  7
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0064                  00223 EnableOut:
+                      00224 #if PIC16F628
+                      00225                         BSF     RAMportB,_OutSignal
+                      00226                         MOVF    RAMportB,w
+                      00227                         MOVWF   PORTB
+                      00228 #else
+0064   0547           00229                         BSF     RAM_GPIO,_OutSignal
+0065   0207           00230                         MOVF    RAM_GPIO,w
+0066   0026           00231                         MOVWF   GPIO
+                      00232 #endif
+0067   0800           00233                         RETLW   0x00
+                      00234 
+                      00235 ;--------------------------------------------------------------------
+                      00236 ; Timing: 7 (including CALL)
+0068                  00237 ClearElapsedTime:
+0068   006D           00238                         CLRF    ElapsedTimeG
+0069   006E           00239                         CLRF    ElapsedTimeH
+006A   006F           00240                         CLRF    ElapsedTimeL
+006B   0800           00241                         RETLW   0x00
+                      00242 
+                      00243 ;--------------------------------------------------------------------
+                      00244 ; Timing: 9 commands (incl. CALL)
+006C                  00245 IncElapsedTime:
+006C   03EF           00246                         INCFSZ  ElapsedTimeL,f
+006D   0A72           00247                         GOTO    IE0
+006E   03EE           00248                         INCFSZ  ElapsedTimeH,f
+006F   0A73           00249                         GOTO    IncElapsedTimeRet
+0070   02AD           00250                         INCF    ElapsedTimeG,f
+0071   0800           00251                         RETLW   0x00
+0072                  00252 IE0:
+0072   0A73           00253                         GOTO    IncElapsedTimeRet
+0073                  00254 IncElapsedTimeRet:
+0073   0800           00255                         RETLW   0x00
+                      00256 ;--------------------------------------------------------------------
+                      00257 ; Fixed timing: 25 cycles (incl. CALL)
+0074                  00258 TimeoutCheck:
+                      00259 ; Compare ElapsedTime And specified Time
+                      00260 ; Compare highest bytes
+0074   020A           00261                         MOVF    TimeoutG,w              ;
+0075   008D           00262                         SUBWF   ElapsedTimeG,w          ; W:=ElapsedTimeG-nn
+0076   0703           00263                         BTFSS   STATUS,C
+0077   0A85           00264                         GOTO    TE_ExitG                ; C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+0078   0743           00265                         BTFSS   STATUS,Z
+0079   0A84           00266                         GOTO    TE_TimeoutG             ; ElapsedTimeH>SpecifiedTimeH
+007A   0000           00267                         NOP
+                      00268 ; Compare higher bytes
+                      00269 ; 18 cycles (incl. CALL)
+                      00270 ;TimeoutCheck:
+007B   020B           00271                         MOVF    TimeoutH,w              ;
+007C   008E           00272                         SUBWF   ElapsedTimeH,w          ; W:=ElapsedTimeH-nn
+007D   0703           00273                         BTFSS   STATUS,C
+007E   0A8A           00274                         GOTO    TE_Exit01               ; C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+007F   0643           00275                         BTFSC   STATUS,Z
+MPASM 03.10 Released         LIGHTDET.ASM   1-16-2003  13:49:02         PAGE  8
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0080   0A8E           00276                         GOTO    CompareL
+0081   0A82           00277                         GOTO    Timeout01               ; ElapsedTimeH>SpecifiedTimeH
+0082                  00278 Timeout01:
+0082   0A83           00279                         GOTO    $+1
+0083   0A93           00280                         GOTO    Timeout
+0084                  00281 TE_TimeoutG:
+0084   0A85           00282                         GOTO    $+1
+0085                  00283 TE_ExitG:
+0085   0A86           00284                         GOTO    $+1
+0086   0A87           00285                         GOTO    $+1
+0087   0A88           00286                         GOTO    $+1
+0088   0A89           00287                         GOTO    $+1
+0089   0000           00288                         NOP
+008A                  00289 TE_Exit01:
+008A   0A8B           00290                         GOTO    $+1
+008B   0A8C           00291                         GOTO    $+1
+008C   0000           00292                         NOP
+008D   0A96           00293                         GOTO    TE_Exit
+008E                  00294 CompareL:
+                      00295 ; Compare lower bytes
+008E   020C           00296                         MOVF    TimeoutL,W              ;
+008F   008F           00297                         SUBWF   ElapsedTimeL,w          ;W:=ElapsedTimeL-nn
+0090   0703           00298                         BTFSS   STATUS,C                ;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+0091   0A96           00299                         GOTO    TE_Exit
+0092   0000           00300                         NOP
+                      00301 ; If ElapsedTime>Timeout Value then we're here
+0093                  00302 Timeout:
+0093   0000           00303                         NOP
+0094   0E00           00304                         ANDLW   0x00
+0095   0800           00305                         RETLW   0x00                    ; Timeout has been reached
+0096                  00306 TE_Exit:
+0096   0C01           00307                         MOVLW   0x01
+0097   0D00           00308                         IORLW   0x00            ; Timeout hasn't been reached
+0098   0801           00309                         RETLW   0x01
+                      00310 
+                      00311 ;--------------------------------------------------------------------
+0099                  00312 SetActiveTimeout:
+                      00313 ; set timeout values according to the operating mode
+0099   0C01           00314                         MOVLW   (1<<_Config0)
+009A   0097           00315                         SUBWF   OperatingMode,w
+009B   0643           00316                         BTFSC   STATUS,Z
+009C   0AAC           00317                         GOTO    SetActiveTimeout01
+009D   0C02           00318                         MOVLW   (1<<_Config1)
+009E   0097           00319                         SUBWF   OperatingMode,w
+009F   0643           00320                         BTFSC   STATUS,Z
+00A0   0AB3           00321                         GOTO    SetActiveTimeout02
+00A1   0C03           00322                         MOVLW   (1<<_Config0)|(1<<_Config1)
+00A2   0097           00323                         SUBWF   OperatingMode,w
+00A3   0643           00324                         BTFSC   STATUS,Z
+00A4   0ABA           00325                         GOTO    SetActiveTimeout03
+00A5                  00326 SetActiveTimeout00:
+00A5   0C00           00327                         MOVLW   _ActiveTimeInterval0G
+00A6   002A           00328                         MOVWF   TimeoutG
+MPASM 03.10 Released         LIGHTDET.ASM   1-16-2003  13:49:02         PAGE  9
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00A7   0C0B           00329                         MOVLW   HIGH    _ActiveTimeInterval0
+00A8   002B           00330                         MOVWF   TimeoutH
+00A9   0CB8           00331                         MOVLW   LOW     _ActiveTimeInterval0
+00AA   002C           00332                         MOVWF   TimeoutL
+00AB   0800           00333                         RETLW   0x00
+00AC                  00334 SetActiveTimeout01:
+00AC   0C02           00335                         MOVLW   _ActiveTimeInterval1G
+00AD   002A           00336                         MOVWF   TimeoutG
+00AE   0CBF           00337                         MOVLW   HIGH    _ActiveTimeInterval1
+00AF   002B           00338                         MOVWF   TimeoutH
+00B0   0C20           00339                         MOVLW   LOW     _ActiveTimeInterval1
+00B1   002C           00340                         MOVWF   TimeoutL
+00B2   0800           00341                         RETLW   0x00
+00B3                  00342 SetActiveTimeout02:
+00B3   0C03           00343                         MOVLW   _ActiveTimeInterval2G
+00B4   002A           00344                         MOVWF   TimeoutG
+00B5   0CD8           00345                         MOVLW   HIGH    _ActiveTimeInterval2
+00B6   002B           00346                         MOVWF   TimeoutH
+00B7   0C60           00347                         MOVLW   LOW     _ActiveTimeInterval2
+00B8   002C           00348                         MOVWF   TimeoutL
+00B9   0800           00349                         RETLW   0x00
+00BA                  00350 SetActiveTimeout03:
+00BA   0C04           00351                         MOVLW   _ActiveTimeInterval3G
+00BB   002A           00352                         MOVWF   TimeoutG
+00BC   0CF1           00353                         MOVLW   HIGH    _ActiveTimeInterval3
+00BD   002B           00354                         MOVWF   TimeoutH
+00BE   0CA0           00355                         MOVLW   LOW     _ActiveTimeInterval3
+00BF   002C           00356                         MOVWF   TimeoutL
+00C0   0800           00357                         RETLW   0x00
+                      00358 
+                      00359 ;--------------------------------------------------------------------
+00C1                  00360 InitState:
+00C1   0AC2           00361                         GOTO    $+1
+00C2   0AC3           00362                         GOTO    $+1
+00C3   0AC4           00363                         GOTO    $+1
+00C4   0AC5           00364                         GOTO    $+1
+00C5   0AC6           00365                         GOTO    $+1
+00C6   0AC7           00366                         GOTO    $+1
+                      00367 ;
+                      00368 ; turn off the output
+00C7   0452           00369                         BCF     Flag,_OutControl
+                      00370 ; change state
+00C8   0C01           00371                         MOVLW   _WaitDarkState
+00C9   0033           00372                         MOVWF   State
+00CA   0A5B           00373                         GOTO    TimingRoutineRet
+                      00374 ;--------------------------------------------------------------------
+00CB                  00375 WaitDarkState:
+00CB   0ACC           00376                         GOTO    $+1
+00CC   0ACD           00377                         GOTO    $+1
+00CD   0ACE           00378                         GOTO    $+1
+00CE   0ACF           00379                         GOTO    $+1
+                      00380 ;
+                      00381 ; check light sensor
+MPASM 03.10 Released         LIGHTDET.ASM   1-16-2003  13:49:02         PAGE 10
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00CF   0612           00382                         BTFSC   Flag,_FuncResult        ;_SensorStatus
+00D0   0AD7           00383                         GOTO    WaitDarkState01
+                      00384 ; darkness detected
+                      00385 ; turn on the output
+00D1   0552           00386                         BSF     Flag,_OutControl
+00D2   0968           00387                         CALL    ClearElapsedTime        ; 7
+00D3   0999           00388                         CALL    SetActiveTimeout        ; 10
+                      00389 ; change state
+00D4   0C02           00390                         MOVLW   _ProcessDarkState
+00D5   0033           00391                         MOVWF   State
+00D6   0AE2           00392                         GOTO    WaitDarkStateRet
+00D7                  00393 WaitDarkState01:
+00D7   0AD8           00394                         GOTO    $+1
+00D8   0AD9           00395                         GOTO    $+1
+00D9   0ADA           00396                         GOTO    $+1
+00DA   0ADB           00397                         GOTO    $+1
+00DB   0ADC           00398                         GOTO    $+1
+00DC   0ADD           00399                         GOTO    $+1
+00DD   0ADE           00400                         GOTO    $+1
+00DE   0ADF           00401                         GOTO    $+1
+00DF   0AE0           00402                         GOTO    $+1
+00E0   0AE1           00403                         GOTO    $+1
+00E1   0AE2           00404                         GOTO    WaitDarkStateRet
+00E2                  00405 WaitDarkStateRet:
+00E2   0AE3           00406                         GOTO    $+1
+00E3   0AE4           00407                         GOTO    $+1
+00E4   0AE5           00408                         GOTO    $+1
+00E5   0AE6           00409                         GOTO    $+1
+00E6   0AE7           00410                         GOTO    $+1
+00E7   0AE8           00411                         GOTO    $+1
+00E8   0AE9           00412                         GOTO    $+1
+00E9   0AEA           00413                         GOTO    $+1
+00EA   0A5B           00414                         GOTO    TimingRoutineRet
+                      00415 ;--------------------------------------------------------------------
+00EB                  00416 ProcessDarkState:
+                      00417 ;
+                      00418 ; check light sensor
+00EB   0712           00419                         BTFSS   Flag,_FuncResult        ;_SensorStatus
+00EC   0AEE           00420                         GOTO    ProcessDarkState01
+                      00421 ; light detected
+00ED   0AFF           00422                         GOTO    ProcessDarkState02
+00EE                  00423 ProcessDarkState01:
+                      00424 ; if in Mode00 then no time counting
+00EE   0237           00425                         MOVF    OperatingMode,f
+00EF   0643           00426                         BTFSC   STATUS,Z
+00F0   0AFA           00427                         GOTO    ProcessDarkState02b
+00F1   0000           00428                         NOP
+00F2   096C           00429                         CALL    IncElapsedTime          ; 9
+00F3                  00430 ProcessDarkState01a:
+00F3   0974           00431                         CALL    TimeoutCheck            ; 25
+00F4   0743           00432                         BTFSS   STATUS,Z                ; 1
+00F5   0B10           00433                         GOTO    ProcessDarkStateRet
+                      00434 ; if timeout
+MPASM 03.10 Released         LIGHTDET.ASM   1-16-2003  13:49:02         PAGE 11
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00F6                  00435 ProcessDarkState02a:
+                      00436 ; turn off the output
+00F6   0452           00437                         BCF     Flag,_OutControl
+                      00438 ; change state
+00F7   0C03           00439                         MOVLW   _WaitLightState
+00F8   0033           00440                         MOVWF   State
+00F9   0B10           00441                         GOTO    ProcessDarkStateRet
+00FA                  00442 ProcessDarkState02b:
+00FA   0AFB           00443                         GOTO    $+1
+00FB   0AFC           00444                         GOTO    $+1
+00FC   0AFD           00445                         GOTO    $+1
+00FD   0000           00446                         NOP
+00FE   0AF3           00447                         GOTO    ProcessDarkState01a
+                      00448 ; light detected
+00FF                  00449 ProcessDarkState02:
+00FF   0B00           00450                 GOTO    $+1
+0100   0B01           00451                 GOTO    $+1
+0101   0B02           00452                         GOTO    $+1
+0102   0B03           00453                         GOTO    $+1
+0103   0B04           00454                         GOTO    $+1
+0104   0B05           00455                         GOTO    $+1
+0105   0B06           00456                         GOTO    $+1
+0106   0B07           00457                         GOTO    $+1
+0107   0B08           00458                         GOTO    $+1
+0108   0B09           00459                         GOTO    $+1
+0109   0B0A           00460                         GOTO    $+1
+010A   0B0B           00461                         GOTO    $+1
+010B   0B0C           00462                         GOTO    $+1
+010C   0B0D           00463                         GOTO    $+1
+010D   0B0E           00464                         GOTO    $+1
+010E   0B0F           00465                         GOTO    $+1
+010F   0AF6           00466                         GOTO    ProcessDarkState02a
+0110                  00467 ProcessDarkStateRet:
+0110   0A5B           00468                         GOTO    TimingRoutineRet
+                      00469 ;--------------------------------------------------------------------
+0111                  00470 WaitLightState:
+                      00471 ; check light sensor
+0111   0712           00472                         BTFSS   Flag,_FuncResult        ;_SensorStatus
+0112   0B17           00473                         GOTO    WaitLightState01
+                      00474 ; light detected
+                      00475 ; turn off the output
+0113   0452           00476                         BCF     Flag,_OutControl
+                      00477 ; change state
+0114   0C01           00478                         MOVLW   _WaitDarkState
+0115   0033           00479                         MOVWF   State
+0116   0B19           00480                         GOTO    WaitLightStateRet
+0117                  00481 WaitLightState01:
+0117   0B18           00482                         GOTO    $+1
+0118   0B19           00483                         GOTO    WaitLightStateRet
+0119                  00484 WaitLightStateRet:
+0119   0000           00485                         NOP
+011A   0B1B           00486                         GOTO    $+1
+011B   0B1C           00487                         GOTO    $+1
+MPASM 03.10 Released         LIGHTDET.ASM   1-16-2003  13:49:02         PAGE 12
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+011C   0B1D           00488                         GOTO    $+1
+011D   0B1E           00489                         GOTO    $+1
+011E   0B1F           00490                         GOTO    $+1     ;
+011F   0B20           00491                         GOTO    $+1
+0120   0B21           00492                         GOTO    $+1
+0121   0B22           00493                         GOTO    $+1
+0122   0B23           00494                         GOTO    $+1
+0123   0B24           00495                         GOTO    $+1     ;
+0124   0B25           00496                         GOTO    $+1
+0125   0B26           00497                         GOTO    $+1
+0126   0B27           00498                         GOTO    $+1
+0127   0B28           00499                         GOTO    $+1
+0128   0B29           00500                         GOTO    $+1     ;
+0129   0B2A           00501                         GOTO    $+1
+012A   0A5B           00502                         GOTO    TimingRoutineRet
+                      00503 
+                      00504 ;--------------------------------------------------------------------
+012B                  00505 CriticalError:
+012B   0939           00506                         CALL    Delay1s
+012C   0964           00507                         CALL    EnableOut
+012D   0939           00508                         CALL    Delay1s
+012E   0960           00509                         CALL    DisableOut
+                      00510 ;               CALL    Delay694
+                      00511 ;               CALL    EnableOut
+                      00512 ;               CALL    Delay694
+                      00513 ;               CALL    DisableOut
+                      00514 ;               GOTO    CriticalError
+012F   0B67           00515                         GOTO    PowerOnInit
+                      00516 
+                      00517 ;--------------------------------------------------------------------
+0130                  00518 IncFuncValue:
+0130   0000           00519                         NOP
+0131   02B1           00520                         INCF    FuncValueL,f
+0132   0643           00521                         BTFSC   STATUS,Z
+0133   02B0           00522                         INCF    FuncValueH,f
+                      00523 ; compare with maximum value
+0134   0C02           00524                         MOVLW   HIGH _MaxFuncValue
+0135   0090           00525                         SUBWF   FuncValueH,w            ;
+0136   0703           00526                         BTFSS   STATUS,C
+0137   0B3D           00527                         GOTO    IncTE_Exit01            ; C=0 if (-)
+0138   0643           00528                         BTFSC   STATUS,Z
+0139   0B41           00529                         GOTO    IncCompareL
+013A   0B3B           00530                         GOTO    IncTimeout01            ;
+013B                  00531 IncTimeout01:
+013B   0B3C           00532                         GOTO    $+1
+013C   0B46           00533                         GOTO    IncTimeout
+013D                  00534 IncTE_Exit01:
+013D   0B3E           00535                         GOTO    $+1
+013E   0B3F           00536                         GOTO    $+1
+013F   0000           00537                         NOP
+0140   0B4C           00538                         GOTO    IncTE_Exit
+0141                  00539 IncCompareL:
+                      00540 ; Compare lower bytes
+MPASM 03.10 Released         LIGHTDET.ASM   1-16-2003  13:49:02         PAGE 13
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0141   0C58           00541                         MOVLW   LOW _MaxFuncValue
+0142   0091           00542                         SUBWF   FuncValueL,w            ;
+0143   0703           00543                         BTFSS   STATUS,C                ; C=0 of (-)
+0144   0B4C           00544                         GOTO    IncTE_Exit
+0145   0000           00545                         NOP
+0146                  00546 IncTimeout:
+                      00547 ; set function to maximum value
+0146   0C02           00548                         MOVLW   HIGH _MaxFuncValue
+0147   0030           00549                         MOVWF   FuncValueH
+0148   0C58           00550                         MOVLW   LOW _MaxFuncValue
+0149   0031           00551                         MOVWF   FuncValueL
+                      00552 
+014A   0512           00553                         BSF     Flag,_FuncResult
+014B   0A2A           00554                         GOTO    FuncCheck01
+014C                  00555 IncTE_Exit:
+014C   0B4D           00556                         GOTO    $+1
+014D   0B4E           00557                         GOTO    $+1
+014E   0000           00558                         NOP     ;                       BCF     Flag,_FuncResult
+014F   0A2A           00559                         GOTO    FuncCheck01
+                      00560 ;--------------------------------------------------------------------
+0150                  00561 DecFuncValue:
+0150   00F1           00562                         DECF    FuncValueL,f
+0151   0CFF           00563                         MOVLW   0xFF
+0152   0091           00564                         SUBWF   FuncValueL,w
+0153   0743           00565                         BTFSS   STATUS,Z
+0154   0B5E           00566                         GOTO    DecFuncValue01
+0155   00F0           00567                         DECF    FuncValueH,f
+0156   0CFF           00568                         MOVLW   0xFF
+0157   0090           00569                         SUBWF   FuncValueH,w
+0158   0743           00570                         BTFSS   STATUS,Z
+0159   0B61           00571                         GOTO    DecFuncValue02
+                      00572 ; underflow - set function to zero
+015A   0070           00573                         CLRF    FuncValueH
+015B   0071           00574                         CLRF    FuncValueL
+                      00575 ; reset result code
+015C   0412           00576                         BCF     Flag,_FuncResult
+015D   0B62           00577                         GOTO    FuncCheck03
+015E                  00578 DecFuncValue01:
+015E   0000           00579                         NOP
+015F   0B60           00580                         GOTO    $+1
+0160   0B61           00581                         GOTO    $+1
+0161                  00582 DecFuncValue02:
+0161   0B62           00583                         GOTO    FuncCheck03
+0162                  00584 FuncCheck03:
+0162   0000           00585                         NOP
+0163   0B64           00586                         GOTO    $+1
+0164   0B65           00587                         GOTO    $+1
+0165   0B66           00588                         GOTO    $+1
+0166   0A2A           00589                         GOTO    FuncCheck01
+                      00590 ;--------------------------------------------------------------------
+0167                  00591 PowerOnInit:
+                      00592 #if !PIC16F628
+0167   0CCF           00593                         MOVLW   (1<<NOT_GPPU)|(1<<NOT_GPWU)|(1<<PSA)|(1<<PS2)|(1<<PS1)|(1<<PS0)
+MPASM 03.10 Released         LIGHTDET.ASM   1-16-2003  13:49:02         PAGE 14
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0168   0002           00594                         OPTION
+0169   0C0B           00595                         MOVLW   _TRIS1
+016A   0006           00596                         TRIS    GPIO
+                      00597 #else
+                      00598 ; Set Bank 1 (80h -ffh)
+                      00599                         BSF     STATUS,RP0
+                      00600                         MOVLW   _Init_A
+                      00601                         MOVWF   PORTA           ; Set data direction for Port_A
+                      00602                         MOVLW   _Init_B1
+                      00603                         MOVWF   PORTB           ; Set data direction for Port_B
+                      00604 ; set prescaler to WDT, set 1:128 prescaler rate
+                      00605 ; 
+                      00606                         MOVLW   (1<<NOT_RBPU)|(1<<PSA)|(1<<PS2)|(1<<PS1)|(1<<PS0)
+                      00607                         MOVWF   OPTION_REG
+                      00608                         BCF     STATUS,RP0
+                      00609                         CLRF    RAMportB
+                      00610 
+                      00611                         MOVLW   0x00            ; disable all interrupts
+                      00612                         MOVWF   INTCON
+                      00613 #endif
+                      00614 ; initialize variables
+                      00615 #if PIC16F628
+                      00616                         CLRF    RAMportB
+                      00617                         CLRF    PORTB
+                      00618                         CLRF    PORTA
+                      00619 #else
+016B   0067           00620                         CLRF    RAM_GPIO
+016C   0066           00621                         CLRF    GPIO
+                      00622 #endif
+016D   0512           00623                         BSF     Flag,_FuncResult
+016E   0452           00624                         BCF     Flag,_OutControl
+                      00625 
+                      00626 ; set initial values
+016F   0C02           00627                         MOVLW   HIGH _MaxFuncValue
+0170   0030           00628                         MOVWF   FuncValueH
+0171   0C58           00629                         MOVLW   LOW _MaxFuncValue
+0172   0031           00630                         MOVWF   FuncValueL
+0173   0C00           00631                         MOVLW   _InitState
+0174   0033           00632                         MOVWF   State
+                      00633 ; get operating mode switches
+                      00634 #if PIC16F628
+                      00635                         MOVF    PORTB,w
+                      00636 #else
+0175   0206           00637                         MOVF    GPIO,w
+                      00638 #endif
+0176   0E03           00639                         ANDLW   (1<<_Config0)|(1<<_Config1)
+0177   0037           00640                         MOVWF   OperatingMode
+0178   0A10           00641                         GOTO    Init
+                      00642 
+                      00643 ;--------------------------------------------------------------------
+                      00644 #if !PIC16F628
+01FF                  00645                 ORG     0x1FF   ; 
+01FF   0C80           00646         movlw   0x80
+MPASM 03.10 Released         LIGHTDET.ASM   1-16-2003  13:49:02         PAGE 15
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00647 ;               GOTO    PowerUp
+                      00648 ; this address contains calibration value
+                      00649 ; it should never be overwritten
+                      00650 #endif
+                      00651 
+                      00652                 END
+MPASM 03.10 Released         LIGHTDET.ASM   1-16-2003  13:49:02         PAGE 16
+Project
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+BASERAM                           00000007
+C                                 00000000
+CLOCK                             D'32768'
+ClearElapsedTime                  00000068
+CompareL                          0000008E
+CriticalError                     0000012B
+DC                                00000001
+DecFuncValue                      00000150
+DecFuncValue01                    0000015E
+DecFuncValue02                    00000161
+Delay01                           0000002D
+Delay1_01                         0000003B
+Delay1_02                         0000003D
+Delay1s                           00000039
+Delay694                          0000002B
+DelayVal01                        00000014
+DelayVal02                        00000015
+DisableOut                        00000060
+ElapsedTimeG                      0000000D
+ElapsedTimeH                      0000000E
+ElapsedTimeL                      0000000F
+EnableOut                         00000064
+F                                 00000001
+FALSE                             00000000
+FSR                               00000004
+Flag                              00000012
+FuncCheck                         00000027
+FuncCheck01                       0000002A
+FuncCheck03                       00000162
+FuncValueH                        00000010
+FuncValueL                        00000011
+GPIO                              00000006
+GPWUF                             00000007
+IE0                               00000072
+INDF                              00000000
+IncCompareL                       00000141
+IncElapsedTime                    0000006C
+IncElapsedTimeRet                 00000073
+IncFuncValue                      00000130
+IncTE_Exit                        0000014C
+IncTE_Exit01                      0000013D
+IncTimeout                        00000146
+IncTimeout01                      0000013B
+Init                              00000010
+InitState                         000000C1
+MainProcess                       00000011
+Mode                              00000009
+NOT_GPPU                          00000006
+NOT_GPWU                          00000007
+NOT_PD                            00000003
+NOT_TO                            00000004
+OSCCAL                            00000005
+OSCFST                            00000003
+MPASM 03.10 Released         LIGHTDET.ASM   1-16-2003  13:49:02         PAGE 17
+Project
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+OSCSLW                            00000002
+OperatingMode                     00000017
+PA0                               00000005
+PCL                               00000002
+PIC16F628                         0
+PS0                               00000000
+PS1                               00000001
+PS2                               00000002
+PSA                               00000003
+PowerOnInit                       00000167
+ProcessDarkState                  000000EB
+ProcessDarkState01                000000EE
+ProcessDarkState01a               000000F3
+ProcessDarkState02                000000FF
+ProcessDarkState02a               000000F6
+ProcessDarkState02b               000000FA
+ProcessDarkStateRet               00000110
+RAM_GPIO                          00000007
+RT_AdjustCounter                  00000016
+STATUS                            00000003
+SensorCheck                       0000005C
+SetActiveTimeout                  00000099
+SetActiveTimeout00                000000A5
+SetActiveTimeout01                000000AC
+SetActiveTimeout02                000000B3
+SetActiveTimeout03                000000BA
+State                             00000013
+T0CS                              00000005
+T0SE                              00000004
+TE_Exit                           00000096
+TE_Exit01                         0000008A
+TE_ExitG                          00000085
+TE_TimeoutG                       00000084
+TMR0                              00000001
+TRUE                              00000001
+Timeout                           00000093
+Timeout01                         00000082
+TimeoutCheck                      00000074
+TimeoutG                          0000000A
+TimeoutH                          0000000B
+TimeoutL                          0000000C
+TimingRoutine                     0000004A
+TimingRoutineRet                  0000005B
+W                                 00000000
+WaitDarkState                     000000CB
+WaitDarkState01                   000000D7
+WaitDarkStateRet                  000000E2
+WaitLightState                    00000111
+WaitLightState01                  00000117
+WaitLightStateRet                 00000119
+Z                                 00000002
+_ActiveTimeInterval0              00000BB8
+_ActiveTimeInterval0G             00000000
+MPASM 03.10 Released         LIGHTDET.ASM   1-16-2003  13:49:02         PAGE 18
+Project
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+_ActiveTimeInterval1              0000BF20
+_ActiveTimeInterval1G             00000002
+_ActiveTimeInterval2              0000D860
+_ActiveTimeInterval2G             00000003
+_ActiveTimeInterval3              0000F1A0
+_ActiveTimeInterval3G             00000004
+_CP_OFF                           00000FFF
+_CP_ON                            00000FF7
+_Config0                          00000000
+_Config1                          00000001
+_ExtRC_OSC                        00000FFF
+_FuncResult                       00000000
+_InitState                        00000000
+_IntRC_OSC                        00000FFE
+_LP_OSC                           00000FFC
+_LightSensor                      00000003
+_MCLRE_OFF                        00000FEF
+_MCLRE_ON                         00000FFF
+_MaxFuncValue                     00000258
+_OneHour                          00008CA0
+_OutControl                       00000002
+_OutSignal                        00000002
+_ProcessDarkState                 00000002
+_SensorStatus                     00000001
+_TRIS1                            0000000B
+_Time1                            0002BF20
+_Time2                            0003D860
+_Time3                            0004F1A0
+_WDT_OFF                          00000FFB
+_WDT_ON                           00000FFF
+_WaitDarkState                    00000001
+_WaitLightState                   00000003
+_XT_OSC                           00000FFD
+__12C508A                         00000001
+temp                              00000008
+
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+0000 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0040 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0080 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+00C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0100 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0140 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXX-------
+01C0 : ---------------- ---------------- ---------------- ---------------X
+MPASM 03.10 Released         LIGHTDET.ASM   1-16-2003  13:49:02         PAGE 19
+Project
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+
+0FC0 : ---------------- ---------------- ---------------- ---------------X
+
+All other memory blocks unused.
+
+Program Memory Words Used:   378
+Program Memory Words Free:   134
+
+
+Errors   :     0
+Warnings :     0 reported,     0 suppressed
+Messages :     0 reported,     0 suppressed
+
+

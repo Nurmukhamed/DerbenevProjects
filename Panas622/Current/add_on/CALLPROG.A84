@@ -1,0 +1,241 @@
+;	LIST	p=16f84
+;	A.0, A.1 - LCD (out)
+;	A.3	 - io (in)
+;	A.2	 - rqst
+;	A.4	 - mute
+
+;	B.0-B.6  - kbd
+;	B.7	 - ringdtct
+
+	include	<p16f84.inc>
+;========================== Debug options ==========================
+
+;========================== I/O ports ==============================
+
+
+led	equ	0
+rqst	equ	2
+io	equ	3
+mute	equ	4
+
+ringdtct	equ	7
+
+
+;=========================== Constants =============================
+
+mclk		equ	d'3580000'	;Hz
+
+SMPLNUM	equ	d'128'
+
+cpf1	equ	4
+cpf2	equ	7
+
+modeA	equ	B'00001011'
+modeB	equ	B'11111111'
+
+optval	equ	B'01101111'
+
+intval	equ	B'00000000'
+
+f425Hz	equ	1
+fltrd	equ	2
+
+onval	equ	5
+offval	equ	3
+
+
+;=========================== RAM ====================================
+
+	CBLOCK	0ch
+fi1
+fi2
+sin1
+cos1
+sin2
+cos2
+
+smfr
+temp
+smplcnt
+tmrcnt
+offctr
+onctr
+	ENDC
+
+	include	<macro.inc>
+	
+SETMEM:	macro	beg, len, val
+	local	m1
+	movlw	beg
+	movwf	FSR
+	movlw	len
+	movwf	temp
+	movlw	val
+m1:
+	movwf	0
+	incf	FSR, f
+	decfsz	temp, f
+	goto	m1
+	endm
+
+	
+DELAY	macro	t
+	movlw	t
+	call	delay
+	endm
+	
+; ========================================================================
+
+	
+	org	0
+	goto	start
+	
+	org	4
+	retfie	
+	
+sintab:
+	
+	andlw	b'01111000'
+	addwf	PCL,f
+	include	<sintbl4.>
+;--------------------------------------------------------
+
+CPSRV	macro		;24 clk
+	local	aoe, positive
+	
+	btfsc	PORTA, io
+	goto	positive
+	
+	
+	movlw	sin1
+	movwf	FSR
+	
+	movlw	cpf1
+	addwf	fi1, f
+	movf	fi1, w
+	call	sintab
+	
+	movlw	cpf2
+	addwf	fi2, f
+	
+	goto	aoe
+	
+positive:
+	movlw	sin2
+	movwf	FSR
+	
+	movlw	cpf1
+	addwf	fi1, f
+	
+	
+	movlw	cpf2
+	addwf	fi2, f
+	movf	fi2, w
+	call	sintab
+	
+	nop
+	
+aoe:
+	endm
+
+;========================================================================
+
+start:
+	call	init	;ports etc.
+	call	CPinit
+lll1:
+	call	getCP
+	bcf	PORTA, 2
+	btfsc	smfr, fltrd
+	bsf	PORTA, 2
+	goto	lll1
+
+
+
+; ========================================================================
+CPinit:
+	movlw	onval
+	movwf	onctr
+	clrf	offctr
+	movlw	~((1<<f425Hz) | (1<<fltrd))
+	andwf	smfr, f
+	return
+
+getCP:			; Uses smplcnt, temp
+	SETMEM	sin1, D'4', 0
+	movlw	SMPLNUM
+	movwf	smplcnt
+
+gcp1:				;87
+	CPSRV			;61
+	DELAYuS	d'73', d'27'
+	LOOP	smplcnt, gcp1
+	
+	ABS	sin1
+	movf	sin1, w
+	ABS	cos1
+	addwf	cos1, w
+	addlw	-d'60'
+	JNC	gcp3
+	
+	ABS	sin2
+	movf	sin2, w
+	ABS	cos2
+	addwf	cos2, w
+	addlw	-d'40'
+	JC	gcp3
+	bsf	smfr, f425Hz
+	movlw	offval
+	movwf	offctr
+	movf	onctr, f
+	JZ	gcpon1
+	decfsz	onctr, f
+	return
+gcpon1:
+	bsf	smfr, fltrd
+	return
+gcp3:
+	bcf	smfr, f425Hz
+	movlw	onval
+	movwf	onctr
+	movf	offctr, f
+	JZ	gcpoff1
+	decfsz	offctr, f
+	return
+gcpoff1:
+	bcf	smfr, fltrd
+	return
+	
+;----------------------------------------------
+
+init:
+	clrf	PORTA
+	clrf	PORTB
+	clrf	smfr
+;	call	muteOff
+	bsf	STATUS, RP0
+	movlw	optval
+	movwf	OPTION_REG
+	movlw	modeA	
+	movwf	TRISA
+	movlw	modeB
+	movwf	TRISB
+	movlw	intval
+	movwf	INTCON
+	bcf	STATUS, RP0
+	
+	return
+
+	
+delay:
+	movwf	temp
+	
+dll2:
+	DELAYuS	d'1000', 3
+	LOOP	temp, dll2
+	return
+	
+	org	2007h
+	dw	_CP_OFF & _WDT_OFF & _PWRTE_ON & _XT_OSC
+	
+	end

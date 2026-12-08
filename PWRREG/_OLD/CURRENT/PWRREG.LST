@@ -1,0 +1,1058 @@
+MPASM 02.50.02 Intermediate    PWRREG.ASM   8-26-2000  17:43:43         PAGE  1
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00001 ; Date: 26-Aug-2000 Rev. A
+                      00002 ;------------------- Project '220VAC Power Regulator (50Hz only)' -------
+                      00003 ; F=4.00MHz
+                      00004 ; Status: seems OK
+                      00005 
+                      00006 #define NO_LED  0
+                      00007 #include <p16F84.inc>        ; processor specific variable definitions
+                      00001         LIST
+                      00002 ; P16F84.INC  Standard Header File, Version 2.00    Microchip Technology, Inc.
+                      00136         LIST
+2007   3FF1           00008          __CONFIG   _CP_OFF & _WDT_OFF & _PWRTE_ON & _XT_OSC
+                      00009 
+                      00010 ;               TITLE   ""
+                      00011                 LIST P=16F84
+                      00012 
+                      00013                 INCLUDE "PicReg.equ"
+                      00085                 list
+                      00014                 INCLUDE "Ram.asm"
+                      00001 ;PIC 16F84
+                      00002 ;0C..4F - register file
+                      00003 
+  0000000C            00004 KeyCode                 EQU     0x0C    ;
+  0000000D            00005 PowerLevel              EQU     0x0D    ;
+  0000000E            00006 LEDdataH                EQU     0x0E
+  0000000F            00007 LEDdataL                EQU     0x0F
+  00000010            00008 LED_Digit               EQU     0x10
+                      00009 
+  00000011            00010 Offset                  EQU     0x11
+  00000012            00011 BCD_temp                EQU     0x12
+  00000013            00012 BCD_Result              EQU     0x13
+                      00013 
+  00000014            00014 KeepW                   EQU     0x14
+  00000015            00015 KeepSTATUS              EQU     0x15
+                      00016 
+  00000016            00017 Flag                    EQU     0x16
+  00000001            00018 _SelectDigit            EQU     1
+  00000002            00019 _AbnormalFinish         EQU     2
+                      00020 
+  00000017            00021 temp                    EQU     0x17
+                      00022 
+                      00023 ; Variables for interrupt handle procedures
+  00000018            00024 RAMportA                EQU     0x18    ; Memory register for PortA
+  00000019            00025 RAMportAtemp            EQU     0x19    ; temp for WREG
+  0000001A            00026 RAMportB                EQU     0x1A    ; Memory register for PortB
+  0000001B            00027 RAMportBtemp            EQU     0x1B    ; temp for WREG
+                      00028 
+  0000001C            00029 CalibratedDelayValue    EQU     0x1C
+  0000001D            00030 PlusButtonCounterL      EQU     0x1D
+  0000001E            00031 MinusButtonCounterL     EQU     0x1E
+  0000001F            00032 FlashRedLED_Counter     EQU     0x1F
+                      00033 
+                      00015                 INCLUDE "Pins.asm"
+                      00001 ;----------------- Pins descriptions --------------
+MPASM 02.50.02 Intermediate    PWRREG.ASM   8-26-2000  17:43:43         PAGE  2
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00002 
+                      00003 ;Port_A
+  00000000            00004 _PowerOn        EQU     .0
+  00000001            00005 _SegA           EQU     .1
+  00000002            00006 _SelectSegH     EQU     .2      ; active 1 (for common anode LEDs)
+  00000003            00007 _SelectSegL     EQU     .3
+  00000004            00008 _RedLED         EQU     .4
+                      00009 
+  00000000            00010 _Init_A         EQU     B'00000000'
+                      00011 
+                      00012 ;Port_B
+  00000006            00013 _LED_Data       EQU     Port_B
+  00000000            00014 _AC             EQU     .0
+                      00015 
+  00000006            00016 _GetMinusButton EQU     .6      ; bit 6 (in)
+  00000007            00017 _GetPlusButton  EQU     .7      ; bit 7 (in)
+  00000001            00018 _Init_B         EQU     B'00000001'     ; out (for LEDs)
+  000000C1            00019 _Init_B1        EQU     B'11000001'     ; for ReadKeys
+                      00020 
+                      00021 
+                      00016                 INCLUDE "Const.asm"
+                      00001 ;PIC 16F84
+                      00002 ;--------- Constants -------------------
+  00000001            00003 TRUE    EQU     1
+  00000000            00004 FALSE   EQU     0
+                      00005 
+                      00006 
+                      00017 
+0000                  00018                 ORG     0000h
+                      00019 
+0000   2805           00020                 GOTO    Start           ; 0000
+0001   0000           00021                 NOP                     ; 0001
+0002   0000           00022                 NOP                     ; 0002
+0003   0000           00023                 NOP                     ; 0003
+0004   289D           00024                 GOTO    IntHandle       ; 0004
+                      00025 
+                      00026 ;--------------------------------------------------------------------
+0005                  00027 Start:
+0005   21B0           00028                 CALL    PowerOnInit
+0006   3001           00029                 MOVLW   .1
+0007   20DA           00030                 CALL    SetPowerLevel
+                      00031 
+                      00032 ; Place power-on frequency calibration here - not implemented
+                      00033 
+0008   20B9           00034                 CALL    SetInterruptValues
+0009   20C1           00035                 CALL    EnableInterrupts
+                      00036 
+000A                  00037 MainCycle:
+000A   0064           00038                 CLRWDT
+000B   280A           00039                 GOTO    MainCycle
+                      00040 
+                      00041 ;--------------------------------------------------------------------
+000C                  00042 CalibratedDelay:
+MPASM 02.50.02 Intermediate    PWRREG.ASM   8-26-2000  17:43:43         PAGE  3
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+000C   1116           00043                 BCF     Flag,_AbnormalFinish
+                      00044 ; in 40-mks intervals
+000D   2029           00045                 CALL    GetTimingValue
+000E   009C           00046                 MOVWF   CalibratedDelayValue
+000F                  00047 CalibratedDelay01:
+000F   2013           00048                 CALL    Delay36mks
+0010   0B9C           00049                 DECFSZ  CalibratedDelayValue,f  ;2
+0011   280F           00050                 GOTO    CalibratedDelay01       ;2
+                      00051 ;               NOP
+0012                  00052 CalibratedDelayRet:             
+0012   0008           00053                 RETURN                          ; 2+2
+                      00054 
+                      00055 ;--------------------------------------------------------------------
+0013                  00056 Delay36mks:
+0013   188B           00057         BTFSC   INTCON,INT_Flag ;       1 if interrupt on RB0
+0014   2825           00058         GOTO    Delay36mksFinishRet     ; if freq. is higher
+                      00059 ;               GOTO    $+1
+0015   2816           00060                 GOTO    $+1
+0016   2817           00061                 GOTO    $+1
+0017   2818           00062                 GOTO    $+1
+0018   2819           00063                 GOTO    $+1
+0019   281A           00064                 GOTO    $+1
+001A   281B           00065                 GOTO    $+1
+001B   281C           00066                 GOTO    $+1     ; 16
+                      00067 
+001C   281D           00068                 GOTO    $+1
+001D   281E           00069                 GOTO    $+1
+001E   281F           00070                 GOTO    $+1
+001F   2820           00071                 GOTO    $+1
+0020   2821           00072                 GOTO    $+1
+0021   2822           00073                 GOTO    $+1
+0022   2823           00074                 GOTO    $+1
+0023   2824           00075                 GOTO    $+1     ; 16
+0024   0008           00076                 RETURN          ; 2+2 (incluging CALL)
+0025                  00077 Delay36mksFinishRet:
+0025   019C           00078         CLRF    CalibratedDelayValue
+0026   0A9C           00079         INCF    CalibratedDelayValue,f
+0027   1516           00080         BSF     Flag,_AbnormalFinish
+0028   0008           00081         RETURN
+                      00082 
+                      00083 ;--------------------------------------------------------------------
+0029                  00084 GetTimingValue:
+0029   0091           00085                 MOVWF   Offset
+002A   3C64           00086                 SUBLW   .100
+002B   0091           00087                 MOVWF   Offset
+                      00088                 
+002C   0811           00089                 MOVF    Offset,w                ; check for range
+002D   3C64           00090                 SUBLW   TimingTableEnd-TimingTable-1
+002E   1C03           00091                 BTFSS   STATUS,C
+002F   2838           00092                 GOTO    GetTimingVAlueError             ;C=0 if (-)
+                      00093 
+0030   3038           00094                 MOVLW   LOW TimingTable         ;
+0031   0791           00095                 ADDWF   Offset,f                ; Offset is [00..10h]
+MPASM 02.50.02 Intermediate    PWRREG.ASM   8-26-2000  17:43:43         PAGE  4
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0032   3000           00096                 MOVLW   HIGH TimingTable
+0033   1803           00097                 BTFSC   STATUS,C
+0034   3E01           00098                 ADDLW   1
+0035   008A           00099                 MOVWF   PCLATH
+0036   0811           00100                 MOVF    Offset,w                
+0037   0082           00101                 MOVWF   PCL                     ; load computed offset in PCL
+0038                  00102 GetTimingVAlueError:
+0038                  00103 TimingTable:
+0038   3401           00104                 RETLW   .1
+0039   3410           00105                 RETLW   .16
+003A   3417           00106                 RETLW   .23
+003B   341C           00107                 RETLW   .28
+003C   3420           00108                 RETLW   .32
+003D   3424           00109                 RETLW   .36
+003E   3427           00110                 RETLW   .39
+003F   342B           00111                 RETLW   .43
+0040   342E           00112                 RETLW   .46
+0041   3430           00113                 RETLW   .48
+0042   3433           00114                 RETLW   .51
+                      00115 
+0043   3436           00116                 RETLW   .54
+0044   3438           00117                 RETLW   .56
+0045   343B           00118                 RETLW   .59
+0046   343D           00119                 RETLW   .61
+0047   343F           00120                 RETLW   .63
+0048   3441           00121                 RETLW   .65
+0049   3444           00122                 RETLW   .68
+004A   3446           00123                 RETLW   .70
+004B   3448           00124                 RETLW   .72
+004C   344A           00125                 RETLW   .74
+                      00126 
+004D   344C           00127                 RETLW   .76
+004E   344E           00128                 RETLW   .78
+004F   3450           00129                 RETLW   .80
+0050   3451           00130                 RETLW   .81
+0051   3453           00131                 RETLW   .83
+0052   3455           00132                 RETLW   .85
+0053   3457           00133                 RETLW   .87
+0054   3459           00134                 RETLW   .89
+0055   345B           00135                 RETLW   .91
+0056   345C           00136                 RETLW   .92
+                      00137 
+0057   345E           00138                 RETLW   .94
+0058   3460           00139                 RETLW   .96
+0059   3461           00140                 RETLW   .97
+005A   3463           00141                 RETLW   .99
+005B   3465           00142                 RETLW   .101
+005C   3466           00143                 RETLW   .102
+005D   3468           00144                 RETLW   .104
+005E   346A           00145                 RETLW   .106
+005F   346B           00146                 RETLW   .107
+0060   346D           00147                 RETLW   .109
+                      00148 
+MPASM 02.50.02 Intermediate    PWRREG.ASM   8-26-2000  17:43:43         PAGE  5
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0061   346F           00149                 RETLW   .111
+0062   3470           00150                 RETLW   .112
+0063   3472           00151                 RETLW   .114
+0064   3473           00152                 RETLW   .115
+0065   3475           00153                 RETLW   .117
+0066   3477           00154                 RETLW   .119
+0067   3478           00155                 RETLW   .120
+0068   347A           00156                 RETLW   .122
+0069   347B           00157                 RETLW   .123
+006A   347D           00158                 RETLW   .125
+006B   347F           00159                 RETLW   .127
+                      00160 
+006C   3480           00161                 RETLW   .128
+006D   3482           00162                 RETLW   .130
+006E   3483           00163                 RETLW   .131
+006F   3485           00164                 RETLW   .133
+0070   3487           00165                 RETLW   .135
+0071   3488           00166                 RETLW   .136
+0072   348A           00167                 RETLW   .138
+0073   348B           00168                 RETLW   .139
+0074   348D           00169                 RETLW   .141
+0075   348F           00170                 RETLW   .143
+                      00171 
+0076   3490           00172                 RETLW   .144
+0077   3492           00173                 RETLW   .146
+0078   3494           00174                 RETLW   .148
+0079   3495           00175                 RETLW   .149
+007A   3497           00176                 RETLW   .151
+007B   3499           00177                 RETLW   .153
+007C   349A           00178                 RETLW   .154
+007D   349C           00179                 RETLW   .156
+007E   349E           00180                 RETLW   .158
+007F   349F           00181                 RETLW   .159
+                      00182 
+0080   34A1           00183                 RETLW   .161
+0081   34A3           00184                 RETLW   .163
+0082   34A5           00185                 RETLW   .165
+0083   34A7           00186                 RETLW   .167
+0084   34A9           00187                 RETLW   .169
+0085   34AA           00188                 RETLW   .170
+0086   34AC           00189                 RETLW   .172
+0087   34AE           00190                 RETLW   .174
+0088   34B0           00191                 RETLW   .176
+0089   34B2           00192                 RETLW   .178
+                      00193 
+008A   34B4           00194                 RETLW   .180
+008B   34B6           00195                 RETLW   .182
+008C   34B9           00196                 RETLW   .185
+008D   34BB           00197                 RETLW   .187
+008E   34BD           00198                 RETLW   .189
+008F   34BF           00199                 RETLW   .191
+0090   34C2           00200                 RETLW   .194
+0091   34C4           00201                 RETLW   .196
+MPASM 02.50.02 Intermediate    PWRREG.ASM   8-26-2000  17:43:43         PAGE  6
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0092   34C7           00202                 RETLW   .199
+0093   34CA           00203                 RETLW   .202
+                      00204 
+0094   34CC           00205                 RETLW   .204
+0095   34CF           00206                 RETLW   .207
+0096   34D3           00207                 RETLW   .211
+0097   34D6           00208                 RETLW   .214
+0098   34DA           00209                 RETLW   .218
+0099   34DE           00210                 RETLW   .222
+009A   34E3           00211                 RETLW   .227
+009B   34EA           00212                 RETLW   .234
+009C   34FA           00213                 RETLW   .250
+009D                  00214 TimingTableEnd:
+                      00215 
+                      00216 ;--------------------------------------------------------------------
+009D                  00217 IntHandle:
+                      00218 ; Disable Interrupts
+009D   138B           00219                 BCF     INTCON,GIE      ; Disable all interrupts
+                      00220 
+                      00221 ; Keep WREG and STATUS register
+009E   0094           00222                 MOVWF   KeepW
+009F   0803           00223                 MOVF    STATUS,w
+00A0   0095           00224                 MOVWF   KeepSTATUS
+                      00225 
+00A1   1C8B           00226                 BTFSS   INTCON,INT_Flag ;       1 if interrupt on RB0
+00A2   28AF           00227                 GOTO    Int1
+                      00228 ; Clear interrupt flag
+00A3   108B           00229                 BCF     INTCON,INT_Flag ;       for RB0
+                      00230 ; 
+00A4   217E           00231                 CALL    PowerOff
+                      00232 
+00A5   080D           00233                 MOVF    PowerLevel,w
+00A6   200C           00234                 CALL    CalibratedDelay
+                      00235 
+00A7   1916           00236         BTFSC   Flag,_AbnormalFinish
+00A8   28AC           00237         GOTO    HandleAbnormal
+                      00238 
+00A9   088D           00239                 MOVF    PowerLevel,f
+00AA   1D03           00240                 BTFSS   STATUS,Z
+00AB   217C           00241                 CALL    PowerOn
+                      00242 
+00AC                  00243 HandleAbnormal:
+00AC   2184           00244                 CALL    FlashRedLED
+                      00245 
+00AD   20C8           00246                 CALL    CheckButtons
+00AE   210D           00247                 CALL    UpdateScreen
+                      00248 
+00AF                  00249 Int1:
+                      00250 
+00AF                  00251 IntRet:
+00AF   0815           00252                 MOVF    KeepSTATUS,w
+00B0   0083           00253                 MOVWF   STATUS
+00B1   0E94           00254                 SWAPF   KeepW,f         ; restore WREG
+MPASM 02.50.02 Intermediate    PWRREG.ASM   8-26-2000  17:43:43         PAGE  7
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00B2   0E14           00255                 SWAPF   KeepW,w
+00B3   0009           00256                 RETFIE
+                      00257 
+                      00258 ;------------------- Disable Interrupts -----------------------
+00B4                  00259 DisableInterrupts:
+00B4   018B           00260                 CLRF    INTCON
+00B5   088B           00261                 MOVF    INTCON,f                ; check for zero
+00B6   1D03           00262                 BTFSS   STATUS,Z
+00B7   28B4           00263                 GOTO    DisableInterrupts
+00B8   0008           00264                 RETURN
+                      00265 
+                      00266 ;--------------------------------------------------------------------
+00B9                  00267 SetInterruptValues:
+00B9   138B           00268                 BCF     INTCON,GIE      ;Disable interrupts
+00BA   0064           00269                 CLRWDT
+00BB   1683           00270                 BSF     STATUS,RP0      ; Bank 1
+                      00271 ; OPTION reg:
+                      00272 ; bit 7 - PORTB Pull-up Enable bit (1 - pull-ups are disabled)
+                      00273 ; bit 5 T0CS: TMR0 Clock Source Select bit
+                      00274 ;  1 = Transition on RA4/T0CKI pin
+                      00275 ;  0 = Internal Instruction cycle clock (CLKOUT)
+                      00276 ; bits 0,1,2 - Set prescaler 1:2 for TMR0
+                      00277 
+00BC   3080           00278                 MOVLW   B'10000000'
+                      00279 ;               IORWF   PrescalerValue,w
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+00BD   0081           00280                 MOVWF   OPTIONREG
+00BE   1283           00281                 BCF     STATUS,RP0      ; Bank 0
+00BF   110B           00282                 BCF     INTCON,RTI_Flag ; Clear timer interrupt flag
+00C0   0008           00283                 RETURN
+                      00284 
+                      00285 ;--------------------------------------------------------------------
+00C1                  00286 EnableInterrupts:
+                      00287 ; Set GIE - Global interrupt Enable bit
+                      00288 ; Enable RB0/INT Interrupt
+00C1   3090           00289                 MOVLW   (1<<GIE)|(1<<INTE) ;B'11010000'
+00C2   008B           00290                 MOVWF   INTCON
+00C3   0008           00291                 RETURN
+                      00292 
+                      00293 ;----------- Set device to enable interrupts to be done automatically -----------
+00C4                  00294 PrepareForInterrupts:
+00C4   20B4           00295                 CALL    DisableInterrupts       ; for the case
+                      00296 ; Prepare to go
+00C5   108B           00297                 BCF     INTCON,INT_Flag ; Clear int flag
+00C6   20C1           00298                 CALL    EnableInterrupts
+00C7   0008           00299                 RETURN
+                      00300 
+                      00301 ;--------------------------------------------------------------------
+00C8                  00302 CheckButtons:
+00C8   219C           00303                 CALL    GetKeys
+00C9   0097           00304                 MOVWF   temp
+00CA   39C0           00305                 ANDLW   0C0h            ;'+'
+00CB   1903           00306                 BTFSC   STATUS,Z
+MPASM 02.50.02 Intermediate    PWRREG.ASM   8-26-2000  17:43:43         PAGE  8
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00CC   28D9           00307                 GOTO    CheckButtonsRet
+                      00308                 
+00CD   0817           00309                 MOVF    temp,w
+00CE   3980           00310                 ANDLW   80h             ;'+'
+00CF   1D03           00311                 BTFSS   STATUS,Z
+00D0   28D3           00312                 GOTO    PlusNotPressed
+                      00313 ;'Plus' pressed
+00D1   20DD           00314                 CALL    IncPowerLevel
+00D2   28D9           00315                 GOTO    CheckButtonsRet
+00D3                  00316 PlusNotPressed:
+00D3   0817           00317                 MOVF    temp,w
+00D4   3940           00318                 ANDLW   40h             ;'-'
+00D5   1D03           00319                 BTFSS   STATUS,Z
+00D6   28D9           00320                 GOTO    MinusNotPressed
+                      00321 ;'Minus' pressed
+00D7   20EB           00322                 CALL    DecPowerLevel
+00D8   28D9           00323                 GOTO    CheckButtonsRet
+00D9                  00324 MinusNotPressed:
+00D9                  00325 CheckButtonsRet:
+00D9   0008           00326                 RETURN
+                      00327 
+                      00328 ;--------------------------------------------------------------------
+00DA                  00329 SetPowerLevel:
+00DA   008D           00330                 MOVWF   PowerLevel
+00DB   20F9           00331                 CALL    SetScreen
+00DC   0008           00332                 RETURN
+                      00333 
+                      00334 ;--------------------------------------------------------------------
+  0000000A            00335 _ButtonConst    SET     .10
+                      00336 ;--------------------------------------------------------------------
+00DD                  00337 IncPowerLevel:
+00DD   0A9D           00338                 INCF    PlusButtonCounterL,f
+00DE   081D           00339                 MOVF    PlusButtonCounterL,w
+00DF   3C0A           00340                 SUBLW   _ButtonConst
+00E0   1803           00341                 BTFSC   STATUS,C
+00E1   28EA           00342                 GOTO    IncPowerLevelRet
+                      00343 
+00E2   019D           00344                 CLRF    PlusButtonCounterL
+                      00345 
+00E3   0A0D           00346                 INCF    PowerLevel,w
+00E4   3C64           00347                 SUBLW   .100            ; 100%-1
+00E5   1C03           00348                 BTFSS   STATUS,C
+00E6   28EA           00349                 GOTO    IncPowerLevelRet
+00E7   0A8D           00350                 INCF    PowerLevel,f
+00E8   080D           00351                 MOVF    PowerLevel,w
+00E9   20F9           00352                 CALL    SetScreen
+00EA                  00353 IncPowerLevelRet:
+00EA   0008           00354                 RETURN
+                      00355 
+                      00356 ;--------------------------------------------------------------------
+00EB                  00357 DecPowerLevel:
+00EB   0A9E           00358                 INCF    MinusButtonCounterL,f
+00EC   081E           00359                 MOVF    MinusButtonCounterL,w
+MPASM 02.50.02 Intermediate    PWRREG.ASM   8-26-2000  17:43:43         PAGE  9
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00ED   3C0A           00360                 SUBLW   _ButtonConst
+00EE   1803           00361                 BTFSC   STATUS,C
+00EF   28EA           00362                 GOTO    IncPowerLevelRet
+                      00363 
+00F0   019E           00364                 CLRF    MinusButtonCounterL
+                      00365 
+00F1   030D           00366                 DECF    PowerLevel,w
+00F2   0097           00367                 MOVWF   temp
+00F3   1B97           00368                 BTFSC   temp,7
+00F4   28F8           00369                 GOTO    DecPowerLevelRet
+00F5   038D           00370                 DECF    PowerLevel,f
+00F6   080D           00371                 MOVF    PowerLevel,w
+00F7   20F9           00372                 CALL    SetScreen
+00F8                  00373 DecPowerLevelRet:
+00F8   0008           00374                 RETURN
+                      00375 
+                      00376 ;--------------------------------------------------------------------
+00F9                  00377 SetScreen:
+                      00378 
+00F9   080D           00379                 MOVF    PowerLevel,w
+00FA   3C64           00380                 SUBLW   .100
+00FB   1D03           00381                 BTFSS   STATUS,Z
+00FC   2902           00382                 GOTO    SetScreen1
+                      00383 ; if 100% power then display 'FF'
+00FD   300F           00384                 MOVLW   0Fh
+00FE   214B           00385                 CALL    GetLedDigit
+00FF   008E           00386                 MOVWF   LEDdataH
+0100   008F           00387                 MOVWF   LEDdataL
+0101   290C           00388                 GOTO    SetScreenRet
+0102                  00389 SetScreen1:
+0102   080D           00390                 MOVF    PowerLevel,w
+0103   2127           00391                 CALL    Bin2BCD
+0104   0E13           00392                 SWAPF   BCD_Result,w
+0105   390F           00393                 ANDLW   0fh
+0106   214B           00394                 CALL    GetLedDigit
+0107   008E           00395                 MOVWF   LEDdataH
+                      00396 
+0108   0813           00397                 MOVF    BCD_Result,w
+0109   390F           00398                 ANDLW   0fh
+010A   214B           00399                 CALL    GetLedDigit
+010B   008F           00400                 MOVWF   LEDdataL
+                      00401 
+010C                  00402 SetScreenRet:           
+010C   0008           00403                 RETURN
+                      00404 
+                      00405 ;--------------------------------------------------------------------
+010D                  00406 UpdateScreen:
+010D   2176           00407                 CALL    DeselectSegH
+010E   217A           00408                 CALL    DeselectSegL
+010F   1C96           00409                 BTFSS   Flag,_SelectDigit
+0110   291C           00410                 GOTO    UpdateH
+                      00411 ;UpdateL:
+0111   1096           00412                 BCF     Flag,_SelectDigit
+MPASM 02.50.02 Intermediate    PWRREG.ASM   8-26-2000  17:43:43         PAGE 10
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0112   080F           00413                 MOVF    LEDdataL,w
+0113   39FE           00414                 ANDLW   0FEh
+                      00415 #if NO_LED
+                      00416                 MOVLW   0xFE
+                      00417 #endif
+0114   009A           00418                 MOVWF   RAMportB
+0115   2197           00419                 CALL    UpdatePortB
+0116   1098           00420                 BCF     RAMportA,_SegA
+0117   180F           00421                 BTFSC   LEDdataL,0
+0118   1498           00422                 BSF     RAMportA,_SegA
+0119   2192           00423                 CALL    UpdatePortA
+011A   2178           00424                 CALL    SelectSegL
+011B   2926           00425                 GOTO    UpdateScreenRet
+011C                  00426 UpdateH:
+011C   1496           00427                 BSF     Flag,_SelectDigit
+011D   080E           00428                 MOVF    LEDdataH,w
+011E   39FE           00429                 ANDLW   0FEh
+                      00430 #if NO_LED
+                      00431                 MOVLW   0xFE
+                      00432 #endif
+011F   009A           00433                 MOVWF   RAMportB
+0120   2197           00434                 CALL    UpdatePortB
+0121   1098           00435                 BCF     RAMportA,_SegA
+0122   180E           00436                 BTFSC   LEDdataH,0
+0123   1498           00437                 BSF     RAMportA,_SegA
+0124   2192           00438                 CALL    UpdatePortA
+0125   2174           00439                 CALL    SelectSegH
+0126                  00440 UpdateScreenRet:                
+0126   0008           00441                 RETURN
+                      00442 
+                      00443 ;----------------- Bin to BCD Conversion ------------------
+0127                  00444 Bin2BCD:
+0127   0192           00445                 clrf    BCD_temp        ;
+0128   212A           00446                 call    Display_100
+0129   0008           00447                 return
+012A                  00448 Display_100
+012A   0A92           00449                 incf    BCD_temp,f
+012B   3E9C           00450                 addlw   .156            ; == -100
+012C   1803           00451                 BTFSC   STATUS,C
+012D   292A           00452                 GOTO    Display_100     
+012E   0392           00453                 decf    BCD_temp,f
+012F   3E64           00454                 addlw   .100
+                      00455 ; error if WREG is not zero (overflow condition)
+                      00456 
+0130   0192           00457                 clrf    BCD_temp
+0131                  00458 Display_10
+0131   0A92           00459                 incf    BCD_temp,f
+0132   3EF6           00460                 addlw   .246            ; == -10
+0133   1803           00461                 BTFSC   STATUS,C
+0134   2931           00462                 GOTO    Display_10
+0135   0392           00463                 decf    BCD_temp,f
+0136   3E0A           00464                 addlw   .10
+0137   213C           00465                 call    OutHighNibble           
+MPASM 02.50.02 Intermediate    PWRREG.ASM   8-26-2000  17:43:43         PAGE 11
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0138   0092           00466                 MOVWF   BCD_temp
+0139   2146           00467                 call    OutLowNibble            
+013A   0813           00468                 MOVF    BCD_Result,w
+013B   0008           00469                 return
+013C                  00470 OutHighNibble:  
+013C   0097           00471                 MOVWF   temp
+013D   0812           00472                 MOVF    BCD_temp,w
+013E   0093           00473                 MOVWF   BCD_Result
+013F   3E00           00474                 ADDLW   0       ; clear carry
+0140   0D93           00475                 RLF     BCD_Result,f
+0141   0D93           00476                 RLF     BCD_Result,f
+0142   0D93           00477                 RLF     BCD_Result,f
+0143   0D93           00478                 RLF     BCD_Result,f
+0144   0817           00479                 MOVF    temp,w
+0145   0008           00480                 RETURN
+0146                  00481 OutLowNibble:   
+0146   0097           00482                 MOVWF   temp
+0147   0812           00483                 MOVF    BCD_temp,w
+0148   0493           00484                 IORWF   BCD_Result,f
+0149   0817           00485                 MOVF    temp,w
+014A   0008           00486                 RETURN
+                      00487 
+                      00488 ;--------------------------------------------------------------------
+014B                  00489 GetLedDigit:
+014B   0090           00490                 MOVWF   LED_Digit
+014C   0810           00491                 MOVF    LED_Digit,w             ; check for range
+014D   3C13           00492                 SUBLW   LED_Table1_end-LED_Table1-1
+014E   1C03           00493                 BTFSS   STATUS,C
+014F   2956           00494                 GOTO    LEDerror                ;C=0 if (-)
+0150   0810           00495                 MOVF    LED_Digit,w
+0151                  00496 LEDok1:
+0151   0091           00497                 MOVWF   Offset
+0152   2158           00498                 CALL    LED1
+0153   3AFF           00499                 XORLW   0FFh
+0154   0090           00500                 MOVWF   LED_Digit
+0155   0008           00501                 RETURN  
+                      00502 
+0156   3013           00503 LEDerror:       MOVLW   LED_Table1_end-LED_Table1-1 ;last value from table
+0157   2951           00504                 GOTO    LEDok1
+                      00505 
+0158                  00506 LED1:
+0158   3060           00507                 MOVLW   LOW LED_Table1          ;
+0159   0791           00508                 ADDWF   Offset,f                ; Offset is [00..10h]
+015A   3001           00509                 MOVLW   HIGH LED_Table1
+015B   1803           00510                 BTFSC   STATUS,C
+015C   3E01           00511                 ADDLW   1
+015D   008A           00512                 MOVWF   PCLATH
+015E   0811           00513                 MOVF    Offset,w                
+015F   0082           00514                 MOVWF   PCL                     ; load computed offset in PCL
+0160                  00515 LED_Table1:
+0160   343F           00516                 RETLW   B'00111111'             ; 0     00
+0161   3406           00517                 RETLW   B'00000110'             ; 1     01
+0162   345B           00518                 RETLW   B'01011011'             ; 2     02
+MPASM 02.50.02 Intermediate    PWRREG.ASM   8-26-2000  17:43:43         PAGE 12
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0163   344F           00519                 RETLW   B'01001111'             ; 3     03
+0164   3466           00520                 RETLW   B'01100110'             ; 4     04
+0165   346D           00521                 RETLW   B'01101101'             ; 5     05
+0166   347D           00522                 RETLW   B'01111101'             ; 6     06
+0167   3427           00523                 RETLW   B'00100111'             ; 7     07
+0168   347F           00524                 RETLW   B'01111111'             ; 8     08
+0169   346F           00525                 RETLW   B'01101111'             ; 9     09
+016A   3477           00526                 RETLW   B'01110111'             ; A     0A
+016B   347C           00527                 RETLW   B'01111100'             ; b     0B
+016C   3439           00528                 RETLW   B'00111001'             ; c     0C
+016D   345E           00529                 RETLW   B'01011110'             ; d     0D
+016E   3479           00530                 RETLW   B'01111001'             ; e     0E
+016F   3471           00531                 RETLW   B'01110001'             ; f     0F
+0170   3400           00532                 RETLW   B'00000000'             ; ' '   10
+0171   3440           00533                 RETLW   B'01000000'             ; '-'   11
+0172   345C           00534                 RETLW   B'01011100'             ; 'o'   12
+0173   343E           00535                 RETLW   B'00111110'             ; 'U'   13 Out of Range
+0174                  00536 LED_Table1_end:
+  00000010            00537 _SpaceSign      EQU     10h                     ; ' '
+  00000011            00538 _MinusSign      EQU     11h                     ; '-'
+  00000012            00539 _O_Sign         EQU     12h                     ; 'o'
+  00000013            00540 _U_Sign         EQU     13h                     ; 'U'
+                      00541 
+                      00542 ;--------------------------------------------------------------------
+0174                  00543 SelectSegH:
+0174   1518           00544                 BSF     RAMportA,_SelectSegH
+0175   2992           00545                 GOTO    UpdatePortA
+                      00546 
+                      00547 ;--------------------------------------------------------------------
+0176                  00548 DeselectSegH:
+0176   1118           00549                 BCF     RAMportA,_SelectSegH
+0177   2992           00550                 GOTO    UpdatePortA
+                      00551 
+                      00552 ;--------------------------------------------------------------------
+0178                  00553 SelectSegL:
+0178   1598           00554                 BSF     RAMportA,_SelectSegL
+0179   2992           00555                 GOTO    UpdatePortA
+                      00556 
+                      00557 ;--------------------------------------------------------------------
+017A                  00558 DeselectSegL:
+017A   1198           00559                 BCF     RAMportA,_SelectSegL
+017B   2992           00560                 GOTO    UpdatePortA
+                      00561 
+                      00562 ;--------------------------------------------------------------------
+017C                  00563 PowerOn:
+017C   1418           00564                 BSF     RAMportA,_PowerOn
+017D   2992           00565                 GOTO    UpdatePortA
+                      00566 
+                      00567 ;--------------------------------------------------------------------
+017E                  00568 PowerOff:
+017E   1018           00569                 BCF     RAMportA,_PowerOn
+017F   2992           00570                 GOTO    UpdatePortA
+                      00571 
+MPASM 02.50.02 Intermediate    PWRREG.ASM   8-26-2000  17:43:43         PAGE 13
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00572 ;--------------------------------------------------------------------
+0180                  00573 RedLEDon:
+0180   1218           00574                 BCF     RAMportA,_RedLED
+0181   2992           00575                 GOTO    UpdatePortA
+                      00576 ;--------------------------------------------------------------------
+0182                  00577 RedLEDoff:
+0182   1618           00578                 BSF     RAMportA,_RedLED
+0183   2992           00579                 GOTO    UpdatePortA
+                      00580 
+                      00581 ;--------------------------------------------------------------------
+                      00582 ; Flash the red led according to PowerLevel 
+                      00583 ; the more power the higher flash frequency
+                      00584 
+0184                  00585 FlashRedLED:
+0184   088D           00586                 MOVF    PowerLevel,f
+0185   1D03           00587                 BTFSS   STATUS,Z
+0186   2989           00588                 GOTO    FlashRedLED1
+                      00589 ; if PowerLevel=0
+0187   2182           00590                 CALL    RedLEDoff
+0188   2991           00591                 GOTO    FlashRedLED_Ret
+0189                  00592 FlashRedLED1:
+0189   0B9F           00593                 DECFSZ  FlashRedLED_Counter,f
+018A   2991           00594                 GOTO    FlashRedLED_Ret
+                      00595 
+018B   080D           00596                 MOVF    PowerLevel,w
+018C   3C65           00597                 SUBLW   .100+1
+                      00598                 
+018D   009F           00599                 MOVWF   FlashRedLED_Counter
+                      00600 
+018E   3010           00601                 MOVLW   1<<_RedLED
+018F   0698           00602                 XORWF   RAMportA,f
+0190   2192           00603                 CALL    UpdatePortA
+0191                  00604 FlashRedLED_Ret:
+0191   0008           00605                 RETURN
+                      00606 
+                      00607 ;--------------------------------------------------------------------
+                      00608 ;------- Update PortA based on memory mirror cell ------------
+0192                  00609 UpdatePortA:
+0192   0099           00610                 MOVWF   RAMportAtemp
+0193   0818           00611                 MOVF    RAMportA,w
+0194   0085           00612                 MOVWF   Port_A
+0195   0819           00613                 MOVF    RAMportAtemp,w
+0196   0008           00614                 RETURN
+                      00615 
+                      00616 ;--------------------------------------------------------------------
+                      00617 ;------- Update PortB based on memory mirror cell ------------
+0197                  00618 UpdatePortB:
+0197   009B           00619                 MOVWF   RAMportBtemp
+0198   081A           00620                 MOVF    RAMportB,w
+0199   0086           00621                 MOVWF   Port_B
+019A   081B           00622                 MOVF    RAMportBtemp,w
+019B   0008           00623                 RETURN
+                      00624 
+MPASM 02.50.02 Intermediate    PWRREG.ASM   8-26-2000  17:43:43         PAGE 14
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00625 ;--------------------------------------------------------------------
+019C                  00626 GetKeys:
+                      00627 ; turn off LEDs (it is necessary for keys scan)
+019C   0818           00628                 MOVF    RAMportA,w
+019D   0099           00629                 MOVWF   RAMportAtemp
+019E   2176           00630                 CALL    DeselectSegH
+019F   217A           00631                 CALL    DeselectSegL
+                      00632 
+                      00633 ; reprogram PortB for input
+01A0   1683           00634                 BSF     STATUS,RP0
+01A1   30C1           00635                 MOVLW   _Init_B1
+01A2   0086           00636                 MOVWF   PORTB   ; TRISB         ;Set data direction for Port_B
+01A3   1283           00637                 BCF     STATUS,RP0
+                      00638 
+01A4   0806           00639                 MOVF    Port_B,w
+01A5   008C           00640                 MOVWF   KeyCode
+                      00641 ; reprogram PortB back
+01A6   1683           00642                 BSF     STATUS,RP0
+01A7   3001           00643                 MOVLW   _Init_B
+01A8   0086           00644                 MOVWF   PORTB   ; TRISB         ;Set data direction for Port_B
+01A9   1283           00645                 BCF     STATUS,RP0
+                      00646 
+                      00647 ; Restore the previous port state
+01AA   081A           00648                 MOVF    RAMportB,w
+01AB   0086           00649                 MOVWF   Port_B
+01AC   0819           00650                 MOVF    RAMportAtemp,w
+01AD   0098           00651                 MOVWF   RAMportA
+01AE   080C           00652                 MOVF    KeyCode,w
+01AF   0008           00653                 RETURN
+                      00654 ;--------------------------------------------------------------------
+01B0                  00655 PowerOnInit:
+                      00656 ; Set Bank 0 (00h-7fh)
+01B0   1303           00657                 BCF     STATUS,RP1
+01B1   1283           00658                 BCF     STATUS,RP0
+                      00659 
+                      00660 ; Set Bank 1 (80h -ffh)
+01B2   1683           00661                 BSF     STATUS,RP0
+01B3   3000           00662                 MOVLW   _Init_A
+01B4   0085           00663                 MOVWF   PORTA   ; TRISA         ;Set data direction for Port_A
+01B5   3001           00664                 MOVLW   _Init_B
+01B6   0086           00665                 MOVWF   PORTB   ; TRISB         ;Set data direction for Port_B
+01B7   1283           00666                 BCF     STATUS,RP0
+01B8   0185           00667                 CLRF    Port_A          ; turn off everything
+01B9   0186           00668                 CLRF    Port_B          ;
+01BA   0198           00669                 CLRF    RAMportA
+01BB   0198           00670                 CLRF    RAMportA
+                      00671 
+01BC   0008           00672                 RETURN
+                      00673 
+                      00674 ;--------------------------------------------------------------------
+                      00675                 END
+MPASM 02.50.02 Intermediate    PWRREG.ASM   8-26-2000  17:43:43         PAGE 15
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+BCD_Result                        00000013
+BCD_temp                          00000012
+Bin2BCD                           00000127
+C                                 00000000
+CalibratedDelay                   0000000C
+CalibratedDelay01                 0000000F
+CalibratedDelayRet                00000012
+CalibratedDelayValue              0000001C
+Carry                             00000000
+CheckButtons                      000000C8
+CheckButtonsRet                   000000D9
+DC                                00000001
+DCarry                            00000001
+DecPowerLevel                     000000EB
+DecPowerLevelRet                  000000F8
+Delay36mks                        00000013
+Delay36mksFinishRet               00000025
+DeselectSegH                      00000176
+DeselectSegL                      0000017A
+DisableInterrupts                 000000B4
+Display_10                        00000131
+Display_100                       0000012A
+EEADR                             00000009
+EECON1                            00000088
+EECON2                            00000089
+EEDATA                            00000008
+EEIE                              00000006
+EEIF                              00000004
+EEI_En                            00000006
+EnableInterrupts                  000000C1
+F                                 00000001
+FALSE                             00000000
+FSR                               00000004
+Flag                              00000016
+FlashRedLED                       00000184
+FlashRedLED1                      00000189
+FlashRedLED_Counter               0000001F
+FlashRedLED_Ret                   00000191
+GIE                               00000007
+GetKeys                           0000019C
+GetLedDigit                       0000014B
+GetTimingVAlueError               00000038
+GetTimingValue                    00000029
+HandleAbnormal                    000000AC
+INDF                              00000000
+INDF0                             00000000
+INTCON                            0000000B
+INTE                              00000004
+INTEDG                            00000006
+INTF                              00000001
+INT_En                            00000004
+INT_Flag                          00000001
+IRP                               00000007
+MPASM 02.50.02 Intermediate    PWRREG.ASM   8-26-2000  17:43:43         PAGE 16
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+IncPowerLevel                     000000DD
+IncPowerLevelRet                  000000EA
+Int1                              000000AF
+IntEdg                            00000006
+IntHandle                         0000009D
+IntRet                            000000AF
+KeepSTATUS                        00000015
+KeepW                             00000014
+KeyCode                           0000000C
+LED1                              00000158
+LED_Digit                         00000010
+LED_Table1                        00000160
+LED_Table1_end                    00000174
+LEDdataH                          0000000E
+LEDdataL                          0000000F
+LEDerror                          00000156
+LEDok1                            00000151
+LSB                               00000000
+MSB                               00000007
+MainCycle                         0000000A
+MinusButtonCounterL               0000001E
+MinusNotPressed                   000000D9
+NO                                00000000
+NOT_PD                            00000003
+NOT_RBPU                          00000007
+NOT_TO                            00000004
+NO_LED                            0
+OPTIONREG                         00000081
+OPTION_REG                        00000081
+Offset                            00000011
+OutHighNibble                     0000013C
+OutLowNibble                      00000146
+PCL                               00000002
+PCLATH                            0000000A
+PD                                00000003
+PORTA                             00000005
+PORTB                             00000006
+PS0                               00000000
+PS1                               00000001
+PS2                               00000002
+PSA                               00000003
+P_Down                            00000003
+PlusButtonCounterL                0000001D
+PlusNotPressed                    000000D3
+Port_A                            00000005
+Port_B                            00000006
+PowerLevel                        0000000D
+PowerOff                          0000017E
+PowerOn                           0000017C
+PowerOnInit                       000001B0
+PrepareForInterrupts              000000C4
+RAMportA                          00000018
+RAMportAtemp                      00000019
+MPASM 02.50.02 Intermediate    PWRREG.ASM   8-26-2000  17:43:43         PAGE 17
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+RAMportB                          0000001A
+RAMportBtemp                      0000001B
+RBIE                              00000003
+RBIF                              00000000
+RBI_En                            00000003
+RBI_Flag                          00000000
+RBPull                            00000007
+RD                                00000000
+RP0                               00000005
+RP1                               00000006
+RTI_En                            00000005
+RTI_Flag                          00000002
+RedLEDoff                         00000182
+RedLEDon                          00000180
+STATUS                            00000003
+SelectSegH                        00000174
+SelectSegL                        00000178
+SetInterruptValues                000000B9
+SetPowerLevel                     000000DA
+SetScreen                         000000F9
+SetScreen1                        00000102
+SetScreenRet                      0000010C
+Start                             00000005
+T0CS                              00000005
+T0IE                              00000005
+T0IF                              00000002
+T0SE                              00000004
+TMR0                              00000001
+TO                                00000004
+TRISA                             00000085
+TRISB                             00000086
+TRUE                              00000001
+T_Out                             00000004
+TimingTable                       00000038
+TimingTableEnd                    0000009D
+UpdateH                           0000011C
+UpdatePortA                       00000192
+UpdatePortB                       00000197
+UpdateScreen                      0000010D
+UpdateScreenRet                   00000126
+W                                 00000000
+WR                                00000001
+WREN                              00000002
+WRERR                             00000003
+YES                               00000001
+Z                                 00000002
+Z_bit                             00000002
+_AC                               00000000
+_AbnormalFinish                   00000002
+_ButtonConst                      0000000A
+_CP_OFF                           00003FFF
+_CP_ON                            0000000F
+_GetMinusButton                   00000006
+MPASM 02.50.02 Intermediate    PWRREG.ASM   8-26-2000  17:43:43         PAGE 18
+
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+_GetPlusButton                    00000007
+_HS_OSC                           00003FFE
+_Init_A                           00000000
+_Init_B                           00000001
+_Init_B1                          000000C1
+_LED_Data                         00000006
+_LP_OSC                           00003FFC
+_MinusSign                        00000011
+_O_Sign                           00000012
+_PWRTE_OFF                        00003FFF
+_PWRTE_ON                         00003FF7
+_PowerOn                          00000000
+_RC_OSC                           00003FFF
+_RedLED                           00000004
+_SegA                             00000001
+_SelectDigit                      00000001
+_SelectSegH                       00000002
+_SelectSegL                       00000003
+_SpaceSign                        00000010
+_U_Sign                           00000013
+_WDT_OFF                          00003FFB
+_WDT_ON                           00003FFF
+_XT_OSC                           00003FFD
+__16F84                           00000001
+f                                 00000001
+temp                              00000017
+w                                 00000000
+
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+0000 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0040 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0080 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+00C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0100 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0140 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0180 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXX---
+2000 : -------X-------- ---------------- ---------------- ----------------
+
+All other memory blocks unused.
+
+Program Memory Words Used:   445
+Program Memory Words Free:   579
+
+
+Errors   :     0
+Warnings :     0 reported,     0 suppressed
+Messages :     1 reported,     0 suppressed
+
+

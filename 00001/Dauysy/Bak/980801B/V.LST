@@ -1,0 +1,1869 @@
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE  1
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00001 ;### Date: Aug-01-1998 Rev.A 10:30 <status: > ###
+                    00002 ;PIC 17c44, F=20MHz
+                    00003 ; number of channels: 12 (0..11)
+                    00004 ; evaluation value range: 0..20
+                    00005 ; data is transfeered to a PC upon completion of dialing
+                    00006 ; 2400,N,8,1
+                    00007 ; data format:
+                    00008 ; first byte:  0FFH
+                    00009 ; second byte: channel number
+                    00010 ; third byte:  evaluation value
+                    00011 ; 
+                    00012 
+                    00013         TITLE   "VOTING SYSTEM by Evgeny Derbenyov"
+                    00014         LIST    P=17C44
+                    00015 ;------------- Project Description -------------------
+                    00016 ; Purpose: collect evaluation values from adjudicators
+                    00017 ; Devices used: Standard phones PANASONIC KX-T2365
+                    00018 ;  with batteries installed (please note that fact)
+                    00019 ;  and they should be set to operate in PULSE mode
+                    00020 ; Procedure:
+                    00021 ; 1) Reset procedure to the microcontroller device
+                    00022 ; 2) Every member lifts up the receiver, waits for dialtone
+                    00023 ;    and 'dials' his/her evaluation value (range from 0 to 15)
+                    00024 ;    If dialing successful then a confirmation tone is heard.
+                    00025 ;    Result is transferred to a PC via serial port (one byte).
+                    00026 ;    Higher four bits define channel number, lower four bits - value.
+                    00027 ;    If hung up occured after that condition it is assumed that
+                    00028 ;    there'll be no more enters and that channel is disabled.
+                    00029 ; 3) All further processind is done on the PC.
+                    00030 ;
+                    00031 ; LCD is used to check results visually.
+                    00032 ; Evaluation value range: see above
+                    00033 
+                    00034 
+  00000004          00035 ALUSTA                  EQU     04h     ;
+                    00036 ;Definitions of ALUSTA flags            ;
+  00000000          00037 C                       EQU     00h     ; carry bit
+  00000002          00038 Z                       EQU     02h     ; zero bit
+  0000000A          00039 WREG                    EQU     0Ah     ; Working register
+                    00040 ;Bank select register
+  0000000F          00041 BSR                     EQU     0fh     ;
+  00000002          00042 PCL                     EQU     02h     ;
+  00000003          00043 PCLATH                  EQU     03h     ;
+                    00044 
+                    00045 ;in bank 0
+  00000012          00046 Port_B                  EQU     12h     ;
+  00000011          00047 DDRB                    EQU     11h     ; Data direction register for Port_B
+                    00048 ;in bank 1
+  00000011          00049 Port_C                  EQU     11h     ;
+  00000010          00050 DDRC                    EQU     10h     ;
+                    00051 ;Port D and its bits
+  00000012          00052 DDRD                    EQU     12h     ;
+  00000013          00053 Port_D                  EQU     13h     ;
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE  2
+VOTING SYSTEM by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00054 
+                    00055 ;in bank 1
+                    00056 ;Port E and its bits
+  00000014          00057 DDRE                    EQU     14h     ; ---- -xxx
+  00000015          00058 Port_E                  EQU     15h     ; only three bits available
+                    00059 
+                    00060 ;ToneBit0               EQU     1       ;for tone generation [out]
+                    00061 ;LineState0             EQU     0       ;Line state (voltage) [in]
+                    00062 
+  00000018          00063 PRODL:                  EQU     18H
+  00000019          00064 PRODH:                  EQU     19H
+                    00065 
+                    00066 ;Do not change these two lines
+  00000000          00067 w                       EQU     0       ; Accumulator
+  00000001          00068 f                       EQU     1       ; File register
+                    00069 
+                    00070 ;Indirect data memory address pointer 0
+  00000001          00071 FSR0                    EQU     01h     ;
+  00000000          00072 INDF0                   EQU     00h     ; Indirect memory access register (not a physical register)
+                    00073 
+                    00074 ;Indirect data memory address pointer 1
+  00000009          00075 FSR1                    EQU     09h     ;
+  00000008          00076 INDF1                   EQU     08h     ; Indirect memory access register (not a physical register)
+                    00077 
+  00000000          00078 _Bank0                  EQU     0
+  00000001          00079 _Bank1                  EQU     1
+                    00080 
+                    00081 ;Definitions Of Constants (Do not change numbers because they're used in table addressing)
+  00000000          00082 _Init                   EQU     00h     ;
+  00000001          00083 _WaitingForReceiverUp   EQU     01h     ;
+  00000002          00084 _WaitingForPulse        EQU     02h     ;
+  00000003          00085 _GotUpperLevel          EQU     03h     ;
+  00000004          00086 _GotLowerLevel          EQU     04h     ;
+  00000005          00087 _DigitOutOfRange        EQU     05h     ;
+  00000006          00088 _TooManyDigitsError     EQU     06h     ;
+  00000007          00089 _NumberIsDialed         EQU     07h     ;
+  00000008          00090 _SendDataToPC           EQU     08h     ;
+  00000009          00091 _Confirmation           EQU     09h     ;
+  0000000A          00092 _WaitForEnableButton    EQU     0ah     ;
+  0000000B          00093 _NumberOutOfRange       EQU     0bh     ;
+  0000000C          00094 _Lockup                 EQU     0ch     ;
+                    00095 
+  00000010          00096 _SpaceSign              EQU     10h     ; for LCD
+  00000011          00097 _MinusSign              EQU     11h     ; for LCD
+                    00098 
+  00000002          00099 _MaxNumberOfDigits      EQU     02h     ; Maximum number of digits allowed in number
+  0000000C          00100 _NumberOfChannels       EQU     .12     ; Range allowed: 1..12
+                    00101 
+  0000001C          00102 TL                      EQU     1Ch     ; Temporary storage for timeout
+  0000001D          00103 TH                      EQU     1Dh     ;
+  0000001E          00104 TG                      EQU     1Eh     ;
+                    00105 
+                    00106 ;Definitions of variables for each phone
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE  3
+VOTING SYSTEM by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00107 
+                    00108 ;### Variables for one phone. Variables for other phones see below
+  00000030          00109 BeginBufAddr            EQU     30h     ;equals to the address of first variable
+                    00110 
+  00000030          00111 State                   EQU     30h     ;
+  00000031          00112 NumberOfDigitsEntered   EQU     31h     ;
+  00000032          00113 Digit                   EQU     32h     ;
+  00000032          00114 TXstate                 EQU     32h
+                    00115 
+  00000033          00116 ElapsedTimeL            EQU     33h     ; Low byte of ElapsedTime Count
+  00000034          00117 ElapsedTimeH            EQU     34h     ; High byte of ElapsedTime Count
+  00000035          00118 ElapsedTimeG            EQU     35h     ; Third byte of ElapsedTime Count
+  00000036          00119 TimeoutL                EQU     36h     ; Low byte of Timeout value
+  00000037          00120 TimeoutH                EQU     37h     ; High byte of timeout value
+  00000038          00121 TimeoutG                EQU     38h     ; Third byte of timeout value
+                    00122 
+  00000039          00123 TonePulseTime           EQU     39h     ; Number of program cycles for dialtone generating 
+  0000003A          00124 ToneCountCN             EQU     3Ah
+                    00125 
+  0000003C          00126 Flag                    EQU     3Ch     ; Flag variable and its bits
+  00000000          00127 _TonePresent            EQU     0       ; bit 0
+  00000001          00128 _CheckDigitTimeout      EQU     1       ; bit 1
+  00000002          00129 _FirstDigitIsOne        EQU     2       ; bit 2
+  0000003D          00130 Number                  EQU     3Dh     ;buffer 3Dh..3Eh for 2 digits of number
+                    00131 ;3Fh - reserved
+  0000003F          00132 EndBufAddr              EQU     3Fh     ;equals to the address of last variable
+                    00133 
+                    00134 ;## Total occupied RAM space is 20h .. DFh for variables of 12 phones
+                    00135 ; In Bank_1
+  00000020          00136 _WorkRAM_BeginAddr      EQU     20h
+                    00137 
+  00000020          00138 Channel                 EQU     20h     ; select phone 00..09
+  00000021          00139 LCD_tmp                 EQU     21h     ;
+  00000022          00140 LCD_TimerL              EQU     22h     ; Low byte of Timer value
+  00000023          00141 LCD_TimerH              EQU     23h     ; High byte of timer value
+  00000024          00142 LCD_TimerG              EQU     24h     ; Third byte of timer value
+  00000025          00143 LCD_DigitsCounter       EQU     25h     ;
+                    00144 
+  00000026          00145 LCD_Flag                EQU     26h     ;
+  00000000          00146 _LCD_HeartBeat          EQU     0       ; bit 0
+  00000001          00147 _LCDisBeingUpdated      EQU     1       ; bit 1
+                    00148 
+  00000027          00149 Offset                  EQU     27h     ; offset for table lookups
+  00000028          00150 Counter                 EQU     28h     ; used by MemCopy
+  00000029          00151 FromAddr                EQU     29h     ; used by MemCopy
+  0000002A          00152 ToAddr                  EQU     2Ah     ; used by MemCopy
+  0000002B          00153 Mask                    EQU     2Bh     ; used by ToneGen
+                    00154 
+  0000002C          00155 Result                  EQU     2ch     ; used for number range check
+  0000002D          00156 temp                    EQU     2dh     ; used by RS232
+                    00157 
+  000000E0          00158 LCD_DataBuf             EQU     0E0h    ; LCD Data Buffer for 16 symbols [E0..EF]
+  000000F0          00159 TX_DataBuf              EQU     0F0h    ; Serial TX Data Buffer [0F0h..0FEh]
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE  4
+VOTING SYSTEM by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+  0000000F          00160 TX_DataBufLength        EQU     .15     ; 
+  000000FF          00161 TX_DataCount            EQU     0FFh    ; Number of bytes to be sent (queue length)
+                    00162  
+                    00163 ;Definitions of port bits (for input)
+                    00164 ;Line State signals: 0-low voltage, 1-high voltage
+                    00165 ;Port_C
+  00000000          00166 LS0             EQU     0       ;in
+  00000001          00167 LS1             EQU     1       ;in
+  00000002          00168 LS2             EQU     2       ;in
+  00000003          00169 LS3             EQU     3       ;in
+  00000004          00170 LS4             EQU     4       ;in
+  00000005          00171 LS5             EQU     5       ;in
+  00000006          00172 LS6             EQU     6       ;in
+  00000007          00173 LS7             EQU     7       ;in
+  000000FF          00174 _Init_C         EQU     B'11111111'     ; Data direction for Port C
+                    00175 
+                    00176 ;Port_D
+  00000000          00177 Tone8           EQU     0       ;out
+  00000001          00178 Tone9           EQU     1       ;out
+  00000002          00179 Tone10          EQU     2       ;out
+  00000003          00180 Tone11          EQU     3       ;out
+  00000004          00181 LS8             EQU     4       ;in
+  00000005          00182 LS9             EQU     5       ;in
+  00000006          00183 LS10            EQU     6       ;in
+  00000007          00184 LS11            EQU     7       ;in
+  000000F0          00185 _Init_D         EQU     B'11110000'     ; Data direction for Port D
+                    00186 
+                    00187 ;Definitions of port bits (for output)
+                    00188 ;Tone generation
+                    00189 ;Port_B
+                    00190 ;Tone0                  EQU     0
+                    00191 ;Tone1                  EQU     1
+                    00192 ;Tone2                  EQU     2
+                    00193 ;Tone3                  EQU     3
+                    00194 ;Tone4                  EQU     4
+                    00195 ;Tone5                  EQU     5
+                    00196 ;Tone6                  EQU     6
+                    00197 ;Tone7                  EQU     7
+  00000000          00198 _Init_B                 EQU     B'00000000'     ;Data direction for Port B
+                    00199 
+                    00200 ;Port_E
+  00000000          00201 LCD_Dat                 EQU     0       ;
+  00000001          00202 LCD_Clk                 EQU     1       ;
+  00000000          00203 _Init_E                 EQU     B'00000000'
+                    00204 
+                    00205 ;----------- Timing definitions: -----------------------------------------------
+                    00206 ;Ready Timeout (for single device if number of devices=10)
+  00000000          00207 _ReadyTimeoutG          EQU     0
+  00000005          00208 _ReadyTimeoutH          EQU     .5 ;.7  ;.9     ;.10
+  000000A0          00209 _ReadyTimeoutL          EQU     0A0     ;.200   ;0
+                    00210 ;Digit Timeout (for single device if number of devices=10)
+  00000000          00211 _DigitTimeoutG          EQU     0
+  00000002          00212 _DigitTimeoutH          EQU     02h     ;.3     ;.3     ;.4     ;was 6
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE  5
+VOTING SYSTEM by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+  0000006B          00213 _DigitTimeoutL          EQU     6Bh     ;.6     ;.200   ;0
+                    00214 ;Number Timeout (for single device if number of devices=10)
+  00000000          00215 _NumberTimeoutG         EQU     0
+  00000006          00216 _NumberTimeoutH         EQU     06;     0dh     ; 
+  00000030          00217 _NumberTimeoutL         EQU     30h     ;50h    ;0
+                    00218 ;LCD Timeout (time between LCD screen updates) for 10 devices
+  00000000          00219 _LCD_TimeoutG           EQU     0
+  00000004          00220 _LCD_TimeoutH           EQU     .4      ; appx. 1 sec.
+  00000000          00221 _LCD_TimeoutL           EQU     0
+  0000001E          00222 _LCD_dly                EQU     .30     ;Minimum allowed is 9 (for 8MHz resonator)
+                    00223 
+  00000003          00224 _DialToneCountCN        EQU     .3      ; Number of program cycles for dialtone generating
+  00000000          00225 _ConfirmToneCountCN     EQU     .0      ; Number of program cycles for confirmation tone generating
+                    00226 
+                    00227 ;#### Definitions for Serial Communications ################
+  00000020          00228 _Baud           EQU     .32     ; .15? for 19200bps; .32 for 9600       ;.129 for 2400bps
+  000000B0          00229 _TXSTA_INIT     EQU     0B0h
+  00000090          00230 _RCSTA_INIT     EQU     090h
+  00000015          00231 TXSTA           EQU     15h
+  00000001          00232 _TRMT           EQU     1       ; bit 1 of TXSTA
+  00000013          00233 RCSTA           EQU     13h
+  00000016          00234 TXREG           EQU     16h
+  00000017          00235 SPBRG           EQU     17h
+                    00236 
+0000                00237                 ORG     0000h
+0000 C028           00238                 GOTO    START
+                    00239                 
+0008                00240                 ORG     0008h   ;Pin interrupt vector
+0008 C021           00241                 GOTO    PinInt
+                    00242 
+0010                00243                 ORG     0010h   ;Tmr0 Int
+0010 C021           00244                 GOTO    Tmr0Int
+                    00245 
+0018                00246                 ORG     0018h   ;Tocki Int
+0018 C021           00247                 GOTO    TockiInt
+                    00248 
+0020                00249                 ORG     0020h   ;Tocki Int
+0020 C021           00250                 GOTO    TockiInt
+                    00251 
+0021                00252                 ORG     0021h
+0021                00253 PinInt:
+0021                00254 Tmr0Int:
+0021                00255 TockiInt:
+0021                00256 ReriphInt:
+0021 B801           00257                 MOVLB   _Bank1          ; Select bank 1
+0022 B0FF           00258                 MOVLW   _Init_C         ;
+0023 4A10           00259                 MOVPF   WREG,DDRC       ; Program Port_C
+0024 B0F0           00260                 MOVLW   _Init_D
+0025 4A12           00261                 MOVPF   WREG,DDRD       ; Program Port_D
+0026 B800           00262                 MOVLB   _Bank0          ; Select bank 0
+                    00263 
+0027 C028           00264                 GOTO    START
+0028                00265 START:
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE  6
+VOTING SYSTEM by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0028 B800           00266                 MOVLB   _Bank0          ; Select bank 0
+0029 B000           00267                 MOVLW   _Init_B
+002A 4A11           00268                 MOVPF   WREG,DDRB               ; Program Port_B
+                    00269 
+002B B801           00270                 MOVLB   _Bank1          ; Select bank 1
+002C B0FF           00271                 MOVLW   _Init_C
+002D 4A10           00272                 MOVPF   WREG,DDRC       ; Program Port_C for input
+002E B0F0           00273                 MOVLW   _Init_D
+002F 4A12           00274                 MOVPF   WREG,DDRD       ; Program Port_D
+0030 B000           00275                 MOVLW   _Init_E
+0031 4A14           00276                 MOVPF   WREG,DDRE       ; Program Port_E
+0032 B800           00277                 MOVLB   _Bank0          ; Select bank 0
+                    00278 
+0033 E094           00279                 CALL    GlobalInit
+0034 C03F           00280                 GOTO    Begin
+                    00281 ; goto aa
+                    00282 ; TEST TEST TEST TEST
+0035 2920           00283  CLRF Channel,f
+0036 E0AF           00284  CALL   Init
+0037 B023           00285  MOVLW  '#'
+0038 E253           00286  CALL   RS232Send
+0039 B030           00287  MOVLW  '0'
+003A E253           00288  CALL   RS232Send
+003B B032           00289  MOVLW  '2'
+003C E253           00290  CALL   RS232Send
+                    00291 
+                    00292 ; MOVPF WREG,TX_DataCount
+003D E245           00293  CALL RS232
+003E C03D           00294  GOTO $-1
+                    00295 
+                    00296 ;########### Main loop ###############
+003F                00297 Begin:  
+003F 2920           00298         CLRF    Channel,f                       ;Select first channel
+0040                00299 MainLoop:
+0040 0004           00300         CLRWDT
+0041 E04C           00301         CALL    MemCopyToDo             ;Copy current channel memory contents to work buffer
+0042 E075           00302         CALL    Branch
+0043 E060           00303         CALL    MemCopyDone             ;Copy current channel memory contents from work buffer to correspo
+                          nding memory locations
+0044 E245           00304         CALL    RS232                   ; Do data transfer if data entered
+0045 1520           00305         INCF    Channel,f
+0046 6A20           00306         MOVFP   Channel,WREG
+0047 B20B           00307         SUBLW   _NumberOfChannels-1             ;C=0 if (-)
+0048 9804           00308         BTFSC   ALUSTA,C
+0049 C040           00309         GOTO    MainLoop
+004A E2AE           00310         CALL    LCD_DisplayBuff
+                    00311 
+004B C03F           00312         GOTO    Begin
+                    00313 
+                    00314 ;################# Copy memory of Channel to processing memory area ###################
+004C                00315 MemCopyToDo:
+004C 6A20           00316                 MOVFP   Channel,WREG
+004D 0F0A           00317                 ADDWF   WREG,f
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE  7
+VOTING SYSTEM by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+004E 0F0A           00318                 ADDWF   WREG,f
+004F 0F0A           00319                 ADDWF   WREG,f
+0050 0F0A           00320                 ADDWF   WREG,f
+0051 B120           00321                 ADDLW   _WorkRAM_BeginAddr      ;20h in Bank_1
+0052 4A09           00322                 MOVPF   WREG,FSR1       ;From
+                    00323                                 
+0053 B030           00324                 MOVLW   BeginBufAddr    ;30h
+0054 4A01           00325                 MOVPF   WREG,FSR0       ;To
+0055 B010           00326                 MOVLW   EndBufAddr-BeginBufAddr+1
+0056 4A28           00327                 MOVPF   WREG,Counter
+0057                00328 ToDoCopyNext:
+0057 BA10           00329                 MOVLR   _Bank1
+0058 480A           00330                 MOVPF   INDF1,WREG
+0059 BA00           00331                 MOVLR   _Bank0
+005A 4A00           00332                 MOVPF   WREG,INDF0
+005B 1509           00333                 INCF    FSR1,f
+005C 1501           00334                 INCF    FSR0,f
+005D 1728           00335                 DECFSZ  Counter,f
+005E C057           00336                 GOTO    ToDoCopyNext
+                    00337 
+005F 0002           00338         RETURN
+                    00339 
+                    00340 ;################# Copy memory of Channel back from processing memory area ###################
+0060                00341 MemCopyDone:
+0060 6A20           00342                 MOVFP   Channel,WREG
+0061 0F0A           00343                 ADDWF   WREG,f
+0062 0F0A           00344                 ADDWF   WREG,f
+0063 0F0A           00345                 ADDWF   WREG,f
+0064 0F0A           00346                 ADDWF   WREG,f
+0065 B120           00347                 ADDLW   _WorkRAM_BeginAddr      ;20h in Bank_1
+0066 4A09           00348                 MOVPF   WREG,FSR1       ;To
+0067 B030           00349                 MOVLW   BeginBufAddr    ;30h
+0068 4A01           00350                 MOVPF   WREG,FSR0       ;From
+0069 B010           00351                 MOVLW   EndBufAddr-BeginBufAddr+1
+006A 4A28           00352                 MOVPF   WREG,Counter
+006B                00353 DoneCopyNext:
+006B BA00           00354                 MOVLR   _Bank0
+006C 400A           00355                 MOVPF   INDF0,WREG
+006D BA10           00356                 MOVLR   _Bank1
+006E 4A08           00357                 MOVPF   WREG,INDF1
+006F BA00           00358                 MOVLR   _Bank0
+0070 1509           00359                 INCF    FSR1,f
+0071 1501           00360                 INCF    FSR0,f
+0072 1728           00361                 DECFSZ  Counter,f
+0073 C06B           00362                 GOTO    DoneCopyNext
+                    00363 
+0074 0002           00364                 RETURN
+                    00365 
+                    00366 ;################# Branch - go to specified state ##############
+0075                00367 Branch:
+0075 B00D           00368                 MOVLW   0ch+1                   ; Number of states
+0076 0430           00369                 SUBWF   State,w                 ;W:=State-nn
+0077 9804           00370                 BTFSC   ALUSTA,C
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE  8
+VOTING SYSTEM by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0078 C090           00371                 GOTO    BranchError             ;C=0 if (-)
+0079 6A30           00372                 MOVFP   State,WREG
+007A 4A27           00373                 MOVPF   WREG,Offset
+                    00374 
+007B B083           00375                 MOVLW   LOW Branch_Table1               ;
+007C 0F27           00376                 ADDWF   Offset,f                ; Offset is [00..10h]
+007D B000           00377                 MOVLW   HIGH Branch_Table1
+007E 9804           00378                 BTFSC   ALUSTA,C
+007F B101           00379                 ADDLW   1
+0080 4A03           00380                 MOVPF   WREG,PCLATH
+0081 6A27           00381                 MOVFP   Offset,WREG
+0082 4A02           00382                 MOVPF   WREG,PCL                        ; load computed offset in PCL
+0083                00383 Branch_Table1:
+                    00384 
+0083 C0AF           00385                 GOTO    Init                    ;0
+0084 C15D           00386                 GOTO    WaitingForReceiverUp    ;1
+0085 C172           00387                 GOTO    WaitingForPulse         ;2
+0086 C193           00388                 GOTO    GotUpperLevel           ;3
+0087 C1B5           00389                 GOTO    GotLowerLevel           ;4
+0088 C20D           00390                 GOTO    DigitOutOfRange         ;5
+0089 C22E           00391                 GOTO    TooManyDigitsError      ;6
+008A C23A           00392                 GOTO    NumberIsDialed          ;7
+008B C262           00393                 GOTO    SendDataToPC            ;8
+008C C213           00394                 GOTO    Confirmation            ;9
+008D C222           00395                 GOTO    WaitForEnableButton     ;0ah
+008E C228           00396                 GOTO    NumberOutOfRange        ;0bh
+008F C221           00397                 GOTO    Lockup                  ;0ch
+0090                00398 BranchError:            
+                    00399 ;System error
+                    00400 ;$$$ to be completed
+0090 B801           00401  MOVLB  _Bank1          ; Select bank 1
+0091 3A15           00402  BTG    Port_E,2
+0092 B800           00403  MOVLB  _Bank0          ; Select bank 0
+0093 C090           00404                 GOTO    BranchError
+                    00405 
+0094                00406 GlobalInit:
+0094 E0D6           00407                 CALL    InitAsync       ; initialize Async communications
+0095 2912           00408                 CLRF    Port_B,f
+0096 B801           00409                 MOVLB   _Bank1          ; Select bank 1
+0097 2913           00410                 CLRF    Port_D,f
+0098 B800           00411                 MOVLB   _Bank0          ; Select bank 0
+0099 E2D0           00412                 CALL    LCD_DisplayBuffInit
+                    00413 
+                    00414 
+                    00415 ;Fill LCD buffer with '-'
+009A B0E0           00416                 MOVLW   LCD_DataBuf
+009B 4A01           00417                 MOVPF   WREG,FSR0
+009C 2925           00418                 CLRF    LCD_DigitsCounter,f
+009D                00419 FillNext:
+009D B011           00420                 MOVLW   _MinusSign              ;'-'
+009E 4A00           00421                 MOVPF   WREG,INDF0      ;W:=[FSR0]
+009F 1501           00422                 INCF    FSR0,f
+00A0 1525           00423                 INCF    LCD_DigitsCounter,f
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE  9
+VOTING SYSTEM by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00A1 6A25           00424                 MOVFP   LCD_DigitsCounter,WREG
+00A2 B20F           00425                 SUBLW   .16-1           ; for 16 digits
+00A3 9804           00426                 BTFSC   ALUSTA,C        ;C=0 if (-)
+00A4 C09D           00427                 GOTO    FillNext
+                    00428 ;Do Init procedure for each channel
+                    00429 
+00A5 2920           00430                 CLRF    Channel,f                       ;Select first channel
+00A6                00431 GInit1:
+00A6 E04C           00432                 CALL    MemCopyToDo             ;Copy current channel memory contents to work buffer
+00A7 E0AF           00433                 CALL    Init
+00A8 E060           00434                 CALL    MemCopyDone             ;Copy current channel memory contents from work buffer to 
+                          corresponding memory locations
+00A9 1520           00435                 INCF    Channel,f
+00AA 6A20           00436                 MOVFP   Channel,WREG
+00AB B20B           00437                 SUBLW   _NumberOfChannels-1     ;C=0 if (-)
+00AC 9804           00438                 BTFSC   ALUSTA,C
+00AD C0A6           00439                 GOTO    GInit1
+                    00440 
+00AE 0002           00441                 RETURN
+                    00442 
+                    00443 ;###########################################################
+00AF                00444 Init:
+                    00445 ;Initialization
+                    00446 
+00AF E0B9           00447                 CALL    InitNumber
+                    00448 
+00B0 2931           00449                 CLRF    NumberOfDigitsEntered,f
+00B1 B001           00450                 MOVLW   _WaitingForReceiverUp
+00B2 4A30           00451                 MOVPF   WREG,State
+00B3 803C           00452                 BSF     Flag,_TonePresent
+00B4 B003           00453                 MOVLW   _DialToneCountCN
+00B5 4A3A           00454                 MOVPF   WREG,ToneCountCN
+                    00455 
+00B6 E291           00456                 CALL    ClearElapsedTime
+                    00457 ;Set Timeout value
+00B7 E0C1           00458                 CALL    SetReadyTimeout
+00B8 0002           00459                 RETURN
+                    00460 
+00B9                00461 InitNumber:
+00B9 B03D           00462                 MOVLW   Number+0
+00BA 610A           00463                 MOVFP   WREG,FSR0
+00BB B002           00464                 MOVLW   _MaxNumberOfDigits
+00BC                00465 InitNumber1:
+00BC 2900           00466                 CLRF    INDF0,f
+00BD 1501           00467                 INCF    FSR0,f
+00BE 170A           00468                 DECFSZ  WREG,f
+00BF C0BC           00469                 GOTO    InitNumber1
+00C0 0002           00470                 RETURN
+                    00471 
+00C1                00472 SetReadyTimeout:
+00C1 B000           00473                 MOVLW   _ReadyTimeoutG
+00C2 4A38           00474                 MOVPF   WREG,TimeoutG
+00C3 B005           00475                 MOVLW   _ReadyTimeoutH
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE 10
+VOTING SYSTEM by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00C4 4A37           00476                 MOVPF   WREG,TimeoutH
+00C5 B0A0           00477                 MOVLW   _ReadyTimeoutL
+00C6 4A36           00478                 MOVPF   WREG,TimeoutL
+00C7 0002           00479                 RETURN
+00C8                00480 SetDigitTimeout:
+00C8 B000           00481                 MOVLW   _DigitTimeoutG
+00C9 4A38           00482                 MOVPF   WREG,TimeoutG
+00CA B002           00483                 MOVLW   _DigitTimeoutH
+00CB 4A37           00484                 MOVPF   WREG,TimeoutH
+00CC B06B           00485                 MOVLW   _DigitTimeoutL
+00CD 4A36           00486                 MOVPF   WREG,TimeoutL
+00CE 0002           00487                 RETURN
+00CF                00488 SetNumberTimeout:
+00CF B000           00489                 MOVLW   _NumberTimeoutG
+00D0 4A38           00490                 MOVPF   WREG,TimeoutG
+00D1 B006           00491                 MOVLW   _NumberTimeoutH
+00D2 4A37           00492                 MOVPF   WREG,TimeoutH
+00D3 B030           00493                 MOVLW   _NumberTimeoutL
+00D4 4A36           00494                 MOVPF   WREG,TimeoutL
+00D5 0002           00495                 RETURN
+                    00496 
+00D6                00497 InitAsync:
+00D6 29FF           00498                 CLRF    TX_DataCount,f
+                    00499 
+00D7 B800           00500                 MOVLB   _Bank0  ;Set page 0
+00D8 B020           00501                 MOVLW   _Baud
+00D9 0117           00502                 MOVWF   SPBRG
+00DA 01B0           00503                 MOVWF   _TXSTA_INIT
+00DB 0115           00504                 MOVWF   TXSTA
+00DC B090           00505                 MOVLW   _RCSTA_INIT
+00DD 0113           00506                 MOVWF   RCSTA
+00DE 0002           00507                 RETURN
+                    00508 
+                    00509 ;########################################
+                    00510 ;Send byte to PC
+                    00511 
+00DF                00512 AsyncSend:
+00DF 760A           00513                 MOVFP   WREG,TXREG
+00E0 8515           00514                 BSF     TXSTA,5         ;Transmit
+00E1 0002           00515                 RETURN
+                    00516 
+                    00517 ;################# Get Line Status ##########################
+                    00518 ;# On exit
+                    00519 ;#              Z flag =0 - Receiver Is Down (High voltage)
+                    00520 ;#              Z flag =1 - Receiver Is Up (Low voltage)
+00E2                00521 GetLineStatus:
+                    00522 ;Find out which port
+00E2 6A20           00523                 MOVFP   Channel,WREG
+00E3 B5F8           00524                 ANDLW   B'11111000'
+00E4 9204           00525                 BTFSS   ALUSTA,Z        ; check for Port_C
+00E5 C0F4           00526                 GOTO    NextPort
+                    00527 ;This is Port_C
+00E6 6A20           00528                 MOVFP   Channel,WREG
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE 11
+VOTING SYSTEM by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00E7 B507           00529                 ANDLW   B'00000111'
+00E8 E109           00530                 CALL    GetBitMask      ; '0' selects bit
+00E9 B4FF           00531                 XORLW   0FFh
+00EA B801           00532                  MOVLB  _Bank1          ; Select bank 1
+00EB 0A11           00533                 ANDWF   Port_C,w
+00EC B800           00534                  MOVLB  _Bank0          ; Select bank 0
+                    00535 
+00ED 9A04           00536 GLS_Fin:        BTFSC   ALUSTA,Z
+00EE C0F2           00537                 GOTO    ReceiverIsUp
+00EF B001           00538                 MOVLW   1
+00F0 B300           00539                 IORLW   0
+00F1 C0F3           00540                 GOTO    GetLineStatusRet
+00F2                00541 ReceiverIsUp:
+00F2 B500           00542                 ANDLW   0
+00F3                00543 GetLineStatusRet:
+00F3 0002           00544                 RETURN
+                    00545 
+00F4                00546 NextPort:
+00F4 6A20           00547                 MOVFP   Channel,WREG
+00F5 B5F8           00548                 ANDLW   B'11111000'
+00F6 B208           00549                 SUBLW   B'00001000'
+00F7 9204           00550                 BTFSS   ALUSTA,Z        ; check for Port_D
+00F8 C107           00551                 GOTO    SelectPortError
+                    00552 ;This is Port_D
+00F9 6A20           00553                 MOVFP   Channel,WREG
+00FA B507           00554                 ANDLW   B'00000111'
+00FB B203           00555                 SUBLW   _NumberOfChannels-8-1   ; =.4-1
+00FC 9004           00556                 BTFSS   ALUSTA,C        ; C=0 if (-) - Range Error
+00FD C107           00557                 GOTO    SelectPortError
+                    00558 ; Bit4 if channel=.8
+                    00559 ; Bit5 if channel=.9
+                    00560 ; Bit6 if channel=.10
+                    00561 ; Bit7 if channel=.11
+00FE 6A20           00562                 MOVFP   Channel,WREG
+00FF B507           00563                 ANDLW   B'00000111'
+0100 B104           00564                 ADDLW   .4
+0101 E109           00565                 CALL    GetBitMask
+0102 B4FF           00566                 XORLW   0FFh
+0103 B801           00567                  MOVLB  _Bank1          ; Select bank 1
+0104 0A13           00568                 ANDWF   Port_D,w
+0105 B800           00569                  MOVLB  _Bank0          ; Select bank 0
+0106 C0ED           00570                 GOTO    GLS_Fin
+                    00571 
+0107                00572 SelectPortError:
+0107 B500           00573                 ANDLW   0
+0108 0002           00574                 RETURN
+                    00575 
+                    00576 ;## C:13 ####################################################################
+0109                00577 GetBitMask:     ;Get single bit mask according to bit number
+0109 4A27           00578                 MOVPF   WREG,Offset
+                    00579 
+010A B008           00580                 MOVLW   07h+1
+010B 0427           00581                 SUBWF   Offset,w                        ;W:=State-nn
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE 12
+VOTING SYSTEM by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+010C 9804           00582                 BTFSC   ALUSTA,C
+010D C11E           00583                 GOTO    BitError                ;C=0 if (-)
+                    00584 
+010E B016           00585                 MOVLW   LOW Bit_Table1          ;
+010F 0F27           00586                 ADDWF   Offset,f                ; Offset is [00..07h]
+0110 B001           00587                 MOVLW   HIGH Bit_Table1
+0111 9804           00588                 BTFSC   ALUSTA,C
+0112 B101           00589                 ADDLW   1
+0113 4A03           00590                 MOVPF   WREG,PCLATH
+0114 6A27           00591                 MOVFP   Offset,WREG
+0115 4A02           00592                 MOVPF   WREG,PCL                ; load computed offset in PCL
+0116                00593 Bit_Table1:
+                    00594 
+0116 B6FE           00595                 RETLW   B'11111110'             ;0
+0117 B6FD           00596                 RETLW   B'11111101'             ;1
+0118 B6FB           00597                 RETLW   B'11111011'             ;2
+0119 B6F7           00598                 RETLW   B'11110111'             ;3
+011A B6EF           00599                 RETLW   B'11101111'             ;4
+011B B6DF           00600                 RETLW   B'11011111'             ;5
+011C B6BF           00601                 RETLW   B'10111111'             ;6
+011D B67F           00602                 RETLW   B'01111111'             ;7
+011E B6FF           00603 BitError:       RETLW   B'11111111'             ;Error
+                    00604 
+                    00605 ;############################################################
+                    00606 
+011F                00607 ToneGen:
+011F 903C           00608                  BTFSS  Flag,_TonePresent
+0120 C159           00609                  GOTO   SkipTone1
+                    00610 ;Generating Tone 
+0121 1539           00611                  INCF   TonePulseTime,f
+0122 6A39           00612                  MOVFP  TonePulseTime,WREG
+0123 043A           00613                  SUBWF  ToneCountCN,w   ;CN-W=>W
+0124 9804           00614                  BTFSC  ALUSTA,C
+0125 C159           00615                  GOTO   SkipTone1
+                    00616 ;In ToneCount>TonePulseTime then we're here
+0126 2939           00617                  CLRF   TonePulseTime,f
+                    00618 ;generate dialtone
+                    00619 ;Find out which port
+0127 6A20           00620                 MOVFP   Channel,WREG
+0128 B5F8           00621                 ANDLW   B'11111000'
+0129 9204           00622                 BTFSS   ALUSTA,Z        ; check for Port_B
+012A C13A           00623                 GOTO    GDT_NextPort
+                    00624 ;This is Port_B
+012B 6A20           00625                 MOVFP   Channel,WREG
+012C B507           00626                 ANDLW   B'00000111'
+012D E109           00627                 CALL    GetBitMask
+012E 4A2B           00628                 MOVPF   WREG,Mask
+012F B4FF           00629                 XORLW   0FFh
+0130 0A12           00630                 ANDWF   Port_B,w
+0131 9A04           00631                 BTFSC   ALUSTA,Z
+0132 C136           00632                 GOTO    SetToneBitB
+                    00633 ;Reset tone bit on port B
+0133 6A2B           00634                 MOVFP   Mask,WREG
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE 13
+VOTING SYSTEM by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0134 0B12           00635                 ANDWF   Port_B,f
+0135 C15C           00636                 GOTO    TG1             ;Return
+0136                00637 SetToneBitB:
+0136 6A2B           00638                 MOVFP   Mask,WREG
+0137 B4FF           00639                 XORLW   0FFh
+0138 0912           00640                 IORWF   Port_B,f
+0139 C15C           00641                 GOTO    TG1             ;Return
+013A                00642 GDT_NextPort:
+013A 6A20           00643                 MOVFP   Channel,WREG
+013B B5F8           00644                 ANDLW   B'11111000'
+013C B208           00645                 SUBLW   B'00001000'
+013D 9204           00646                 BTFSS   ALUSTA,Z        ; check for Port_D
+013E C107           00647                 GOTO    SelectPortError
+                    00648 ;This is Port_D
+013F 6A20           00649                 MOVFP   Channel,WREG
+0140 B507           00650                 ANDLW   B'00000111'
+0141 B203           00651                 SUBLW   _NumberOfChannels-8-1   ; =.4-1
+0142 9004           00652                 BTFSS   ALUSTA,C        ; C=0 if (-) - Range Error
+0143 C107           00653                 GOTO    SelectPortError
+0144 6A20           00654                 MOVFP   Channel,WREG
+0145 B507           00655                 ANDLW   B'00000111'
+0146 E109           00656                 CALL    GetBitMask
+0147 4A2B           00657                 MOVPF   WREG,Mask
+0148 B4FF           00658                 XORLW   0FFh
+0149 B801           00659                  MOVLB  _Bank1          ; Select bank 1
+014A 0A13           00660                 ANDWF   Port_D,w
+014B B800           00661                  MOVLB  _Bank0          ; Select bank 0
+014C 9A04           00662                 BTFSC   ALUSTA,Z
+014D C153           00663                 GOTO    SetToneBitD
+                    00664 ;Reset tone bit on port D
+014E 6A2B           00665                 MOVFP   Mask,WREG
+014F B801           00666                  MOVLB  _Bank1          ; Select bank 1
+0150 0B13           00667                 ANDWF   Port_D,f
+0151 B800           00668                  MOVLB  _Bank0          ; Select bank 0
+0152 C15C           00669                 GOTO    TG1             ;Return
+0153                00670 SetToneBitD:
+0153 6A2B           00671                 MOVFP   Mask,WREG
+0154 B4FF           00672                 XORLW   0FFh
+0155 B801           00673                  MOVLB  _Bank1          ; Select bank 1
+0156 0913           00674                 IORWF   Port_D,f
+0157 B800           00675                  MOVLB  _Bank0          ; Select bank 0
+0158 C15C           00676                 GOTO    TG1             ;Return
+0159                00677 SkipTone1:
+0159 B010           00678                 MOVLW   .16
+015A E32E           00679                 CALL    Delay
+015B C15C           00680                 GOTO    TG1
+015C                00681 TG1:
+015C 0002           00682                 RETURN
+                    00683 
+015D                00684 WaitingForReceiverUp:
+015D E0E2           00685                 CALL    GetLineStatus
+015E 9204           00686                 BTFSS   ALUSTA,Z
+015F C16E           00687                 GOTO    WaitingForReceiverUp2
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE 14
+VOTING SYSTEM by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00688 ;Receiver is Up if CPU goes here
+0160 E295           00689                 CALL    IncElapsedTime
+0161 E29B           00690                 CALL    TimeoutCheck
+0162 B300           00691                 IORLW   0
+0163 9204           00692                 BTFSS   ALUSTA,Z
+0164 C16F           00693                 GOTO    WaitingForReceiverUp1
+                    00694 ;In ElapsedTime>Ready Timeout then we're here
+0165 E0B9           00695                 CALL    InitNumber
+0166 B002           00696                 MOVLW   _WaitingForPulse
+0167 4A30           00697                 MOVPF   WREG,State
+0168 803C           00698                 BSF     Flag,_TonePresent
+0169 B003           00699                 MOVLW   _DialToneCountCN
+016A 4A3A           00700                 MOVPF   WREG,ToneCountCN
+016B E0C8           00701                 CALL    SetDigitTimeout
+016C 2939           00702                 CLRF    TonePulseTime,f
+016D C16F           00703                 GOTO    WaitingForReceiverUp1
+016E                00704 WaitingForReceiverUp2:
+016E E291           00705                 CALL    ClearElapsedTime
+016F                00706 WaitingForReceiverUp1:
+016F B014           00707                 MOVLW   .20
+0170 E32E           00708                 CALL    Delay
+0171 0002           00709                 RETURN
+                    00710 
+0172                00711 WaitingForPulse:
+0172 E11F           00712                 CALL    ToneGen
+0173 E0E2           00713                 CALL    GetLineStatus
+0174 9A04           00714                 BTFSC   ALUSTA,Z
+0175 C17C           00715                 GOTO    WaitingForPulse1
+                    00716 ;if high voltage (got a pulse)
+                    00717 ; clear dialtone low output level
+0176 E17D           00718                 CALL    ClearDialTone
+                    00719                 
+0177 B003           00720                 MOVLW   _GotUpperLevel
+0178 4A30           00721                 MOVPF   WREG,State
+0179 883C           00722                 BCF     Flag,_TonePresent
+017A 2932           00723                 CLRF    Digit,f
+017B E291           00724                 CALL    ClearElapsedTime
+                    00725                 
+017C                00726 WaitingForPulse1:
+017C 0002           00727                 RETURN
+                    00728 
+017D                00729 ClearDialTone:
+                    00730 ;Find out which port
+017D 6A20           00731                 MOVFP   Channel,WREG
+017E B5F8           00732                 ANDLW   B'11111000'
+017F 9204           00733                 BTFSS   ALUSTA,Z        ; check for Port_B
+0180 C186           00734                 GOTO    CDT_NextPort
+                    00735 ;This is Port_B
+0181 6A20           00736                 MOVFP   Channel,WREG
+0182 B507           00737                 ANDLW   B'00000111'
+0183 E109           00738                 CALL    GetBitMask
+0184 0B12           00739                 ANDWF   Port_B,f
+0185 C192           00740                 GOTO    CDT1            ;Return
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE 15
+VOTING SYSTEM by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0186                00741 CDT_NextPort:
+0186 6A20           00742                 MOVFP   Channel,WREG
+0187 B5F8           00743                 ANDLW   B'11111000'
+0188 B208           00744                 SUBLW   B'00001000'
+0189 9204           00745                 BTFSS   ALUSTA,Z        ; check for Port_D
+018A C107           00746                 GOTO    SelectPortError
+                    00747 ;This is Port_D
+018B 6A20           00748                 MOVFP   Channel,WREG
+018C B501           00749                 ANDLW   B'00000001'
+018D E109           00750                 CALL    GetBitMask
+018E B801           00751                  MOVLB  _Bank1          ; Select bank 1
+018F 0B13           00752                 ANDWF   Port_D,f
+0190 B800           00753                  MOVLB  _Bank0          ; Select bank 0
+0191 C192           00754                 GOTO    CDT1            ;Return
+0192                00755 CDT1:
+0192 0002           00756                 RETURN
+                    00757 
+0193                00758 GotUpperLevel:
+                    00759 ;Increment ElapsedTime
+0193 E295           00760                 CALL    IncElapsedTime
+0194 E0E2           00761                 CALL    GetLineStatus
+0195 9204           00762                 BTFSS   ALUSTA,Z
+0196 C1A3           00763                 GOTO    GotUpperLevel1
+                    00764 ;if low voltage
+0197 B004           00765                 MOVLW   _GotLowerLevel
+0198 4A30           00766                 MOVPF   WREG,State
+0199 E291           00767                 CALL    ClearElapsedTime
+019A 813C           00768                 BSF     Flag,_CheckDigitTimeout
+                    00769 
+019B 1532           00770                 INCF    Digit,f
+019C 6A32           00771                 MOVFP   Digit,WREG
+019D B20A           00772                 SUBLW   0Ah             ;W:=0Ah-W ;C=0 if (-)
+                    00773 
+019E 9804           00774                 BTFSC   ALUSTA,C
+019F C1A3           00775                 GOTO    GotUpperLevel1
+                    00776 ;If > 10 pulses then error (too many pulses counted)
+01A0 B005           00777                 MOVLW   _DigitOutOfRange
+01A1 4A30           00778                 MOVPF   WREG,State
+01A2 C1B4           00779                 GOTO    GUL
+01A3                00780 GotUpperLevel1:
+01A3 E29B           00781                 CALL    TimeoutCheck
+01A4 B300           00782                 IORLW   0
+01A5 9204           00783                 BTFSS   ALUSTA,Z
+01A6 C1B4           00784                 GOTO    GUL
+                    00785 ;In ElapsedTime>Timeout then we're here
+                    00786 ;Hang up
+                    00787 ;if buffer not empty then halt (dialing finished)
+01A7 B0E0           00788                 MOVLW   LCD_DataBuf+0
+01A8 0E20           00789                 ADDWF   Channel,w
+01A9 4A01           00790                 MOVPF   WREG,FSR0
+01AA 400A           00791                 MOVPF   INDF0,WREG
+01AB B211           00792                 SUBLW   _MinusSign      ;'-'
+01AC 9A04           00793                 BTFSC   ALUSTA,Z
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE 16
+VOTING SYSTEM by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01AD C1B1           00794                 GOTO    GUL0
+01AE B00C           00795                 MOVLW   _Lockup
+01AF 4A30           00796                 MOVPF   WREG,State
+01B0 0002           00797                 RETURN
+01B1                00798 GUL0:
+01B1 883C           00799                 BCF     Flag,_TonePresent
+01B2 B000           00800                 MOVLW   _Init           ;Go to the beginning
+01B3 4A30           00801                 MOVPF   WREG,State
+01B4                00802 GUL:
+01B4 0002           00803                 RETURN
+                    00804 
+01B5                00805 GotLowerLevel:
+                    00806 ;Increment ElapsedTime
+01B5 E295           00807                 CALL    IncElapsedTime
+01B6 E0CF           00808                 CALL    SetNumberTimeout
+01B7 E29B           00809                 CALL    TimeoutCheck
+01B8 B300           00810                 IORLW   0
+01B9 9204           00811                 BTFSS   ALUSTA,Z
+01BA C1E4           00812                 GOTO    GL1
+                    00813 
+                    00814 ;In ElapsedTime>Number Timeout then we're here
+01BB E0C8           00815                 CALL    SetDigitTimeout
+                    00816 ; check range of dialed number here
+                    00817 ;aa:
+                    00818 ; TEST TEST TEST
+                    00819 ; MOVLW 2
+                    00820 ; MOVWF Number+0
+                    00821 ; MOVLW 1
+                    00822 ; MOVWF Number+1
+                    00823 ; MOVLW .2
+                    00824 ; MOVWF NumberOfDigitsEntered 
+01BC 6A31           00825                 MOVFP   NumberOfDigitsEntered,WREG
+01BD B202           00826                 SUBLW   _MaxNumberOfDigits
+01BE 9004           00827                 BTFSS   ALUSTA,C
+01BF C1F5           00828                 GOTO    NumOutOfRange   ; if more than max. number of digits dialed then error
+                    00829 
+                    00830 ; goto NumberIsOk   ; for debug
+01C0 292C           00831                 CLRF    Result,f
+01C1 2927           00832                 CLRF    Offset,f
+01C2 B03D           00833                 MOVLW   Number+0
+01C3 610A           00834                 MOVFP   WREG,FSR0
+01C4 6A00           00835 chk1:           MOVFP   INDF0,WREG      ; get current digit
+01C5 B20A           00836                 SUBLW   .10             ; if '0' then zero
+01C6 9204           00837                 BTFSS   ALUSTA,Z
+01C7 C1CA           00838                 GOTO    Chk2
+01C8 290A           00839                 CLRF    WREG,f
+01C9 C1CE           00840                 GOTO    Chk3
+01CA 6A00           00841 Chk2:           MOVFP   INDF0,WREG
+01CB 0F2C           00842                 ADDWF   Result,f
+01CC 9804           00843                 BTFSC   ALUSTA,C
+01CD C1F5           00844                 GOTO    NumOutOfRange
+01CE                00845 Chk3:
+01CE 1527           00846                 INCF    Offset,f
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE 17
+VOTING SYSTEM by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01CF 6A27           00847                 MOVFP   Offset,WREG
+01D0 0431           00848                 SUBWF   NumberOfDigitsEntered,w
+01D1 9A04           00849                 BTFSC   ALUSTA,Z
+01D2 C1DC           00850                 GOTO    FinalCheck
+01D3 1501           00851                 INCF    FSR0,f
+01D4 6A2C           00852                 MOVFP   Result,WREG
+01D5 BC0A           00853                 MULLW   .10
+01D6 6A19           00854                 MOVFP   PRODH,WREG
+01D7 B300           00855                 IORLW   0
+01D8 9204           00856                 BTFSS   ALUSTA,Z
+01D9 C1F5           00857                 GOTO    NumOutOfRange
+01DA 582C           00858                 MOVPF   PRODL,Result
+01DB C1C4           00859                 GOTO    chk1
+01DC                00860 FinalCheck:
+01DC 6A2C           00861                 MOVFP   Result,WREG
+01DD B214           00862                 SUBLW   .20                     ; max number allowed
+01DE 9004           00863                 BTFSS   ALUSTA,C
+01DF C1F5           00864                 GOTO    NumOutOfRange   ; 
+01E0 C1E1           00865                 GOTO    NumberIsOk
+                    00866 
+01E1                00867 NumberIsOk:
+01E1 B007           00868                 MOVLW   _NumberIsDialed
+01E2 4A30           00869                 MOVPF   WREG,State
+                    00870 
+01E3 C1FE           00871                 GOTO    GLR             
+                    00872 
+01E4                00873 GL1:
+01E4 E0C8           00874                 CALL    SetDigitTimeout
+01E5 913C           00875                 BTFSS   Flag,_CheckDigitTimeout
+01E6 C1F8           00876                 GOTO    GL2
+01E7 E29B           00877                 CALL    TimeoutCheck
+01E8 B300           00878                 IORLW   0
+01E9 9204           00879                 BTFSS   ALUSTA,Z
+01EA C1F8           00880                 GOTO    GL2
+                    00881 
+                    00882 ;If ElapsedTime>Digit Timeout Value then we're here (Current digit is dialed)
+                    00883 ;Finish dialing of current digit
+01EB E1FF           00884                 CALL    StoreDigitToNumber
+01EC 893C           00885                 BCF     Flag,_CheckDigitTimeout
+01ED 2932           00886                 CLRF    Digit,f         ;Clear Counter for new digit
+                    00887 
+01EE E0E2           00888                 CALL    GetLineStatus
+01EF 9A04           00889                 BTFSC   ALUSTA,Z
+01F0 C1FE           00890                 GOTO    GL3
+                    00891 ;if high voltage
+                    00892 
+01F1 B003           00893                 MOVLW   _GotUpperLevel
+01F2 4A30           00894                 MOVPF   WREG,State
+01F3 E291           00895                 CALL    ClearElapsedTime
+                    00896 
+01F4 C1FE           00897                 GOTO    GLR
+                    00898 
+01F5                00899 NumOutOfRange:
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE 18
+VOTING SYSTEM by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01F5 B00B           00900                 MOVLW   _NumberOutOfRange
+01F6 4A30           00901                 MOVPF   WREG,State
+01F7 C1FE           00902                 GOTO    GLR
+01F8                00903 GL2:
+01F8 E0E2           00904                 CALL    GetLineStatus
+01F9 9A04           00905                 BTFSC   ALUSTA,Z
+01FA C1FE           00906                 GOTO    GL3
+                    00907 ;if high voltage
+                    00908 
+01FB B003           00909                 MOVLW   _GotUpperLevel
+01FC 4A30           00910                 MOVPF   WREG,State
+01FD E291           00911                 CALL    ClearElapsedTime
+01FE                00912 GL3:
+01FE                00913 GLR:
+01FE 0002           00914                 RETURN
+                    00915 
+                    00916 ;--------- Digit-> Number[NumberOfDigitsEntered++] --------------
+01FF                00917 StoreDigitToNumber:
+01FF B03D           00918                 MOVLW   Number
+0200 0E31           00919                 ADDWF   NumberOfDigitsEntered,w
+0201 4A01           00920                 MOVPF   WREG,FSR0
+0202 6A32           00921                 MOVFP   Digit,WREG
+0203 0100           00922                 MOVWF   INDF0           ;(FSR0):=Digit
+0204 1531           00923                 INCF    NumberOfDigitsEntered,f
+                    00924 
+0205 6A31           00925                 MOVFP   NumberOfDigitsEntered,WREG
+0206 B202           00926                 SUBLW   _MaxNumberOfDigits      ;MaxNumberOfDigits-NumberOfDigitsEntered
+0207 9804           00927                 BTFSC   ALUSTA,C
+0208 C20C           00928                 GOTO    SDTNR
+                    00929 ;In NumberOfDigitsEntered>_MaxNumberOfDigits then we're here
+0209 B006           00930                 MOVLW   _TooManyDigitsError
+020A 4A30           00931                 MOVPF   WREG,State
+020B E291           00932                 CALL    ClearElapsedTime        ;#
+020C                00933 SDTNR:
+020C 0002           00934                 RETURN
+                    00935 
+020D                00936 DigitOutOfRange:
+020D E0E2           00937                 CALL    GetLineStatus
+020E 9A04           00938                 BTFSC   ALUSTA,Z
+020F 0002           00939                 RETURN
+                    00940 ;if hang up then change state here
+0210 B000           00941                 MOVLW   _Init           ;Go to the beginning
+0211 4A30           00942                 MOVPF   WREG,State
+0212 0002           00943                 RETURN
+                    00944 
+0213                00945 Confirmation:
+0213 E11F           00946                 CALL    ToneGen
+0214 E0E2           00947                 CALL    GetLineStatus
+0215 9A04           00948                 BTFSC   ALUSTA,Z
+0216 C218           00949                 GOTO    Confirmation1
+                    00950 ;if high voltage (hung up or dial)
+0217 C21D           00951                 GOTO    Confirmation2
+0218                00952 Confirmation1:
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE 19
+VOTING SYSTEM by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0218 E295           00953                 CALL    IncElapsedTime
+0219 E29B           00954                 CALL    TimeoutCheck
+021A B300           00955                 IORLW   0
+021B 9204           00956                 BTFSS   ALUSTA,Z
+021C 0002           00957                 RETURN
+                    00958 ; if timeout of confirmation signal expired then disable signal
+021D                00959 Confirmation2:
+021D 883C           00960                 BCF     Flag,_TonePresent
+021E B00A           00961                 MOVLW   _WaitForEnableButton
+021F 4A30           00962                 MOVPF   WREG,State
+0220 0002           00963                 RETURN
+0221                00964 Lockup:
+                    00965 ;Do nothing - waiting for reset
+0221 0002           00966                 RETURN
+                    00967 
+0222                00968 WaitForEnableButton:
+                    00969 ; Wait for enable signal by operator
+                    00970 ;$$$ to be completed
+                    00971 ;               CALL    GetLineStatus
+                    00972 ;               BTFSC   ALUSTA,Z
+                    00973 ;               GOTO    WFE1
+                    00974 ;if hang up then change state to Lockup
+                    00975 ;               MOVLW   _Lockup
+                    00976 ;               MOVPF   WREG,State
+                    00977 ;               RETURN
+                    00978 ;WFE1:          
+0222 2931           00979                 CLRF    NumberOfDigitsEntered,f
+0223 B001           00980                 MOVLW   _WaitingForReceiverUp   ;_WaitingForPulse
+0224 4A30           00981                 MOVPF   WREG,State
+0225 E291           00982                 CALL    ClearElapsedTime
+0226 E0C1           00983                 CALL    SetReadyTimeout
+                    00984 ;               CALL    SetDigitTimeout
+0227 0002           00985                 RETURN
+                    00986                         
+0228                00987 NumberOutOfRange:
+0228 E0E2           00988                 CALL    GetLineStatus
+0229 9A04           00989                 BTFSC   ALUSTA,Z
+022A 0002           00990                 RETURN
+                    00991 ;if hang up
+                    00992 ;Change state here
+022B B000           00993                 MOVLW   _Init           ;Go to the beginning
+022C 4A30           00994                 MOVPF   WREG,State
+022D 0002           00995                 RETURN
+                    00996 
+022E                00997 TooManyDigitsError:
+022E E295           00998                 CALL    IncElapsedTime
+022F E29B           00999                 CALL    TimeoutCheck
+0230 B300           01000                 IORLW   0
+0231 9204           01001                 BTFSS   ALUSTA,Z
+0232 0002           01002                 RETURN
+0233 E291           01003                 CALL    ClearElapsedTime
+0234 E0E2           01004                 CALL    GetLineStatus
+0235 9A04           01005                 BTFSC   ALUSTA,Z
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE 20
+VOTING SYSTEM by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0236 0002           01006                 RETURN
+                    01007 ;if hang up then change state here
+0237 B000           01008                 MOVLW   _Init           ;Go to the beginning
+0238 4A30           01009                 MOVPF   WREG,State
+0239 0002           01010                 RETURN
+                    01011 
+                    01012 
+                    01013 ;################# NumberIsDialed ##########################
+023A                01014 NumberIsDialed:
+023A B008           01015                 MOVLW   _SendDataToPC
+023B 4A30           01016                 MOVPF   WREG,State
+023C 803C           01017                 BSF     Flag,_TonePresent
+023D B000           01018                 MOVLW   _ConfirmToneCountCN
+023E 4A3A           01019                 MOVPF   WREG,ToneCountCN
+023F E291           01020                 CALL    ClearElapsedTime
+                    01021 ;Put number to LCD buffer
+0240 B0E0           01022                 MOVLW   LCD_DataBuf+0
+0241 0E20           01023                 ADDWF   Channel,w
+0242 4A01           01024                 MOVPF   WREG,FSR0
+0243 603D           01025                 MOVFP   Number+0,INDF0
+0244 0002           01026                 RETURN
+                    01027 
+0245                01028 RS232:
+0245 6AFF           01029                 MOVFP   TX_DataCount,WREG
+0246 B300           01030                 IORLW   0
+0247 9A04           01031                 BTFSC   ALUSTA,Z
+0248 C252           01032                 GOTO    RS232RET
+0249 9115           01033                 BTFSS   TXSTA,_TRMT     ; check transmit shift register empty bit (1=TSR empty)
+024A C252           01034                 GOTO    RS232RET
+024B B0F0           01035                 MOVLW   TX_DataBuf
+024C 0EFF           01036                 ADDWF   TX_DataCount,w
+024D 070A           01037                 DECF    WREG,f
+024E 610A           01038                 MOVFP   WREG,FSR0
+024F 6A00           01039                 MOVFP   INDF0,WREG
+0250 E0DF           01040                 CALL    AsyncSend
+0251 07FF           01041                 DECF    TX_DataCount,f          
+0252                01042 RS232RET:
+0252 0002           01043                 RETURN
+                    01044 
+0253                01045 RS232Send:
+0253 012D           01046                 MOVWF   temp
+0254 6AFF           01047                 MOVFP   TX_DataCount,WREG
+0255 150A           01048                 INCF    WREG,f
+0256 B20F           01049                 SUBLW   TX_DataBufLength
+0257 9004           01050                 BTFSS   ALUSTA,C
+0258 C25F           01051                 GOTO    RS232BufOverflow
+                    01052 
+0259 B0F0           01053                 MOVLW   TX_DataBuf
+025A 0EFF           01054                 ADDWF   TX_DataCount,w
+025B 610A           01055                 MOVFP   WREG,FSR0
+025C 602D           01056                 MOVFP   temp,INDF0
+025D 15FF           01057                 INCF    TX_DataCount,f
+025E 0002           01058                 RETURN
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE 21
+VOTING SYSTEM by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    01059 
+025F                01060 RS232BufOverflow:
+025F 0002           01061                 RETURN
+                    01062 
+0260                01063 SendDataToPCInit:
+0260 2932           01064                 CLRF    TXstate,f
+0261 0002           01065                 RETURN
+0262                01066 SendDataToPC:
+0262 6A32           01067                 MOVFP   TXstate,WREG
+0263 B200           01068                 SUBLW   0
+0264 9204           01069                 BTFSS   ALUSTA,Z
+0265 C26C           01070                 GOTO    NextState2
+                    01071 ; State1
+0266 B023           01072                 MOVLW   '#'             ; send first (synchro byte)
+0267 9115           01073                 BTFSS   TXSTA,_TRMT     ;Transmit shift register empty bit (1=TSR empty)
+0268 C290           01074                 GOTO    SDTPR
+0269 E253           01075                 CALL    RS232Send
+026A 1532           01076                 INCF    TXstate,f
+026B C290           01077                 GOTO    SDTPR
+026C                01078 NextState2:
+026C 6A32           01079                 MOVFP   TXstate,WREG
+026D B201           01080                 SUBLW   1
+026E 9204           01081                 BTFSS   ALUSTA,Z
+026F C277           01082                 GOTO    NextState3
+                    01083 ; State2
+0270 6A20           01084                 MOVFP   Channel,WREG
+0271 B130           01085                 ADDLW   '0'
+0272 9115           01086                 BTFSS   TXSTA,_TRMT     ;Transmit shift register empty bit (1=TSR empty)
+0273 C290           01087                 GOTO    SDTPR
+0274 E253           01088                 CALL    RS232Send       ; send second byte (channel number)
+0275 1532           01089                 INCF    TXstate,f
+0276 C290           01090                 GOTO    SDTPR
+0277                01091 NextState3:
+0277 6A32           01092                 MOVFP   TXstate,WREG
+0278 B202           01093                 SUBLW   2
+0279 9204           01094                 BTFSS   ALUSTA,Z
+027A C282           01095                 GOTO    NextState4
+                    01096 ; State3
+027B 6A3D           01097                 MOVFP   Number+0,WREG
+027C B130           01098                 ADDLW   '0'
+027D 9115           01099                 BTFSS   TXSTA,_TRMT     ;Transmit shift register empty bit (1=TSR empty)
+027E C290           01100                 GOTO    SDTPR
+027F E253           01101                 CALL    RS232Send       ; send third byte (value)
+0280 1532           01102                 INCF    TXstate,f
+0281 C290           01103                 GOTO    SDTPR
+0282                01104 NextState4:
+0282 6A32           01105                 MOVFP   TXstate,WREG
+0283 B203           01106                 SUBLW   3
+0284 9204           01107                 BTFSS   ALUSTA,Z
+0285 C28D           01108                 GOTO    NextState5
+                    01109 ; State4
+0286 6A3E           01110                 MOVFP   Number+1,WREG
+0287 B130           01111                 ADDLW   '0'
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE 22
+VOTING SYSTEM by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0288 9115           01112                 BTFSS   TXSTA,_TRMT     ;Transmit shift register empty bit (1=TSR empty)
+0289 C290           01113                 GOTO    SDTPR
+028A E253           01114                 CALL    RS232Send       ; send fourth byte (value)
+028B 1532           01115                 INCF    TXstate,f
+028C C290           01116                 GOTO    SDTPR
+028D                01117 NextState5:
+028D B009           01118                 MOVLW   _Confirmation
+028E 4A30           01119                 MOVPF   WREG,State
+028F 2932           01120                 CLRF    TXstate,f
+0290                01121 SDTPR:
+0290 0002           01122                 RETURN
+                    01123 
+                    01124 ;############## Clear Elapsed Time ###########################
+0291                01125 ClearElapsedTime:
+0291 2933           01126                 CLRF    ElapsedTimeL,f
+0292 2934           01127                 CLRF    ElapsedTimeH,f
+0293 2935           01128                 CLRF    ElapsedTimeG,f
+0294 0002           01129                 RETURN
+                    01130 
+                    01131 ;############## Increment Elapsed Time ###########################
+0295                01132 IncElapsedTime:
+0295 1F33           01133                 INCFSZ  ElapsedTimeL,f
+0296 C29A           01134                 GOTO    IE0
+0297 1F34           01135                 INCFSZ  ElapsedTimeH,f
+0298 C29A           01136                 GOTO    IE0
+0299 1535           01137                 INCF    ElapsedTimeG,f
+029A                01138 IE0:
+029A 0002           01139                 RETURN
+                    01140 
+                    01141 ;############## Timeout Check ###########################
+029B                01142 TimeoutCheck:
+                    01143 ;Compare ElapsedTime And specified Time
+                    01144 ;Compare highest bytes
+029B 6A38           01145                 MOVFP   TimeoutG,WREG           ;
+029C 0435           01146                 SUBWF   ElapsedTimeG,w          ;W:=ElapsedTimeG-nn
+029D 9004           01147                 BTFSS   ALUSTA,C
+029E C2AC           01148                 GOTO    TE_Exit                 ;C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+029F 9204           01149                 BTFSS   ALUSTA,Z
+02A0 C2AB           01150                 GOTO    Timeout                 ;ElapsedTimeH>SpecifiedTimeH
+                    01151 ;Compare higher bytes
+02A1 6A37           01152                 MOVFP   TimeoutH,WREG           ;
+02A2 0434           01153                 SUBWF   ElapsedTimeH,w          ;W:=ElapsedTimeH-nn
+02A3 9004           01154                 BTFSS   ALUSTA,C
+02A4 C2AC           01155                 GOTO    TE_Exit                 ;C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+02A5 9204           01156                 BTFSS   ALUSTA,Z
+02A6 C2AB           01157                 GOTO    Timeout                 ;ElapsedTimeH>SpecifiedTimeH
+02A7                01158 CompareL:
+                    01159 ;Compare lower bytes
+02A7 6A36           01160                 MOVFP   TimeoutL,WREG           ;
+02A8 0433           01161                 SUBWF   ElapsedTimeL,w          ;W:=ElapsedTimeL-nn
+02A9 9004           01162                 BTFSS   ALUSTA,C                ;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+02AA C2AC           01163                 GOTO    TE_Exit
+                    01164 ;If ElapsedTime>Timeout Value then we're here
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE 23
+VOTING SYSTEM by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+02AB                01165 Timeout:
+02AB B600           01166                 RETLW   0                       ; Timeout has been reached
+02AC                01167 TE_Exit:
+02AC B601           01168                 RETLW   1                       ; Timeout hasn't been reached
+02AD 0002           01169                 RETURN
+                    01170 
+                    01171 ;################## LCD ######################
+                    01172 ; 5-bit mode for HT1616 LCD
+                    01173 
+02AE                01174 LCD_DisplayBuff:        
+02AE 9926           01175                 BTFSC   LCD_Flag,_LCDisBeingUpdated
+02AF C2C2           01176                 GOTO    LCD_Process
+                    01177 
+                    01178 ;Check for timeout (Display is updated only when timeout expired)               
+02B0 E331           01179                 CALL    IncLCD_Timeout
+02B1 E337           01180                 CALL    LCD_TimeoutCheck
+02B2 B300           01181                 IORLW   0
+02B3 9204           01182                 BTFSS   ALUSTA,Z
+02B4 C2CF           01183                 GOTO    Ret_LCD_Disp
+                    01184 ;In ElapsedTime>Timeout then we're here
+                    01185 
+                    01186 ;Check for Heartbeat flag '-'
+02B5 9026           01187                 BTFSS   LCD_Flag,_LCD_HeartBeat
+02B6 C2BA           01188                 GOTO    ResetHeartBeat
+                    01189 ;if HeartBeat flag is set
+02B7 8826           01190                 BCF     LCD_Flag,_LCD_HeartBeat
+02B8 B011           01191                 MOVLW   _MinusSign      ;'-'
+02B9 C2BC           01192                 GOTO    HBContinue
+02BA                01193 ResetHeartBeat:
+02BA 8026           01194                 BSF     LCD_Flag,_LCD_HeartBeat
+02BB B010           01195                 MOVLW   _SpaceSign      ;' '
+02BC                01196 HBContinue:
+02BC 01EF           01197                 MOVWF   LCD_DataBuf+.15         
+                    01198 ;Clear LCD timer
+02BD 2922           01199                 CLRF    LCD_TimerL,f
+02BE 2923           01200                 CLRF    LCD_TimerH,f
+02BF 2924           01201                 CLRF    LCD_TimerG,f
+02C0 2925           01202                 CLRF    LCD_DigitsCounter,f
+                    01203 
+02C1 8126           01204                 BSF     LCD_Flag,_LCDisBeingUpdated             ;For LCD
+                    01205 ;               RETURN
+02C2                01206 LCD_Process:
+02C2 B0E0           01207                 MOVLW   LCD_DataBuf
+02C3 0E25           01208                 ADDWF   LCD_DigitsCounter,w
+02C4 4A01           01209                 MOVPF   WREG,FSR0
+02C5                01210 LCD_NextDigit:
+02C5 6A00           01211                 MOVFP   INDF0,WREG              ;W:=[FSR0]
+02C6 4A21           01212                 MOVPF   WREG,LCD_tmp
+02C7 E2D7           01213                 CALL    LCD_DisplayDigit
+02C8 1525           01214                 INCF    LCD_DigitsCounter,f
+02C9 6A25           01215                 MOVFP   LCD_DigitsCounter,WREG
+02CA B20F           01216                 SUBLW   .16-1           ; for 16 digits
+02CB 9804           01217                 BTFSC   ALUSTA,C        ;C=0 if (-)
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE 24
+VOTING SYSTEM by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+02CC C2CF           01218                 GOTO    Ret_LCD_Disp
+                    01219 
+02CD 8926           01220                 BCF     LCD_Flag,_LCDisBeingUpdated             ;For LCD
+02CE 2925           01221                 CLRF    LCD_DigitsCounter,f
+                    01222 
+02CF                01223 Ret_LCD_Disp:           
+02CF 0002           01224                 RETURN
+                    01225 
+02D0                01226 LCD_DisplayBuffInit:
+02D0 2924           01227                 CLRF    LCD_TimerG,f
+02D1 2923           01228                 CLRF    LCD_TimerH,f
+02D2 2922           01229                 CLRF    LCD_TimerL,f
+02D3 8826           01230                 BCF     LCD_Flag,_LCD_HeartBeat
+                    01231 
+02D4 8926           01232                 BCF     LCD_Flag,_LCDisBeingUpdated             ;For LCD
+02D5 2925           01233                 CLRF    LCD_DigitsCounter,f
+02D6 0002           01234                 RETURN
+                    01235 
+                    01236 
+                    01237 ;Display current digit (displayed on the left; all other are shifted to the right)
+02D7                01238 LCD_DisplayDigit:
+02D7 6A21           01239                 MOVFP   LCD_tmp,WREG
+02D8 B210           01240                 SUBLW   10h                     ;Max. allowed value
+02D9 9004           01241                 BTFSS   ALUSTA,C
+02DA C2E1           01242                 GOTO    LCDerror                ;C=0 if (-)
+02DB 6A21           01243                 MOVFP   LCD_tmp,WREG
+02DC                01244 LCDok1:
+02DC 4A27           01245                 MOVPF   WREG,Offset
+02DD E2E3           01246                 CALL    LCD1
+02DE 4A21           01247                 MOVPF   WREG,LCD_tmp
+02DF E2FE           01248                 CALL    LCD_OutDigit
+02E0 0002           01249                 RETURN  
+02E1 B011           01250 LCDerror:       MOVLW   11h     ;'U'
+02E2 C2DC           01251                 GOTO    LCDok1
+02E3                01252 LCD1:
+02E3 B0EB           01253                 MOVLW   LOW LCD_Table1          ;
+02E4 0F27           01254                 ADDWF   Offset,f                ; Offset is [00..10h]
+02E5 B002           01255                 MOVLW   HIGH LCD_Table1
+02E6 9804           01256                 BTFSC   ALUSTA,C
+02E7 B101           01257                 ADDLW   1
+02E8 0103           01258                 MOVWF   PCLATH
+02E9 6A27           01259                 MOVFP   Offset,WREG
+02EA 620A           01260                 MOVFP   WREG,PCL                        ; load computed offset in PCL
+02EB                01261 LCD_Table1:
+02EB B60A           01262                 RETLW   B'00001010'             ;0      00
+02EC B601           01263                 RETLW   B'00000001'             ;1      01
+02ED B602           01264                 RETLW   B'00000010'             ;2      02
+02EE B603           01265                 RETLW   B'00000011'             ;3      03
+02EF B604           01266                 RETLW   B'00000100'             ;4      04
+02F0 B605           01267                 RETLW   B'00000101'             ;5      05
+02F1 B606           01268                 RETLW   B'00000110'             ;6      06
+02F2 B607           01269                 RETLW   B'00000111'             ;7      07
+02F3 B608           01270                 RETLW   B'00001000'             ;8      08
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE 25
+VOTING SYSTEM by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+02F4 B609           01271                 RETLW   B'00001001'             ;9      09
+02F5 B610           01272                 RETLW   B'00010000'             ;A      0A
+02F6 B611           01273                 RETLW   B'00010001'             ;b      0B
+02F7 B612           01274                 RETLW   B'00010010'             ;C      0C
+02F8 B613           01275                 RETLW   B'00010011'             ;d      0D
+02F9 B614           01276                 RETLW   B'00010100'             ;E      0E
+02FA B60B           01277                 RETLW   B'00001011'             ;F      0F
+02FB B600           01278                 RETLW   B'00000000'             ;' '    10      ;_SpaceSign
+02FC B60F           01279                 RETLW   B'00001111'             ;'-'    11      ;_MinusSign
+02FD B61C           01280                 RETLW   B'00011100'             ;'U'    12
+                    01281 ;#####################################################  
+                    01282                 
+02FE                01283 LCD_OutDigit:
+02FE E319           01284                 CALL    RiseDat
+02FF E31D           01285                 CALL    RiseClk         
+0300 9421           01286                 BTFSS   LCD_tmp,4
+0301 E321           01287                  CALL   DownDat
+0302 E325           01288                 CALL    DownClk         ;bit 4
+0303 E319           01289                 CALL    RiseDat
+0304 E31D           01290                 CALL    RiseClk         
+0305 9321           01291                 BTFSS   LCD_tmp,3
+0306 E321           01292                  CALL   DownDat
+0307 E325           01293                 CALL    DownClk         ;bit 3
+0308 E319           01294                 CALL    RiseDat
+0309 E31D           01295                 CALL    RiseClk
+030A 9221           01296                 BTFSS   LCD_tmp,2
+030B E321           01297                  CALL   DownDat
+030C E325           01298                 CALL    DownClk         ;bit 2
+030D E319           01299                 CALL    RiseDat
+030E E31D           01300                 CALL    RiseClk
+030F 9121           01301                 BTFSS   LCD_tmp,1
+0310 E321           01302                  CALL   DownDat
+0311 E325           01303                 CALL    DownClk         ;bit 1
+0312 E319           01304                 CALL    RiseDat
+0313 E31D           01305                 CALL    RiseClk
+0314 9021           01306                 BTFSS   LCD_tmp,0
+0315 E321           01307                  CALL   DownDat
+0316 E325           01308                 CALL    DownClk         ;bit 0
+                    01309 
+0317 E321           01310                 CALL    DownDat
+0318 0002           01311                 RETURN
+                    01312 
+0319                01313 RiseDat:
+0319 B801           01314                 MOVLB   _Bank1          ; Select bank 1
+031A 8015           01315                 BSF     Port_E, LCD_Dat
+031B B800           01316                 MOVLB   _Bank0          ; Select bank 0
+031C C329           01317                 GOTO    LCD_SyncDelay
+                    01318 
+031D                01319 RiseClk:
+031D B801           01320                 MOVLB   _Bank1          ; Select bank 1
+031E 8115           01321                 BSF     Port_E, LCD_Clk
+031F B800           01322                 MOVLB   _Bank0          ; Select bank 0
+0320 C329           01323                 GOTO    LCD_SyncDelay
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE 26
+VOTING SYSTEM by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    01324 
+0321                01325 DownDat:
+0321 B801           01326                 MOVLB   _Bank1          ; Select bank 1
+0322 8815           01327                 BCF     Port_E, LCD_Dat
+0323 B800           01328                 MOVLB   _Bank0          ; Select bank 0
+0324 C329           01329                 GOTO    LCD_SyncDelay
+                    01330 
+0325                01331 DownClk:
+0325 B801           01332                 MOVLB   _Bank1          ; Select bank 1
+0326 8915           01333                 BCF     Port_E, LCD_Clk
+0327 B800           01334                 MOVLB   _Bank0          ; Select bank 0
+0328 C329           01335                 GOTO    LCD_SyncDelay
+0329                01336 LCD_SyncDelay:
+0329 B01E           01337                 MOVLW   _LCD_dly
+032A 4A27           01338                 MOVPF   WREG,Offset
+032B                01339 LCD_Dly:        
+032B 1727           01340                 DECFSZ  Offset,f
+032C C32B           01341                 GOTO    LCD_Dly
+032D 0002           01342                 RETURN
+                    01343 
+                    01344 ;###################################################################################
+                    01345 ;Delay (in: WREG - delay value)
+032E                01346 Delay:
+032E 170A           01347                 DECFSZ  WREG,f
+032F C32E           01348                 GOTO    Delay
+0330 0002           01349                 RETURN
+                    01350 
+                    01351 ;############## Increment Elapsed Time for LCD ###########################
+0331                01352 IncLCD_Timeout:
+0331 1F22           01353                 INCFSZ  LCD_TimerL,f
+0332 C336           01354                 GOTO    IE00
+0333 1F23           01355                 INCFSZ  LCD_TimerH,f
+0334 C336           01356                 GOTO    IE00
+0335 1524           01357                 INCF    LCD_TimerG,f
+0336                01358 IE00:
+0336 0002           01359                 RETURN
+                    01360 ;############## Timeout Check for LCD ###########################
+0337                01361 LCD_TimeoutCheck:
+                    01362 ;Compare ElapsedTime And specified Time
+                    01363 ;Compare highest bytes
+0337 B000           01364                 MOVLW   _LCD_TimeoutG
+0338 0424           01365                 SUBWF   LCD_TimerG,w            ;W:=LCDTimerG-nn
+0339 9004           01366                 BTFSS   ALUSTA,C
+033A C348           01367                 GOTO    LCD_TE_Exit                     ;C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+033B 9204           01368                 BTFSS   ALUSTA,Z
+033C C347           01369                 GOTO    LCD_Timeout                     ;ElapsedTimeH>SpecifiedTimeH
+                    01370 ;Compare higher bytes
+033D B004           01371                 MOVLW   _LCD_TimeoutH
+033E 0423           01372                 SUBWF   LCD_TimerH,w            ;W:=LCDTimerH-nn
+033F 9004           01373                 BTFSS   ALUSTA,C
+0340 C348           01374                 GOTO    LCD_TE_Exit                     ;C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+0341 9204           01375                 BTFSS   ALUSTA,Z
+0342 C347           01376                 GOTO    LCD_Timeout                     ;ElapsedTimeH>SpecifiedTimeH
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE 27
+VOTING SYSTEM by Evgeny Derbenyov
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0343                01377 LCD_CompareL:
+                    01378 ;Compare lower bytes
+0343 B000           01379                 MOVLW   _LCD_TimeoutL
+0344 0422           01380                 SUBWF   LCD_TimerL,w            ;W:=LCD_TimerL-nn
+0345 9004           01381                 BTFSS   ALUSTA,C                ;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+0346 C348           01382                 GOTO    LCD_TE_Exit
+                    01383 ;If ElapsedTime>Timeout Value then we're here
+0347                01384 LCD_Timeout:
+0347 B600           01385                 RETLW   0                       ; Timeout has been reached
+0348                01386 LCD_TE_Exit:
+0348 B601           01387                 RETLW   1                       ; Timeout hasn't been reached
+0349 0002           01388                 RETURN
+                    01389 
+                    01390 ;#############################################################################
+                    01391                 END
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE 28
+VOTING SYSTEM by Evgeny Derbenyov
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+ALUSTA                            00000004
+AsyncSend                         000000DF
+BSR                               0000000F
+Begin                             0000003F
+BeginBufAddr                      00000030
+BitError                          0000011E
+Bit_Table1                        00000116
+Branch                            00000075
+BranchError                       00000090
+Branch_Table1                     00000083
+C                                 00000000
+CDT1                              00000192
+CDT_NextPort                      00000186
+Channel                           00000020
+Chk2                              000001CA
+Chk3                              000001CE
+ClearDialTone                     0000017D
+ClearElapsedTime                  00000291
+CompareL                          000002A7
+Confirmation                      00000213
+Confirmation1                     00000218
+Confirmation2                     0000021D
+Counter                           00000028
+DDRB                              00000011
+DDRC                              00000010
+DDRD                              00000012
+DDRE                              00000014
+Delay                             0000032E
+Digit                             00000032
+DigitOutOfRange                   0000020D
+DoneCopyNext                      0000006B
+DownClk                           00000325
+DownDat                           00000321
+ElapsedTimeG                      00000035
+ElapsedTimeH                      00000034
+ElapsedTimeL                      00000033
+EndBufAddr                        0000003F
+FSR0                              00000001
+FSR1                              00000009
+FillNext                          0000009D
+FinalCheck                        000001DC
+Flag                              0000003C
+FromAddr                          00000029
+GDT_NextPort                      0000013A
+GInit1                            000000A6
+GL1                               000001E4
+GL2                               000001F8
+GL3                               000001FE
+GLR                               000001FE
+GLS_Fin                           000000ED
+GUL                               000001B4
+GUL0                              000001B1
+GetBitMask                        00000109
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE 29
+VOTING SYSTEM by Evgeny Derbenyov
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+GetLineStatus                     000000E2
+GetLineStatusRet                  000000F3
+GlobalInit                        00000094
+GotLowerLevel                     000001B5
+GotUpperLevel                     00000193
+GotUpperLevel1                    000001A3
+HBContinue                        000002BC
+IE0                               0000029A
+IE00                              00000336
+INDF0                             00000000
+INDF1                             00000008
+IncElapsedTime                    00000295
+IncLCD_Timeout                    00000331
+Init                              000000AF
+InitAsync                         000000D6
+InitNumber                        000000B9
+InitNumber1                       000000BC
+LCD1                              000002E3
+LCD_Clk                           00000001
+LCD_CompareL                      00000343
+LCD_Dat                           00000000
+LCD_DataBuf                       000000E0
+LCD_DigitsCounter                 00000025
+LCD_DisplayBuff                   000002AE
+LCD_DisplayBuffInit               000002D0
+LCD_DisplayDigit                  000002D7
+LCD_Dly                           0000032B
+LCD_Flag                          00000026
+LCD_NextDigit                     000002C5
+LCD_OutDigit                      000002FE
+LCD_Process                       000002C2
+LCD_SyncDelay                     00000329
+LCD_TE_Exit                       00000348
+LCD_Table1                        000002EB
+LCD_Timeout                       00000347
+LCD_TimeoutCheck                  00000337
+LCD_TimerG                        00000024
+LCD_TimerH                        00000023
+LCD_TimerL                        00000022
+LCD_tmp                           00000021
+LCDerror                          000002E1
+LCDok1                            000002DC
+LS0                               00000000
+LS1                               00000001
+LS10                              00000006
+LS11                              00000007
+LS2                               00000002
+LS3                               00000003
+LS4                               00000004
+LS5                               00000005
+LS6                               00000006
+LS7                               00000007
+LS8                               00000004
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE 30
+VOTING SYSTEM by Evgeny Derbenyov
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+LS9                               00000005
+Lockup                            00000221
+MainLoop                          00000040
+Mask                              0000002B
+MemCopyDone                       00000060
+MemCopyToDo                       0000004C
+NextPort                          000000F4
+NextState2                        0000026C
+NextState3                        00000277
+NextState4                        00000282
+NextState5                        0000028D
+NumOutOfRange                     000001F5
+Number                            0000003D
+NumberIsDialed                    0000023A
+NumberIsOk                        000001E1
+NumberOfDigitsEntered             00000031
+NumberOutOfRange                  00000228
+Offset                            00000027
+PCL                               00000002
+PCLATH                            00000003
+PRODH                             00000019
+PRODL                             00000018
+PinInt                            00000021
+Port_B                            00000012
+Port_C                            00000011
+Port_D                            00000013
+Port_E                            00000015
+RCSTA                             00000013
+RS232                             00000245
+RS232BufOverflow                  0000025F
+RS232RET                          00000252
+RS232Send                         00000253
+ReceiverIsUp                      000000F2
+ReriphInt                         00000021
+ResetHeartBeat                    000002BA
+Result                            0000002C
+Ret_LCD_Disp                      000002CF
+RiseClk                           0000031D
+RiseDat                           00000319
+SDTNR                             0000020C
+SDTPR                             00000290
+SPBRG                             00000017
+START                             00000028
+SelectPortError                   00000107
+SendDataToPC                      00000262
+SendDataToPCInit                  00000260
+SetDigitTimeout                   000000C8
+SetNumberTimeout                  000000CF
+SetReadyTimeout                   000000C1
+SetToneBitB                       00000136
+SetToneBitD                       00000153
+SkipTone1                         00000159
+State                             00000030
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE 31
+VOTING SYSTEM by Evgeny Derbenyov
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+StoreDigitToNumber                000001FF
+TE_Exit                           000002AC
+TG                                0000001E
+TG1                               0000015C
+TH                                0000001D
+TL                                0000001C
+TXREG                             00000016
+TXSTA                             00000015
+TX_DataBuf                        000000F0
+TX_DataBufLength                  0000000F
+TX_DataCount                      000000FF
+TXstate                           00000032
+Timeout                           000002AB
+TimeoutCheck                      0000029B
+TimeoutG                          00000038
+TimeoutH                          00000037
+TimeoutL                          00000036
+Tmr0Int                           00000021
+ToAddr                            0000002A
+ToDoCopyNext                      00000057
+TockiInt                          00000021
+Tone10                            00000002
+Tone11                            00000003
+Tone8                             00000000
+Tone9                             00000001
+ToneCountCN                       0000003A
+ToneGen                           0000011F
+TonePulseTime                     00000039
+TooManyDigitsError                0000022E
+WREG                              0000000A
+WaitForEnableButton               00000222
+WaitingForPulse                   00000172
+WaitingForPulse1                  0000017C
+WaitingForReceiverUp              0000015D
+WaitingForReceiverUp1             0000016F
+WaitingForReceiverUp2             0000016E
+Z                                 00000002
+_Bank0                            00000000
+_Bank1                            00000001
+_Baud                             00000020
+_CheckDigitTimeout                00000001
+_ConfirmToneCountCN               00000000
+_Confirmation                     00000009
+_DialToneCountCN                  00000003
+_DigitOutOfRange                  00000005
+_DigitTimeoutG                    00000000
+_DigitTimeoutH                    00000002
+_DigitTimeoutL                    0000006B
+_FirstDigitIsOne                  00000002
+_GotLowerLevel                    00000004
+_GotUpperLevel                    00000003
+_Init                             00000000
+_Init_B                           00000000
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE 32
+VOTING SYSTEM by Evgeny Derbenyov
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+_Init_C                           000000FF
+_Init_D                           000000F0
+_Init_E                           00000000
+_LCD_HeartBeat                    00000000
+_LCD_TimeoutG                     00000000
+_LCD_TimeoutH                     00000004
+_LCD_TimeoutL                     00000000
+_LCD_dly                          0000001E
+_LCDisBeingUpdated                00000001
+_Lockup                           0000000C
+_MaxNumberOfDigits                00000002
+_MinusSign                        00000011
+_NumberIsDialed                   00000007
+_NumberOfChannels                 0000000C
+_NumberOutOfRange                 0000000B
+_NumberTimeoutG                   00000000
+_NumberTimeoutH                   00000006
+_NumberTimeoutL                   00000030
+_RCSTA_INIT                       00000090
+_ReadyTimeoutG                    00000000
+_ReadyTimeoutH                    00000005
+_ReadyTimeoutL                    000000A0
+_SendDataToPC                     00000008
+_SpaceSign                        00000010
+_TRMT                             00000001
+_TXSTA_INIT                       000000B0
+_TonePresent                      00000000
+_TooManyDigitsError               00000006
+_WaitForEnableButton              0000000A
+_WaitingForPulse                  00000002
+_WaitingForReceiverUp             00000001
+_WorkRAM_BeginAddr                00000020
+__17C44                           00000001
+chk1                              000001C4
+f                                 00000001
+temp                              0000002D
+w                                 00000000
+
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+0000 : X-------X------- X-------X------- XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0040 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0080 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+00C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0100 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+MPASM 02.15 Released                V.ASM   4-1-1998  11:25:23         PAGE 33
+VOTING SYSTEM by Evgeny Derbenyov
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+
+0140 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0180 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+01C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0200 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0240 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0280 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+02C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0300 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0340 : XXXXXXXXXX------ ---------------- ---------------- ----------------
+
+All other memory blocks unused.
+
+Program Memory Words Used:   814
+
+
+Errors   :     0
+Warnings :     0 reported,     0 suppressed
+Messages :     0 reported,     0 suppressed
+
+

@@ -1,0 +1,1794 @@
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE  1
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00001 ; Date: 
+                      00002 ;------- Project 'FAN speed controller' -------
+                      00003 ; Status: initial
+                      00004 
+                      00005 #define CLOCK   D'4000000'
+                      00006 #define PIC12F675       1
+                      00007 #define DEBUG   0
+                      00008 
+                      00009 
+                      00010                         TITLE   "PROJECT"
+                      00011                         LIST P=12F675
+                      00012 #include <p12f675.inc>        ; processor specific variable definitions
+                      00001         LIST
+                      00002 ; P12F675.INC  Standard Header File, Version 1.04    Microchip Technology, Inc.
+                      00284         LIST
+2007   3F4C           00013         __CONFIG  _CP_ON & _WDT_ON & _BODEN_ON & _PWRTE_ON & _INTRC_OSC_NOCLKOUT & _MCLRE_OFF
+                      00014 
+                      00015 #include                "ram.asm"
+                      00001 #if PIC12F675
+                      00002 ; PIC 12F675
+                      00003 ; 20..5F - register file
+  00000020            00004 BASERAM         EQU     0x20
+                      00005 
+  00000020            00006 RAM_GPIO        EQU     BASERAM+0x00
+  00000021            00007 PWM_Counter     EQU     BASERAM+0x01
+  00000022            00008 PWM_Value       EQU     BASERAM+0x02
+  00000023            00009 ADC_ResultH     EQU     BASERAM+0x03
+  00000024            00010 ADC_ResultL     EQU     BASERAM+0x04
+  00000025            00011 PWM_Period      EQU     BASERAM+0x05
+                      00012 
+  00000026            00013 DelayVal01      EQU     BASERAM+0x06
+  00000027            00014 DelayVal02      EQU     BASERAM+0x07
+                      00015 
+  00000028            00016 ADC_SamplesCounter      EQU     BASERAM+0x08
+  00000029            00017 ADC_SumL        EQU     BASERAM+0x09
+  0000002A            00018 ADC_SumH        EQU     BASERAM+0x0A
+  0000002B            00019 ADC_SumG        EQU     BASERAM+0x0B
+                      00020 
+  0000002C            00021 Flag            EQU     BASERAM+0x0C
+  00000000            00022 _ADC_Overflow   EQU     0x0
+  00000001            00023 _ADC_Start      EQU     0x1
+  00000002            00024 _ADC_Done       EQU     0x2
+  00000003            00025 _ADC_Init       EQU     0x3
+                      00026 
+  0000002D            00027 ADC_DataL       EQU     BASERAM+0x0D
+  0000002E            00028 ADC_DataH       EQU     BASERAM+0x0E
+                      00029 
+  0000002F            00030 ADC_CounterL    EQU     BASERAM+0x0F
+  00000030            00031 ADC_CounterH    EQU     BASERAM+0x10
+                      00032 
+  00000031            00033 temp            EQU     BASERAM+0x11
+                      00034 #endif
+                      00016 #include                "pins.asm"
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE  2
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00001 ;------------------------- Pins descriptions ------------------------
+                      00002 
+                      00003 ; GPIO
+  00000000            00004 _T_ADC          EQU     0x0
+  00000001            00005 _V_REF          EQU     0x1
+  00000002            00006 _FAN_VoltageADC EQU     0x2
+  00000003            00007 _GP3            EQU     0x3     ; input only /NotMCLR - not used here
+  00000004            00008 _OverheatOut    EQU     0x4     ; OSC2/CLKOUT
+  00000005            00009 _PWM_Out        EQU     0x5     ; OSC1/CLKIN
+                      00010 
+  00000007            00011 _Init_GPIO      EQU     (1<<_T_ADC)|(1<<_V_REF)|(1<<_FAN_VoltageADC)    ; for input
+                      00017 #include                 "const.asm"
+                      00001 ;--------------------------------------------------------------------
+  00000001            00002 _ADC_TimeoutError       EQU     0x01
+                      00018 
+0000                  00019                         ORG     0000h
+                      00020 
+0000   2805           00021                         GOTO    Start           ; 0000
+0001   0000           00022                         NOP                     ; 0001
+0002   0000           00023                         NOP                     ; 0002
+0003   0000           00024                         NOP                     ; 0003
+0004   2877           00025                         GOTO    IntHandle       ; 0004
+                      00026 
+                      00027 ;--------------------------------------------------------------------
+0005                  00028 Start:
+0005   2113           00029                         CALL    PowerOnInit
+                      00030 #if 0
+                      00031 ; DEBUG
+                      00032 ; in: ADC_ResultH, ADC_ResultL
+                      00033 _Value  EQU     D'381'
+                      00034         MOVLW   HIGH    _Value
+                      00035         MOVWF   ADC_ResultH
+                      00036         MOVLW   LOW     _Value
+                      00037         MOVWF   ADC_ResultL
+                      00038         CALL    GetBCD_Temperature
+                      00039         GOTO    $
+                      00040 #endif
+                      00041 ;--------------------------------------------------------------------
+0006   2040           00042                         CALL    SetOverheatLED
+                      00043 ; Start FAN at full speed for 3 seconds
+0007   2048           00044                         CALL    SetPWM_Output
+0008   20DC           00045                         CALL    Delay1s
+0009   2044           00046                         CALL    ClearOverheatLED
+000A   20DC           00047                         CALL    Delay1s
+000B   20DC           00048                         CALL    Delay1s
+                      00049 
+000C   204C           00050                         CALL    SW_PWM_Init
+000D   206C           00051                         CALL    ADC_Init
+000E   20CA           00052                         CALL    GetADC_A0_Init
+                      00053 ;--------------------------------------------------------------------
+000F                  00054 MainCycle:
+000F   0064           00055                         CLRWDT
+0010   2055           00056                         CALL    DoPWM
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE  3
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00057 ;                       GOTO    MainCycle
+                      00058 
+0011   2079           00059                         CALL    GetADC_A0
+0012   1D2C           00060                         BTFSS   Flag,_ADC_Done
+0013   283F           00061                         GOTO    MainCycle01             ; not done
+                      00062 ; check overflow condition
+0014   1C2C           00063                         BTFSS   Flag,_ADC_Overflow
+0015   281A           00064                         GOTO    MainCycle02n
+                      00065 ; overflow
+0016   2048           00066                         CALL    SetPWM_Output
+0017   2040           00067                         CALL    SetOverheatLED
+0018   20CA           00068                         CALL    GetADC_A0_Init
+0019   283F           00069                         GOTO    MainCycle01
+001A                  00070 MainCycle02n:
+                      00071 ; got ADC result here
+                      00072 ;       CALL    SetOverheatLED
+001A   2121           00073                         CALL    GetBCD_Temperature
+001B   00B1           00074                         MOVWF   temp
+                      00075 ;       CALL    ClearOverheatLED
+                      00076 ;       MOVLW   D'20'+d'55'
+001C   00B1           00077                         MOVWF   temp
+001D   3055           00078                         MOVLW   D'30'+D'55'
+001E   0231           00079                         SUBWF   temp,w
+001F   1C03           00080                         BTFSS   STATUS,C
+0020   282F           00081                         GOTO    MainCycle02a
+0021   3069           00082                         MOVLW   D'50'+D'55'
+0022   0231           00083                         SUBWF   temp,w
+0023   1C03           00084                         BTFSS   STATUS,C
+0024   2832           00085                         GOTO    MainCycle02b
+0025   3073           00086                         MOVLW   D'60'+D'55'
+0026   0231           00087                         SUBWF   temp,w
+0027   1C03           00088                         BTFSS   STATUS,C
+0028   2835           00089                         GOTO    MainCycle02c
+0029   3091           00090                         MOVLW   D'90'+D'55'
+002A   0231           00091                         SUBWF   temp,w
+002B   1C03           00092                         BTFSS   STATUS,C
+002C   2838           00093                         GOTO    MainCycle02d
+                      00094 ; 
+002D   2838           00095                         GOTO    MainCycle02d
+002E                  00096 MainCycle02:
+002E   283F           00097                         GOTO    MainCycle01
+002F                  00098 MainCycle02a:
+002F   300D           00099                         MOVLW   D'13'
+0030   00A2           00100                         MOVWF   PWM_Value
+0031   283D           00101                         GOTO    MainCycle01c
+0032                  00102 MainCycle02b:
+0032   3014           00103                         MOVLW   D'20'
+0033   00A2           00104                         MOVWF   PWM_Value
+0034   283D           00105                         GOTO    MainCycle01c
+0035                  00106 MainCycle02c:
+0035   301E           00107                         MOVLW   D'30'
+0036   00A2           00108                         MOVWF   PWM_Value
+0037   283D           00109                         GOTO    MainCycle01c
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE  4
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0038                  00110 MainCycle02d:
+0038   305A           00111                         MOVLW   D'90'
+0039   00A2           00112                         MOVWF   PWM_Value
+003A   2040           00113                         CALL    SetOverheatLED
+003B   20CA           00114                         CALL    GetADC_A0_Init
+003C   283F           00115                         GOTO    MainCycle01
+003D                  00116 MainCycle01c:
+003D   2044           00117                         CALL    ClearOverheatLED
+003E   20CA           00118                         CALL    GetADC_A0_Init
+003F                  00119 MainCycle01:
+003F   280F           00120                         GOTO    MainCycle
+                      00121 
+                      00122 ;--------------------------------------------------------------------
+0040                  00123 SetOverheatLED:
+0040   1620           00124                         BSF     RAM_GPIO,_OverheatOut
+0041   0820           00125                         MOVF    RAM_GPIO,w
+0042   0085           00126                         MOVWF   GPIO
+0043   0008           00127                         RETURN
+                      00128 ;--------------------------------------------------------------------
+0044                  00129 ClearOverheatLED:
+0044   1220           00130                         BCF     RAM_GPIO,_OverheatOut
+0045   0820           00131                         MOVF    RAM_GPIO,w
+0046   0085           00132                         MOVWF   GPIO
+0047   0008           00133                         RETURN
+                      00134 
+                      00135 ;--------------------------------------------------------------------
+0048                  00136 SetPWM_Output:
+0048   16A0           00137                         BSF     RAM_GPIO,_PWM_Out
+0049   0820           00138                         MOVF    RAM_GPIO,w
+004A   0085           00139                         MOVWF   GPIO
+004B   0008           00140                         RETURN
+                      00141 ;--------------------------------------------------------------------
+004C                  00142 SW_PWM_Init:
+                      00143 ; clear PWM output
+004C   12A0           00144                         BCF     RAM_GPIO,_PWM_Out
+004D   0820           00145                         MOVF    RAM_GPIO,w
+004E   0085           00146                         MOVWF   GPIO
+                      00147 ; initialize PWM variables
+004F   3064           00148                         MOVLW   D'100'
+0050   00A5           00149                         MOVWF   PWM_Period
+0051   300F           00150                         MOVLW   D'15'
+0052   00A2           00151                         MOVWF   PWM_Value
+0053   01A1           00152                         CLRF    PWM_Counter
+0054   0008           00153                         RETURN
+                      00154 ;--------------------------------------------------------------------
+0055                  00155 DoPWM:
+                      00156 ; range check
+                      00157 ; if PWM_Value>PWM_Period then PWM_Value=PWM_Period
+0055   0822           00158                         MOVF    PWM_Value,w
+0056   0225           00159                         SUBWF   PWM_Period,w
+0057   1803           00160                         BTFSC   STATUS,C
+0058   285B           00161                         GOTO    DoPWM_01
+                      00162 ; 
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE  5
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0059   0825           00163                         MOVF    PWM_Period,w
+005A   00A2           00164                         MOVWF   PWM_Value
+005B                  00165 DoPWM_01:
+005B   0822           00166                         MOVF    PWM_Value,w
+005C   0221           00167                         SUBWF   PWM_Counter,w
+                      00168 ;                       BTFSS   STATUS,C
+                      00169 ;                       GOTO    DoPWM_02
+                      00170 ; clear PWM output
+005D   12A0           00171                         BCF     RAM_GPIO,_PWM_Out
+005E   1C03           00172                         BTFSS   STATUS,C
+005F   16A0           00173                         BSF     RAM_GPIO,_PWM_Out
+0060   0820           00174                         MOVF    RAM_GPIO,w
+0061   0085           00175                         MOVWF   GPIO
+                      00176 ;DoPWM_02:
+                      00177 ; inc PWM counter
+0062   0AA1           00178                         INCF    PWM_Counter,f
+                      00179 ; check for last value
+0063   0825           00180                         MOVF    PWM_Period,w
+0064   0221           00181                         SUBWF   PWM_Counter,w
+0065   1C03           00182                         BTFSS   STATUS,C
+0066   286B           00183                         GOTO    DoPWM_03
+                      00184 ; finished
+                      00185 ; clear PWM output
+0067   12A0           00186                         BCF     RAM_GPIO,_PWM_Out
+0068   0820           00187                         MOVF    RAM_GPIO,w
+0069   0085           00188                         MOVWF   GPIO
+                      00189 ; clear counter
+006A   01A1           00190                         CLRF    PWM_Counter
+006B                  00191 DoPWM_03:
+006B   0008           00192                         RETURN
+                      00193 
+                      00194 ;--------------------------------------------------------------------
+006C                  00195 ADC_Init:
+                      00196 ; right-justified result, Vref
+006C   30C0           00197                         MOVLW   (1<<ADFM)|(1<<VCFG)
+006D   009F           00198                         MOVWF   ADCON0
+                      00199 ; enable ADC
+006E   141F           00200                         BSF     ADCON0,ADON
+                      00201 
+006F   1683           00202                         BSF     STATUS,RP0      ; set page 1
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0070   019F           00203                         CLRF    ANSEL
+                      00204 ; set ADC frequency
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0071   161F           00205                         BSF     ANSEL,ADCS0
+                      00206 
+                      00207 ; enable analog pins
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0072   141F           00208                         BSF     ANSEL,ANS0      ; T_ADC
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0073   149F           00209                         BSF     ANSEL,ANS1      ; Vref
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0074   151F           00210                         BSF     ANSEL,ANS2      ; FAN_VoltageADC
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE  6
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0075   1283           00211                         BCF     STATUS,RP0      ; set page 0
+                      00212 
+                      00213 
+0076   0008           00214                         RETURN
+                      00215 ;--------------------------------------------------------------------
+0077                  00216 IntHandle:
+0077   018B           00217                         CLRF    INTCON
+0078   0009           00218                         RETFIE
+                      00219 
+                      00220 ;--------------------------------------------------------------------
+  0000FFFF            00221 _ADC_Timeout            EQU     0xFFFF
+  000003FF            00222 _ADC_MaxValue           EQU     0x03FF
+                      00223 ; out: ADC_ResultH, ADC_ResultL
+                      00224 ; in/out: Flag,_ADC_Start
+                      00225 ; out: Flag,_ADC_Done
+                      00226 ; out: Flag,_ADC_Overflow
+0079                  00227 GetADC_A0:
+0079   102C           00228                         BCF     Flag,_ADC_Overflow
+                      00229 
+007A   1CAC           00230                         BTFSS   Flag,_ADC_Start
+007B   2898           00231                         GOTO    GetADC_A0_Inactive
+                      00232 ; ADC is active
+007C   192C           00233                         BTFSC   Flag,_ADC_Done
+007D   28C7           00234                         GOTO    GetADC_A0_Ret           ; already finished
+                      00235 
+007E   19AC           00236                         BTFSC   Flag,_ADC_Init
+007F   288D           00237                         GOTO    GetADC_A0_01
+                      00238 ; init
+0080   15AC           00239                         BSF     Flag,_ADC_Init
+0081   01AB           00240                         CLRF    ADC_SumG
+0082   01AA           00241                         CLRF    ADC_SumH
+0083   01A9           00242                         CLRF    ADC_SumL
+                      00243 
+0084   3000           00244                         MOVLW   0x00    ;D'1' or D'16' or D'256'(0x00)
+0085   00A8           00245                         MOVWF   ADC_SamplesCounter
+0086   130C           00246                         BCF     PIR1,ADIF
+0087   1683           00247                 BSF     STATUS,RP0
+0088   130C           00248                 BCF     PIE1 & 0x7F,ADIE
+0089   1283           00249                 BCF     STATUS,RP0
+008A   112C           00250                         BCF     Flag,_ADC_Done
+008B   149F           00251                         BSF     ADCON0,GO
+008C   28C7           00252                         GOTO    GetADC_A0_Ret
+008D                  00253 GetADC_A0_01:
+008D   1C9F           00254                         BTFSS   ADCON0,NOT_DONE
+008E   28A2           00255                         GOTO    GetADC_A0_02
+                      00256 
+008F   03AF           00257                         DECF    ADC_CounterL,f
+0090   0A2F           00258                         INCF    ADC_CounterL,w
+0091   1903           00259                         BTFSC   STATUS,Z
+0092   03AF           00260                         DECF    ADC_CounterL,f
+0093   082F           00261                         MOVF    ADC_CounterL,w
+0094   0430           00262                         IORWF   ADC_CounterH,w
+0095   1903           00263                         BTFSC   STATUS,Z
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE  7
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0096   28C8           00264                         GOTO    ADC_TimeoutError
+0097   28C7           00265                         GOTO    GetADC_A0_Ret
+0098                  00266 GetADC_A0_Inactive:
+0098   14AC           00267                         BSF     Flag,_ADC_Start
+0099   11AC           00268                         BCF     Flag,_ADC_Init
+009A   112C           00269                         BCF     Flag,_ADC_Done
+009B   30FF           00270                         MOVLW   HIGH    _ADC_Timeout
+009C   00B0           00271                         MOVWF   ADC_CounterH
+009D   30FF           00272                         MOVLW   LOW     _ADC_Timeout
+009E   00AF           00273                         MOVWF   ADC_CounterL
+009F   01A3           00274                         CLRF    ADC_ResultH
+00A0   01A4           00275                         CLRF    ADC_ResultL
+00A1   28C7           00276                         GOTO    GetADC_A0_Ret
+00A2                  00277 GetADC_A0_02:
+                      00278 ; get result
+                      00279 ;;              BCF     INTCON,GIE
+00A2   081E           00280                         MOVF    ADRESH,w
+00A3   00AE           00281                         MOVWF   ADC_DataH
+00A4   1683           00282                         BSF     STATUS,RP0
+00A5   081E           00283                         MOVF    ADRESL & 0x7F,w
+00A6   1283           00284                         BCF     STATUS,RP0
+00A7   00AD           00285                         MOVWF   ADC_DataL
+                      00286 ;;              BSF     INTCON,GIE
+                      00287 #if 1
+                      00288 ; add to sum
+00A8   082D           00289                         MOVF    ADC_DataL,w
+00A9   07A9           00290                         ADDWF   ADC_SumL,f
+                      00291 
+00AA   082E           00292                         MOVF    ADC_DataH,w
+00AB   1803           00293                         BTFSC   STATUS,C
+00AC   0F2E           00294                         INCFSZ  ADC_DataH,w
+00AD   07AA           00295                         ADDWF   ADC_SumH,f
+                      00296 
+00AE   3001           00297                         MOVLW   0x01
+00AF   1803           00298                         BTFSC   STATUS,C
+00B0   07AB           00299                         ADDWF   ADC_SumG,f
+                      00300 
+00B1   03A8           00301                         DECF    ADC_SamplesCounter,f
+00B2   1903           00302                         BTFSC   STATUS,Z
+00B3   28B6           00303                         GOTO    GetADC_A0_Fin
+                      00304 
+00B4   149F           00305                         BSF     ADCON0,GO
+                      00306 #endif
+00B5   28C7           00307                         GOTO    GetADC_A0_Ret
+00B6                  00308 GetADC_A0_Fin:
+00B6   152C           00309                         BSF     Flag,_ADC_Done
+                      00310 ; got Result
+                      00311 #if 0
+                      00312 ; (div 1)
+                      00313                         MOVF    ADC_SumL,w
+                      00314                         MOVWF   ADC_ResultL
+                      00315                         MOVF    ADC_SumH,w
+                      00316                         MOVWF   ADC_ResultH
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE  8
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00317 #endif
+                      00318 #if 0
+                      00319 ; (div 16)
+                      00320                         CLRF    ADC_ResultL
+                      00321                         CLRF    ADC_ResultH
+                      00322                         SWAPF   ADC_SumL,w
+                      00323                         ANDLW   0x0F
+                      00324                         IORWF   ADC_ResultL,f
+                      00325                         SWAPF   ADC_SumH,w
+                      00326                         ANDLW   0xF0
+                      00327                         IORWF   ADC_ResultL,f
+                      00328                         SWAPF   ADC_SumH,w
+                      00329                         ANDLW   0x0F
+                      00330                         IORWF   ADC_ResultH,f
+                      00331                         SWAPF   ADC_SumG,w
+                      00332                         ANDLW   0xF0
+                      00333                         IORWF   ADC_ResultH,f
+                      00334 #endif
+                      00335 #if 1
+                      00336 ; (div 256)
+00B7   082A           00337                         MOVF    ADC_SumH,w
+00B8   00A4           00338                         MOVWF   ADC_ResultL
+00B9   082B           00339                         MOVF    ADC_SumG,w
+00BA   00A3           00340                         MOVWF   ADC_ResultH
+                      00341 #endif
+                      00342 ; check result
+                      00343 ; Compare higher bytes
+00BB   3003           00344                         MOVLW   HIGH    _ADC_MaxValue
+00BC   0223           00345                         SUBWF   ADC_ResultH,w
+00BD   1D03           00346                         BTFSS   STATUS,Z
+00BE   28C1           00347                         GOTO    GetADC_A0_NZ
+                      00348 ; Compare lower bytes
+00BF   30FF           00349                         MOVLW   LOW     _ADC_MaxValue
+00C0   0224           00350                         SUBWF   ADC_ResultL,w
+00C1                  00351 GetADC_A0_NZ:
+00C1   1C03           00352                         BTFSS   STATUS,C
+00C2   28C5           00353                         GOTO    GetADC_A0_Exit                  ; Result<max
+                      00354 ; ADC overflow (max value)
+00C3   142C           00355                         BSF     Flag,_ADC_Overflow
+00C4   28C7           00356                         GOTO    GetADC_A0_Ret
+                      00357 ; ADC result is less than maximum
+00C5                  00358 GetADC_A0_Exit:
+00C5   102C           00359                         BCF     Flag,_ADC_Overflow
+00C6   28C7           00360                         GOTO    GetADC_A0_Ret
+00C7                  00361 GetADC_A0_Ret:
+00C7   0008           00362                         RETURN
+00C8                  00363 ADC_TimeoutError:
+00C8   3001           00364                         MOVLW   _ADC_TimeoutError
+00C9   2909           00365                         GOTO    CriticalError
+                      00366 
+                      00367 ;--------------------------------------------------------------------
+00CA                  00368 GetADC_A0_Init:
+                      00369 ; right-justified result, Vref
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE  9
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00CA   30C0           00370                         MOVLW   (1<<ADFM)|(1<<VCFG)
+00CB   009F           00371                         MOVWF   ADCON0
+                      00372 ; enable ADC
+00CC   141F           00373                         BSF     ADCON0,ADON
+                      00374 
+00CD   1683           00375                         BSF     STATUS,RP0      ; set page 1
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+00CE   019F           00376                         CLRF    ANSEL
+                      00377 ; set ADC frequency
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+00CF   161F           00378                         BSF     ANSEL,ADCS0
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+00D0   141F           00379                         BSF     ANSEL,ANS0      ; T_ADC
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+00D1   149F           00380                         BSF     ANSEL,ANS1      ; Vref
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+00D2   151F           00381                         BSF     ANSEL,ANS2      ; FAN_VoltageADC
+00D3   1283           00382                         BCF     STATUS,RP0      ; set page 0
+                      00383 ; select RA0/AN0 input
+                      00384 #if CLOCK>D'4000000'
+                      00385         ERROR   "Clock Frequency is too high for ADC"
+                      00386 #endif
+00D4   10AC           00387                         BCF     Flag,_ADC_Start
+00D5   11AC           00388                         BCF     Flag,_ADC_Init
+00D6   112C           00389                         BCF     Flag,_ADC_Done
+00D7   30FF           00390                         MOVLW   HIGH    _ADC_Timeout
+00D8   00B0           00391                         MOVWF   ADC_CounterH
+00D9   30FF           00392                         MOVLW   LOW     _ADC_Timeout
+00DA   00AF           00393                         MOVWF   ADC_CounterL
+00DB   0008           00394                         RETURN
+                      00395 
+                      00396 ;--------------------------------------------------------------------
+                      00397 #include        "delays.asm"
+                      00001 ;--------------------------------------------------------------------
+                      00002 ; Delay Routines
+                      00003 ; Rev: 2005-0225
+                      00004 ; Supported CLOCK values are: D'9216000', D'8000000', D'7372800', D'4000000'
+                      00005 
+                      00006 ; used memory:
+                      00007 #if 0
+                      00008 DelayVal01              EQU     BASERAM+0x00
+                      00009 DelayVal02              EQU     BASERAM+0x00
+                      00010 #endif
+                      00011 
+                      00012 ;--------------------------------------------------------------------
+00DC                  00013 Delay1s:
+00DC   20E7           00014                         CALL    Delay100ms
+00DD   20E7           00015                         CALL    Delay100ms
+00DE   20E7           00016                         CALL    Delay100ms
+00DF   20E7           00017                         CALL    Delay100ms
+00E0   20E7           00018                         CALL    Delay100ms
+00E1   20E7           00019                         CALL    Delay100ms
+00E2   20E7           00020                         CALL    Delay100ms
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE 10
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00E3   20E7           00021                         CALL    Delay100ms
+00E4   20E7           00022                         CALL    Delay100ms
+00E5   20E7           00023                         CALL    Delay100ms
+00E6   0008           00024                         RETURN
+                      00025 
+                      00026 ;--------------------------------------------------------------------
+00E7                  00027 Delay100ms:
+00E7   20F2           00028                         CALL    Delay10ms
+00E8   20F2           00029                         CALL    Delay10ms
+00E9   20F2           00030                         CALL    Delay10ms
+00EA   20F2           00031                         CALL    Delay10ms
+00EB   20F2           00032                         CALL    Delay10ms
+00EC   20F2           00033                         CALL    Delay10ms
+00ED   20F2           00034                         CALL    Delay10ms
+00EE   20F2           00035                         CALL    Delay10ms
+00EF   20F2           00036                         CALL    Delay10ms
+00F0   20F2           00037                         CALL    Delay10ms
+00F1   0008           00038                         RETURN
+                      00039 
+                      00040 ;--------------------------------------------------------------------
+                      00041 #if CLOCK==D'9216000'
+                      00042 ; 23040 ~=192*120
+                      00043 Delay10ms:
+                      00044                         MOVLW   D'192'
+                      00045                         MOVWF   DelayVal01
+                      00046 Delay10ms01:
+                      00047                         MOVLW   D'11'
+                      00048                         MOVWF   DelayVal02
+                      00049 Delay10ms02:
+                      00050                         GOTO    $+1
+                      00051                         GOTO    $+1
+                      00052                         GOTO    $+1
+                      00053                         CLRWDT
+                      00054                         DECFSZ  DelayVal02,f
+                      00055                         GOTO    Delay10ms02
+                      00056                         NOP
+                      00057                         GOTO    $+1
+                      00058                         GOTO    $+1
+                      00059                         DECFSZ  DelayVal01,f
+                      00060                         GOTO    Delay10ms01
+                      00061 #else
+                      00062 #if CLOCK==D'8000000'
+                      00063 ; 20000 ~=167*120
+                      00064 Delay10ms:
+                      00065                         MOVLW   D'167'
+                      00066                         MOVWF   DelayVal01
+                      00067 Delay10ms01:
+                      00068                         MOVLW   D'11'
+                      00069                         MOVWF   DelayVal02
+                      00070 Delay10ms02:
+                      00071                         GOTO    $+1
+                      00072                         GOTO    $+1
+                      00073                         GOTO    $+1
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE 11
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00074                         CLRWDT
+                      00075                         DECFSZ  DelayVal02,f
+                      00076                         GOTO    Delay10ms02
+                      00077                         NOP
+                      00078                         GOTO    $+1
+                      00079                         GOTO    $+1
+                      00080                         DECFSZ  DelayVal01,f
+                      00081                         GOTO    Delay10ms01
+                      00082 #else
+                      00083 #if CLOCK==D'7372800'
+                      00084 ; 18432 ~=153*120=18360
+                      00085 Delay10ms:
+                      00086                         MOVLW   D'153'
+                      00087                         MOVWF   DelayVal01
+                      00088 Delay10ms01:
+                      00089                         MOVLW   D'11'
+                      00090                         MOVWF   DelayVal02
+                      00091 Delay10ms02:
+                      00092                         GOTO    $+1
+                      00093                         GOTO    $+1
+                      00094                         GOTO    $+1
+                      00095                         CLRWDT
+                      00096                         DECFSZ  DelayVal02,f
+                      00097                         GOTO    Delay10ms02
+                      00098                         NOP
+                      00099                         GOTO    $+1
+                      00100                         GOTO    $+1
+                      00101                         DECFSZ  DelayVal01,f
+                      00102                         GOTO    Delay10ms01
+                      00103 #else
+                      00104 #if CLOCK==D'4000000'
+                      00105 ; 10000 =83*120+36+2+2
+00F2                  00106 Delay10ms:
+00F2   3053           00107                         MOVLW   D'83'
+00F3   00A6           00108                         MOVWF   DelayVal01
+00F4                  00109 Delay10ms01:
+00F4   300B           00110                         MOVLW   D'11'
+00F5   00A7           00111                         MOVWF   DelayVal02
+00F6                  00112 Delay10ms02:
+00F6   28F7           00113                         GOTO    $+1
+00F7   28F8           00114                         GOTO    $+1
+00F8   28F9           00115                         GOTO    $+1
+00F9   0064           00116                         CLRWDT
+00FA   0BA7           00117                         DECFSZ  DelayVal02,f
+00FB   28F6           00118                         GOTO    Delay10ms02
+00FC   0000           00119                         NOP
+00FD   28FE           00120                         GOTO    $+1
+00FE   28FF           00121                         GOTO    $+1
+00FF   0BA6           00122                         DECFSZ  DelayVal01,f
+0100   28F4           00123                         GOTO    Delay10ms01
+                      00124 ; 36
+0101   3008           00125                         MOVLW   D'8'
+0102   00A7           00126                         MOVWF   DelayVal02
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE 12
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0103                  00127 Delay10ms03:
+0103   0064           00128                         CLRWDT
+0104   0BA7           00129                         DECFSZ  DelayVal02,f
+0105   2903           00130                         GOTO    Delay10ms03
+0106   0000           00131                         NOP
+0107   2908           00132                         GOTO    $+1
+                      00133 #else
+                      00134         ERROR "Unsupported clock speed"
+                      00135 #endif
+                      00136 #endif
+                      00137 #endif
+                      00138 #endif
+0108   0008           00139                         RETURN
+                      00398 
+                      00399 ;--------------------------------------------------------------------
+0109                  00400 CriticalError:
+0109                  00401 CriticalErrorLoop:
+0109   0064           00402                         CLRWDT
+010A   1620           00403                         BSF     RAM_GPIO,_OverheatOut
+010B   0820           00404                         MOVF    RAM_GPIO,w
+010C   0085           00405                         MOVWF   GPIO
+010D   20E7           00406                         CALL    Delay100ms
+010E   1220           00407                         BCF     RAM_GPIO,_OverheatOut
+010F   0820           00408                         MOVF    RAM_GPIO,w
+0110   0085           00409                         MOVWF   GPIO
+0111   20E7           00410                         CALL    Delay100ms
+0112   2909           00411                         GOTO    CriticalErrorLoop
+                      00412                         
+                      00413 ;--------------------------------------------------------------------
+0113                  00414 PowerOnInit:
+                      00415 #if PIC12F675
+0113   3000           00416                         MOVLW   0x00
+0114   00A0           00417                         MOVWF   RAM_GPIO
+0115   0085           00418                         MOVWF   GPIO
+                      00419 
+                      00420 ; Set Bank 1 (80h -ffh)
+0116   1683           00421                         BSF     STATUS,RP0
+                      00422 
+0117   3007           00423                         MOVLW   _Init_GPIO
+0118   0085           00424                         MOVWF   GPIO    ;TRISIO         ; Set data direction for GPIO
+0119   1283           00425                         BCF     STATUS,RP0
+                      00426 ; set interrupt values
+011A   138B           00427                         BCF     INTCON,GIE
+011B   0064           00428                         CLRWDT
+011C   1683           00429                         BSF     STATUS,RP0
+011D   309F           00430                         MOVLW   (1<<NOT_GPPU)|(1<<PSA)|(1<<PS2)|(1<<PS1)|(1<<PS0)|(1<<T0SE)
+011E   0081           00431                         MOVWF   OPTION_REG & 0x7F       ; OPTION_REG
+011F   1283           00432                         BCF     STATUS,RP0
+0120   0008           00433                         RETURN
+                      00434 #endif
+                      00435 
+                      00436 ;--------------------------------------------------------------------
+                      00437 ; in: ADC_ResultH, ADC_ResultL
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE 13
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0121                  00438 GetBCD_Temperature:
+                      00439 ; check ADC range validity
+  0000017C            00440 _ADC_TempMin                    EQU     D'381'-1
+0121   3001           00441                                 MOVLW   HIGH    _ADC_TempMin
+0122   0223           00442                                 SUBWF   ADC_ResultH,w
+0123   1D03           00443                                 BTFSS   STATUS,Z
+0124   2927           00444                                 GOTO    BATTERY_CalculateDataC01
+0125   307C           00445                                 MOVLW   LOW     _ADC_TempMin
+0126   0224           00446                                 SUBWF   ADC_ResultL,w
+0127                  00447 BATTERY_CalculateDataC01:
+0127   1C03           00448                                 BTFSS   STATUS,C
+0128   34CD           00449                                 RETLW   d'205'  ; error
+                      00450 ; ADC-=_ADC_TempMin
+0129   3001           00451                                 MOVLW   HIGH    _ADC_TempMin
+012A   02A3           00452                                 SUBWF   ADC_ResultH,f
+012B   307C           00453                                 MOVLW   LOW     _ADC_TempMin
+012C   02A4           00454                                 SUBWF   ADC_ResultL,f
+012D   1C03           00455                                 BTFSS   STATUS,C
+012E   03A3           00456                                 DECF    ADC_ResultH,f
+                      00457 
+                      00458 ; get result from table
+012F   3001           00459                         MOVLW   HIGH    ADC_TempBCD_DataTable
+0130   0723           00460                         ADDWF   ADC_ResultH,w
+0131   008A           00461                         MOVWF   PCLATH
+0132   3039           00462                         MOVLW   LOW     ADC_TempBCD_DataTable
+0133   0724           00463                         ADDWF   ADC_ResultL,w
+0134   00B1           00464                         MOVWF   temp
+0135   1803           00465                         BTFSC   STATUS,C
+0136   0A8A           00466                         INCF    PCLATH,f
+0137   0831           00467                         MOVF    temp,w
+0138   0082           00468                         MOVWF   PCL
+                      00469 
+                      00470 ;--------------------------------------------------------------------
+0139                  00471 ADC_TempBCD_DataTable:
+                      00472 #include        "kty81_220.asm"
+                      00001 ; Battery temperature data table
+                      00002 ; for KTY81-220 temperature sensor
+                      00003 ; modified for PIC16 family
+                      00004 
+                      00005 ; temperature range: -55..+150 Degrees C.
+                      00006 ; corresponding table values: 0..205 (added D'55').
+                      00007 
+                      00008 ; in: ADC valid range: D'381'..D'1023'
+                      00009 ; schema: +5V---KTY-O-R1(980 Ohm)---GND
+                      00010 ; where 'O' is ADC connection
+                      00011 
+                      00012                 RADIX   DEC
+                      00013 
+                      00014 ; first element is for ADC=D'381'-1
+                      00015 
+0139   34FF           00016         RETLW   0xFF            ; keep first element ("out of range" value)
+013A   34CD           00017                 RETLW   205
+013B   34CC           00018                 RETLW   204
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE 14
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+013C   34CB           00019                 RETLW   203
+013D   34C9           00020                 RETLW   201
+013E   34C8           00021                 RETLW   200
+013F   34C7           00022                 RETLW   199
+0140   34C6           00023                 RETLW   198
+0141   34C5           00024                 RETLW   197
+0142   34C4           00025                 RETLW   196
+0143   34C3           00026                 RETLW   195
+0144   34C2           00027                 RETLW   194
+0145   34C1           00028                 RETLW   193
+0146   34C0           00029                 RETLW   192
+0147   34BF           00030                 RETLW   191
+0148   34BF           00031                 RETLW   191
+0149   34BE           00032                 RETLW   190
+014A   34BD           00033                 RETLW   189
+014B   34BC           00034                 RETLW   188
+014C   34BB           00035                 RETLW   187
+014D   34BB           00036                 RETLW   187
+014E   34BA           00037                 RETLW   186
+014F   34B9           00038                 RETLW   185
+0150   34B9           00039                 RETLW   185
+0151   34B8           00040                 RETLW   184
+0152   34B7           00041                 RETLW   183
+0153   34B7           00042                 RETLW   183
+0154   34B6           00043                 RETLW   182
+0155   34B5           00044                 RETLW   181
+0156   34B5           00045                 RETLW   181
+0157   34B4           00046                 RETLW   180
+0158   34B3           00047                 RETLW   179
+0159   34B3           00048                 RETLW   179
+015A   34B2           00049                 RETLW   178
+015B   34B2           00050                 RETLW   178
+015C   34B1           00051                 RETLW   177
+015D   34B0           00052                 RETLW   176
+015E   34B0           00053                 RETLW   176
+015F   34AF           00054                 RETLW   175
+0160   34AF           00055                 RETLW   175
+0161   34AE           00056                 RETLW   174
+0162   34AE           00057                 RETLW   174
+0163   34AD           00058                 RETLW   173
+0164   34AD           00059                 RETLW   173
+0165   34AC           00060                 RETLW   172
+0166   34AB           00061                 RETLW   171
+0167   34AB           00062                 RETLW   171
+0168   34AA           00063                 RETLW   170
+0169   34AA           00064                 RETLW   170
+016A   34A9           00065                 RETLW   169
+016B   34A9           00066                 RETLW   169
+016C   34A8           00067                 RETLW   168
+016D   34A8           00068                 RETLW   168
+016E   34A7           00069                 RETLW   167
+016F   34A7           00070                 RETLW   167
+0170   34A6           00071                 RETLW   166
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE 15
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0171   34A6           00072                 RETLW   166
+0172   34A5           00073                 RETLW   165
+0173   34A5           00074                 RETLW   165
+0174   34A4           00075                 RETLW   164
+0175   34A4           00076                 RETLW   164
+0176   34A3           00077                 RETLW   163
+0177   34A3           00078                 RETLW   163
+0178   34A2           00079                 RETLW   162
+0179   34A2           00080                 RETLW   162
+017A   34A1           00081                 RETLW   161
+017B   34A1           00082                 RETLW   161
+017C   34A0           00083                 RETLW   160
+017D   34A0           00084                 RETLW   160
+017E   34A0           00085                 RETLW   160
+017F   349F           00086                 RETLW   159
+0180   349F           00087                 RETLW   159
+0181   349E           00088                 RETLW   158
+0182   349E           00089                 RETLW   158
+0183   349D           00090                 RETLW   157
+0184   349D           00091                 RETLW   157
+0185   349C           00092                 RETLW   156
+0186   349C           00093                 RETLW   156
+0187   349B           00094                 RETLW   155
+0188   349B           00095                 RETLW   155
+0189   349B           00096                 RETLW   155
+018A   349A           00097                 RETLW   154
+018B   349A           00098                 RETLW   154
+018C   3499           00099                 RETLW   153
+018D   3499           00100                 RETLW   153
+018E   3498           00101                 RETLW   152
+018F   3498           00102                 RETLW   152
+0190   3497           00103                 RETLW   151
+0191   3497           00104                 RETLW   151
+0192   3497           00105                 RETLW   151
+0193   3496           00106                 RETLW   150
+0194   3496           00107                 RETLW   150
+0195   3495           00108                 RETLW   149
+0196   3495           00109                 RETLW   149
+0197   3494           00110                 RETLW   148
+0198   3494           00111                 RETLW   148
+0199   3494           00112                 RETLW   148
+019A   3493           00113                 RETLW   147
+019B   3493           00114                 RETLW   147
+019C   3492           00115                 RETLW   146
+019D   3492           00116                 RETLW   146
+019E   3491           00117                 RETLW   145
+019F   3491           00118                 RETLW   145
+01A0   3491           00119                 RETLW   145
+01A1   3490           00120                 RETLW   144
+01A2   3490           00121                 RETLW   144
+01A3   348F           00122                 RETLW   143
+01A4   348F           00123                 RETLW   143
+01A5   348E           00124                 RETLW   142
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE 16
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01A6   348E           00125                 RETLW   142
+01A7   348E           00126                 RETLW   142
+01A8   348D           00127                 RETLW   141
+01A9   348D           00128                 RETLW   141
+01AA   348C           00129                 RETLW   140
+01AB   348C           00130                 RETLW   140
+01AC   348C           00131                 RETLW   140
+01AD   348B           00132                 RETLW   139
+01AE   348B           00133                 RETLW   139
+01AF   348A           00134                 RETLW   138
+01B0   348A           00135                 RETLW   138
+01B1   348A           00136                 RETLW   138
+01B2   3489           00137                 RETLW   137
+01B3   3489           00138                 RETLW   137
+01B4   3488           00139                 RETLW   136
+01B5   3488           00140                 RETLW   136
+01B6   3488           00141                 RETLW   136
+01B7   3487           00142                 RETLW   135
+01B8   3487           00143                 RETLW   135
+01B9   3486           00144                 RETLW   134
+01BA   3486           00145                 RETLW   134
+01BB   3486           00146                 RETLW   134
+01BC   3485           00147                 RETLW   133
+01BD   3485           00148                 RETLW   133
+01BE   3484           00149                 RETLW   132
+01BF   3484           00150                 RETLW   132
+01C0   3484           00151                 RETLW   132
+01C1   3483           00152                 RETLW   131
+01C2   3483           00153                 RETLW   131
+01C3   3483           00154                 RETLW   131
+01C4   3482           00155                 RETLW   130
+01C5   3482           00156                 RETLW   130
+01C6   3481           00157                 RETLW   129
+01C7   3481           00158                 RETLW   129
+01C8   3481           00159                 RETLW   129
+01C9   3480           00160                 RETLW   128
+01CA   3480           00161                 RETLW   128
+01CB   347F           00162                 RETLW   127
+01CC   347F           00163                 RETLW   127
+01CD   347F           00164                 RETLW   127
+01CE   347E           00165                 RETLW   126
+01CF   347E           00166                 RETLW   126
+01D0   347E           00167                 RETLW   126
+01D1   347D           00168                 RETLW   125     ; ADC=D'532', 70 Degrees C
+01D2   347D           00169                 RETLW   125
+01D3   347D           00170                 RETLW   125
+01D4   347C           00171                 RETLW   124
+01D5   347C           00172                 RETLW   124
+01D6   347B           00173                 RETLW   123
+01D7   347B           00174                 RETLW   123
+01D8   347B           00175                 RETLW   123
+01D9   347A           00176                 RETLW   122
+01DA   347A           00177                 RETLW   122
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE 17
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01DB   347A           00178                 RETLW   122
+01DC   3479           00179                 RETLW   121
+01DD   3479           00180                 RETLW   121
+01DE   3478           00181                 RETLW   120
+01DF   3478           00182                 RETLW   120
+01E0   3478           00183                 RETLW   120
+01E1   3477           00184                 RETLW   119
+01E2   3477           00185                 RETLW   119
+01E3   3477           00186                 RETLW   119
+01E4   3476           00187                 RETLW   118
+01E5   3476           00188                 RETLW   118
+01E6   3476           00189                 RETLW   118
+01E7   3475           00190                 RETLW   117
+01E8   3475           00191                 RETLW   117
+01E9   3475           00192                 RETLW   117
+01EA   3474           00193                 RETLW   116
+01EB   3474           00194                 RETLW   116
+01EC   3474           00195                 RETLW   116
+01ED   3473           00196                 RETLW   115     ; ADC=D'560', 60 Degrees C
+01EE   3473           00197                 RETLW   115
+01EF   3473           00198                 RETLW   115
+01F0   3472           00199                 RETLW   114
+01F1   3472           00200                 RETLW   114
+01F2   3471           00201                 RETLW   113
+01F3   3471           00202                 RETLW   113
+01F4   3471           00203                 RETLW   113
+01F5   3470           00204                 RETLW   112
+01F6   3470           00205                 RETLW   112
+01F7   3470           00206                 RETLW   112
+01F8   346F           00207                 RETLW   111
+01F9   346F           00208                 RETLW   111
+01FA   346F           00209                 RETLW   111
+01FB   346E           00210                 RETLW   110
+01FC   346E           00211                 RETLW   110
+01FD   346E           00212                 RETLW   110
+01FE   346D           00213                 RETLW   109
+01FF   346D           00214                 RETLW   109
+0200   346D           00215                 RETLW   109
+0201   346C           00216                 RETLW   108
+0202   346C           00217                 RETLW   108
+0203   346C           00218                 RETLW   108
+0204   346B           00219                 RETLW   107
+0205   346B           00220                 RETLW   107
+0206   346B           00221                 RETLW   107
+0207   346A           00222                 RETLW   106
+0208   346A           00223                 RETLW   106
+0209   346A           00224                 RETLW   106
+020A   3469           00225                 RETLW   105
+020B   3469           00226                 RETLW   105
+020C   3469           00227                 RETLW   105
+020D   3468           00228                 RETLW   104
+020E   3468           00229                 RETLW   104
+020F   3468           00230                 RETLW   104
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE 18
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0210   3467           00231                 RETLW   103
+0211   3467           00232                 RETLW   103
+0212   3467           00233                 RETLW   103
+0213   3466           00234                 RETLW   102
+0214   3466           00235                 RETLW   102
+0215   3466           00236                 RETLW   102
+0216   3465           00237                 RETLW   101
+0217   3465           00238                 RETLW   101
+0218   3465           00239                 RETLW   101
+0219   3465           00240                 RETLW   101
+021A   3464           00241                 RETLW   100
+021B   3464           00242                 RETLW   100
+021C   3464           00243                 RETLW   100
+021D   3463           00244                 RETLW   99
+021E   3463           00245                 RETLW   99
+021F   3463           00246                 RETLW   99
+0220   3462           00247                 RETLW   98
+0221   3462           00248                 RETLW   98
+0222   3462           00249                 RETLW   98
+0223   3461           00250                 RETLW   97
+0224   3461           00251                 RETLW   97
+0225   3461           00252                 RETLW   97
+0226   3460           00253                 RETLW   96
+0227   3460           00254                 RETLW   96
+0228   3460           00255                 RETLW   96
+0229   3460           00256                 RETLW   96
+022A   345F           00257                 RETLW   95
+022B   345F           00258                 RETLW   95
+022C   345F           00259                 RETLW   95
+022D   345E           00260                 RETLW   94
+022E   345E           00261                 RETLW   94
+022F   345E           00262                 RETLW   94
+0230   345D           00263                 RETLW   93
+0231   345D           00264                 RETLW   93
+0232   345D           00265                 RETLW   93
+0233   345C           00266                 RETLW   92
+0234   345C           00267                 RETLW   92
+0235   345C           00268                 RETLW   92
+0236   345C           00269                 RETLW   92
+0237   345B           00270                 RETLW   91
+0238   345B           00271                 RETLW   91
+0239   345B           00272                 RETLW   91
+023A   345A           00273                 RETLW   90
+023B   345A           00274                 RETLW   90
+023C   345A           00275                 RETLW   90
+023D   3459           00276                 RETLW   89
+023E   3459           00277                 RETLW   89
+023F   3459           00278                 RETLW   89
+0240   3459           00279                 RETLW   89
+0241   3458           00280                 RETLW   88
+0242   3458           00281                 RETLW   88
+0243   3458           00282                 RETLW   88
+0244   3457           00283                 RETLW   87
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE 19
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0245   3457           00284                 RETLW   87
+0246   3457           00285                 RETLW   87
+0247   3457           00286                 RETLW   87
+0248   3456           00287                 RETLW   86
+0249   3456           00288                 RETLW   86
+024A   3456           00289                 RETLW   86
+024B   3455           00290                 RETLW   85
+024C   3455           00291                 RETLW   85
+024D   3455           00292                 RETLW   85
+024E   3455           00293                 RETLW   85
+024F   3454           00294                 RETLW   84
+0250   3454           00295                 RETLW   84
+0251   3454           00296                 RETLW   84
+0252   3453           00297                 RETLW   83
+0253   3453           00298                 RETLW   83
+0254   3453           00299                 RETLW   83
+0255   3453           00300                 RETLW   83
+0256   3452           00301                 RETLW   82
+0257   3452           00302                 RETLW   82
+0258   3452           00303                 RETLW   82
+0259   3451           00304                 RETLW   81
+025A   3451           00305                 RETLW   81
+025B   3451           00306                 RETLW   81
+025C   3451           00307                 RETLW   81
+025D   3450           00308                 RETLW   80
+025E   3450           00309                 RETLW   80
+025F   3450           00310                 RETLW   80
+0260   344F           00311                 RETLW   79
+0261   344F           00312                 RETLW   79
+0262   344F           00313                 RETLW   79
+0263   344F           00314                 RETLW   79
+0264   344E           00315                 RETLW   78
+0265   344E           00316                 RETLW   78
+0266   344E           00317                 RETLW   78
+0267   344E           00318                 RETLW   78
+0268   344D           00319                 RETLW   77
+0269   344D           00320                 RETLW   77
+026A   344D           00321                 RETLW   77
+026B   344C           00322                 RETLW   76
+026C   344C           00323                 RETLW   76
+026D   344C           00324                 RETLW   76
+026E   344C           00325                 RETLW   76
+026F   344B           00326                 RETLW   75
+0270   344B           00327                 RETLW   75
+0271   344B           00328                 RETLW   75
+0272   344B           00329                 RETLW   75
+0273   344A           00330                 RETLW   74
+0274   344A           00331                 RETLW   74
+0275   344A           00332                 RETLW   74
+0276   3449           00333                 RETLW   73
+0277   3449           00334                 RETLW   73
+0278   3449           00335                 RETLW   73
+0279   3449           00336                 RETLW   73
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE 20
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+027A   3448           00337                 RETLW   72
+027B   3448           00338                 RETLW   72
+027C   3448           00339                 RETLW   72
+027D   3448           00340                 RETLW   72
+027E   3447           00341                 RETLW   71
+027F   3447           00342                 RETLW   71
+0280   3447           00343                 RETLW   71
+0281   3446           00344                 RETLW   70
+0282   3446           00345                 RETLW   70
+0283   3446           00346                 RETLW   70
+0284   3446           00347                 RETLW   70
+0285   3445           00348                 RETLW   69
+0286   3445           00349                 RETLW   69
+0287   3445           00350                 RETLW   69
+0288   3445           00351                 RETLW   69
+0289   3444           00352                 RETLW   68
+028A   3444           00353                 RETLW   68
+028B   3444           00354                 RETLW   68
+028C   3444           00355                 RETLW   68
+028D   3443           00356                 RETLW   67
+028E   3443           00357                 RETLW   67
+028F   3443           00358                 RETLW   67
+0290   3443           00359                 RETLW   67
+0291   3442           00360                 RETLW   66
+0292   3442           00361                 RETLW   66
+0293   3442           00362                 RETLW   66
+0294   3442           00363                 RETLW   66
+0295   3441           00364                 RETLW   65
+0296   3441           00365                 RETLW   65
+0297   3441           00366                 RETLW   65
+0298   3440           00367                 RETLW   64
+0299   3440           00368                 RETLW   64
+029A   3440           00369                 RETLW   64
+029B   3440           00370                 RETLW   64
+029C   343F           00371                 RETLW   63
+029D   343F           00372                 RETLW   63
+029E   343F           00373                 RETLW   63
+029F   343F           00374                 RETLW   63
+02A0   343E           00375                 RETLW   62
+02A1   343E           00376                 RETLW   62
+02A2   343E           00377                 RETLW   62
+02A3   343E           00378                 RETLW   62
+02A4   343D           00379                 RETLW   61
+02A5   343D           00380                 RETLW   61
+02A6   343D           00381                 RETLW   61
+02A7   343D           00382                 RETLW   61
+02A8   343C           00383                 RETLW   60
+02A9   343C           00384                 RETLW   60
+02AA   343C           00385                 RETLW   60
+02AB   343C           00386                 RETLW   60
+02AC   343B           00387                 RETLW   59
+02AD   343B           00388                 RETLW   59
+02AE   343B           00389                 RETLW   59
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE 21
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+02AF   343B           00390                 RETLW   59
+02B0   343A           00391                 RETLW   58
+02B1   343A           00392                 RETLW   58
+02B2   343A           00393                 RETLW   58
+02B3   343A           00394                 RETLW   58
+02B4   3439           00395                 RETLW   57
+02B5   3439           00396                 RETLW   57
+02B6   3439           00397                 RETLW   57
+02B7   3439           00398                 RETLW   57
+02B8   3438           00399                 RETLW   56
+02B9   3438           00400                 RETLW   56
+02BA   3438           00401                 RETLW   56
+02BB   3438           00402                 RETLW   56
+02BC   3437           00403                 RETLW   55
+02BD   3437           00404                 RETLW   55
+02BE   3437           00405                 RETLW   55
+02BF   3437           00406                 RETLW   55      ; ADC=D'770', 0 Degrees C
+02C0   3436           00407                 RETLW   54
+02C1   3436           00408                 RETLW   54
+02C2   3436           00409                 RETLW   54
+02C3   3436           00410                 RETLW   54
+02C4   3435           00411                 RETLW   53
+02C5   3435           00412                 RETLW   53
+02C6   3435           00413                 RETLW   53
+02C7   3435           00414                 RETLW   53
+02C8   3434           00415                 RETLW   52
+02C9   3434           00416                 RETLW   52
+02CA   3434           00417                 RETLW   52
+02CB   3434           00418                 RETLW   52
+02CC   3433           00419                 RETLW   51
+02CD   3433           00420                 RETLW   51
+02CE   3433           00421                 RETLW   51
+02CF   3433           00422                 RETLW   51
+02D0   3432           00423                 RETLW   50
+02D1   3432           00424                 RETLW   50
+02D2   3432           00425                 RETLW   50
+02D3   3432           00426                 RETLW   50
+02D4   3432           00427                 RETLW   50
+02D5   3431           00428                 RETLW   49
+02D6   3431           00429                 RETLW   49
+02D7   3431           00430                 RETLW   49
+02D8   3431           00431                 RETLW   49
+02D9   3430           00432                 RETLW   48
+02DA   3430           00433                 RETLW   48
+02DB   3430           00434                 RETLW   48
+02DC   3430           00435                 RETLW   48
+02DD   342F           00436                 RETLW   47
+02DE   342F           00437                 RETLW   47
+02DF   342F           00438                 RETLW   47
+02E0   342F           00439                 RETLW   47
+02E1   342E           00440                 RETLW   46
+02E2   342E           00441                 RETLW   46
+02E3   342E           00442                 RETLW   46
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE 22
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+02E4   342E           00443                 RETLW   46
+02E5   342E           00444                 RETLW   46
+02E6   342D           00445                 RETLW   45
+02E7   342D           00446                 RETLW   45
+02E8   342D           00447                 RETLW   45
+02E9   342D           00448                 RETLW   45
+02EA   342C           00449                 RETLW   44
+02EB   342C           00450                 RETLW   44
+02EC   342C           00451                 RETLW   44
+02ED   342C           00452                 RETLW   44
+02EE   342B           00453                 RETLW   43
+02EF   342B           00454                 RETLW   43
+02F0   342B           00455                 RETLW   43
+02F1   342B           00456                 RETLW   43
+02F2   342B           00457                 RETLW   43
+02F3   342A           00458                 RETLW   42
+02F4   342A           00459                 RETLW   42
+02F5   342A           00460                 RETLW   42
+02F6   342A           00461                 RETLW   42
+02F7   3429           00462                 RETLW   41
+02F8   3429           00463                 RETLW   41
+02F9   3429           00464                 RETLW   41
+02FA   3429           00465                 RETLW   41
+02FB   3428           00466                 RETLW   40
+02FC   3428           00467                 RETLW   40
+02FD   3428           00468                 RETLW   40
+02FE   3428           00469                 RETLW   40
+02FF   3428           00470                 RETLW   40
+0300   3427           00471                 RETLW   39
+0301   3427           00472                 RETLW   39
+0302   3427           00473                 RETLW   39
+0303   3427           00474                 RETLW   39
+0304   3426           00475                 RETLW   38
+0305   3426           00476                 RETLW   38
+0306   3426           00477                 RETLW   38
+0307   3426           00478                 RETLW   38
+0308   3426           00479                 RETLW   38
+0309   3425           00480                 RETLW   37
+030A   3425           00481                 RETLW   37
+030B   3425           00482                 RETLW   37
+030C   3425           00483                 RETLW   37
+030D   3424           00484                 RETLW   36
+030E   3424           00485                 RETLW   36
+030F   3424           00486                 RETLW   36
+0310   3424           00487                 RETLW   36
+0311   3424           00488                 RETLW   36
+0312   3423           00489                 RETLW   35
+0313   3423           00490                 RETLW   35
+0314   3423           00491                 RETLW   35
+0315   3423           00492                 RETLW   35
+0316   3422           00493                 RETLW   34
+0317   3422           00494                 RETLW   34
+0318   3422           00495                 RETLW   34
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE 23
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0319   3422           00496                 RETLW   34
+031A   3422           00497                 RETLW   34
+031B   3421           00498                 RETLW   33
+031C   3421           00499                 RETLW   33
+031D   3421           00500                 RETLW   33
+031E   3421           00501                 RETLW   33
+031F   3420           00502                 RETLW   32
+0320   3420           00503                 RETLW   32
+0321   3420           00504                 RETLW   32
+0322   3420           00505                 RETLW   32
+0323   3420           00506                 RETLW   32
+0324   341F           00507                 RETLW   31
+0325   341F           00508                 RETLW   31
+0326   341F           00509                 RETLW   31
+0327   341F           00510                 RETLW   31
+0328   341E           00511                 RETLW   30
+0329   341E           00512                 RETLW   30
+032A   341E           00513                 RETLW   30
+032B   341E           00514                 RETLW   30
+032C   341E           00515                 RETLW   30
+032D   341D           00516                 RETLW   29
+032E   341D           00517                 RETLW   29
+032F   341D           00518                 RETLW   29
+0330   341D           00519                 RETLW   29
+0331   341C           00520                 RETLW   28
+0332   341C           00521                 RETLW   28
+0333   341C           00522                 RETLW   28
+0334   341C           00523                 RETLW   28
+0335   341C           00524                 RETLW   28
+0336   341B           00525                 RETLW   27
+0337   341B           00526                 RETLW   27
+0338   341B           00527                 RETLW   27
+0339   341B           00528                 RETLW   27
+033A   341B           00529                 RETLW   27
+033B   341A           00530                 RETLW   26
+033C   341A           00531                 RETLW   26
+033D   341A           00532                 RETLW   26
+033E   341A           00533                 RETLW   26
+033F   341A           00534                 RETLW   26
+0340   3419           00535                 RETLW   25
+0341   3419           00536                 RETLW   25
+0342   3419           00537                 RETLW   25
+0343   3419           00538                 RETLW   25
+0344   3418           00539                 RETLW   24
+0345   3418           00540                 RETLW   24
+0346   3418           00541                 RETLW   24
+0347   3418           00542                 RETLW   24
+0348   3418           00543                 RETLW   24
+0349   3417           00544                 RETLW   23
+034A   3417           00545                 RETLW   23
+034B   3417           00546                 RETLW   23
+034C   3417           00547                 RETLW   23
+034D   3417           00548                 RETLW   23
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE 24
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+034E   3416           00549                 RETLW   22
+034F   3416           00550                 RETLW   22
+0350   3416           00551                 RETLW   22
+0351   3416           00552                 RETLW   22
+0352   3415           00553                 RETLW   21
+0353   3415           00554                 RETLW   21
+0354   3415           00555                 RETLW   21
+0355   3415           00556                 RETLW   21
+0356   3415           00557                 RETLW   21
+0357   3414           00558                 RETLW   20
+0358   3414           00559                 RETLW   20
+0359   3414           00560                 RETLW   20
+035A   3414           00561                 RETLW   20
+035B   3414           00562                 RETLW   20
+035C   3413           00563                 RETLW   19
+035D   3413           00564                 RETLW   19
+035E   3413           00565                 RETLW   19
+035F   3413           00566                 RETLW   19
+0360   3412           00567                 RETLW   18
+0361   3412           00568                 RETLW   18
+0362   3412           00569                 RETLW   18
+0363   3412           00570                 RETLW   18
+0364   3412           00571                 RETLW   18
+0365   3411           00572                 RETLW   17
+0366   3411           00573                 RETLW   17
+0367   3411           00574                 RETLW   17
+0368   3411           00575                 RETLW   17
+0369   3411           00576                 RETLW   17
+036A   3410           00577                 RETLW   16
+036B   3410           00578                 RETLW   16
+036C   3410           00579                 RETLW   16
+036D   3410           00580                 RETLW   16
+036E   3410           00581                 RETLW   16
+036F   340F           00582                 RETLW   15
+0370   340F           00583                 RETLW   15
+0371   340F           00584                 RETLW   15
+0372   340F           00585                 RETLW   15
+0373   340F           00586                 RETLW   15
+0374   340E           00587                 RETLW   14
+0375   340E           00588                 RETLW   14
+0376   340E           00589                 RETLW   14
+0377   340E           00590                 RETLW   14
+0378   340E           00591                 RETLW   14
+0379   340D           00592                 RETLW   13
+037A   340D           00593                 RETLW   13
+037B   340D           00594                 RETLW   13
+037C   340D           00595                 RETLW   13
+037D   340D           00596                 RETLW   13
+037E   340C           00597                 RETLW   12
+037F   340C           00598                 RETLW   12
+0380   340C           00599                 RETLW   12
+0381   340C           00600                 RETLW   12
+0382   340B           00601                 RETLW   11
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE 25
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0383   340B           00602                 RETLW   11
+0384   340B           00603                 RETLW   11
+0385   340B           00604                 RETLW   11
+0386   340B           00605                 RETLW   11
+0387   340A           00606                 RETLW   10
+0388   340A           00607                 RETLW   10
+0389   340A           00608                 RETLW   10
+038A   340A           00609                 RETLW   10
+038B   340A           00610                 RETLW   10
+038C   3409           00611                 RETLW   9
+038D   3409           00612                 RETLW   9
+038E   3409           00613                 RETLW   9
+038F   3409           00614                 RETLW   9
+0390   3409           00615                 RETLW   9
+0391   3408           00616                 RETLW   8
+0392   3408           00617                 RETLW   8
+0393   3408           00618                 RETLW   8
+0394   3408           00619                 RETLW   8
+0395   3408           00620                 RETLW   8
+0396   3407           00621                 RETLW   7
+0397   3407           00622                 RETLW   7
+0398   3407           00623                 RETLW   7
+0399   3407           00624                 RETLW   7
+039A   3407           00625                 RETLW   7
+039B   3406           00626                 RETLW   6
+039C   3406           00627                 RETLW   6
+039D   3406           00628                 RETLW   6
+039E   3406           00629                 RETLW   6
+039F   3406           00630                 RETLW   6
+03A0   3406           00631                 RETLW   6
+03A1   3405           00632                 RETLW   5
+03A2   3405           00633                 RETLW   5
+03A3   3405           00634                 RETLW   5
+03A4   3405           00635                 RETLW   5
+03A5   3405           00636                 RETLW   5
+03A6   3404           00637                 RETLW   4
+03A7   3404           00638                 RETLW   4
+03A8   3404           00639                 RETLW   4
+03A9   3404           00640                 RETLW   4
+03AA   3404           00641                 RETLW   4
+03AB   3403           00642                 RETLW   3
+03AC   3403           00643                 RETLW   3
+03AD   3403           00644                 RETLW   3
+03AE   3403           00645                 RETLW   3
+03AF   3403           00646                 RETLW   3
+03B0   3402           00647                 RETLW   2
+03B1   3402           00648                 RETLW   2
+03B2   3402           00649                 RETLW   2
+03B3   3402           00650                 RETLW   2
+03B4   3402           00651                 RETLW   2
+03B5   3401           00652                 RETLW   1
+03B6   3401           00653                 RETLW   1
+03B7   3401           00654                 RETLW   1
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE 26
+PROJECT
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+03B8   3401           00655                 RETLW   1
+03B9   3401           00656                 RETLW   1
+03BA   3401           00657                 RETLW   1
+03BB   3400           00658                 RETLW   0
+03BC   3400           00659                 RETLW   0
+                      00473 
+                      00474 ;--------------------------------------------------------------------
+                      00475 
+                      00476                         END
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE 27
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+ADCON0                            0000001F
+ADCS0                             00000004
+ADCS1                             00000005
+ADCS2                             00000006
+ADC_CounterH                      00000030
+ADC_CounterL                      0000002F
+ADC_DataH                         0000002E
+ADC_DataL                         0000002D
+ADC_Init                          0000006C
+ADC_ResultH                       00000023
+ADC_ResultL                       00000024
+ADC_SamplesCounter                00000028
+ADC_SumG                          0000002B
+ADC_SumH                          0000002A
+ADC_SumL                          00000029
+ADC_TempBCD_DataTable             00000139
+ADC_TimeoutError                  000000C8
+ADFM                              00000007
+ADIE                              00000006
+ADIF                              00000006
+ADON                              00000000
+ADRESH                            0000001E
+ADRESL                            0000009E
+ANS0                              00000000
+ANS1                              00000001
+ANS2                              00000002
+ANS3                              00000003
+ANSEL                             0000009F
+BASERAM                           00000020
+BATTERY_CalculateDataC01          00000127
+C                                 00000000
+CAL0                              00000002
+CAL1                              00000003
+CAL2                              00000004
+CAL3                              00000005
+CAL4                              00000006
+CAL5                              00000007
+CHS0                              00000002
+CHS1                              00000003
+CINV                              00000004
+CIS                               00000003
+CLOCK                             D'4000000'
+CM0                               00000000
+CM1                               00000001
+CM2                               00000002
+CMCON                             00000019
+CMIE                              00000003
+CMIF                              00000003
+COUT                              00000006
+ClearOverheatLED                  00000044
+CriticalError                     00000109
+CriticalErrorLoop                 00000109
+DC                                00000001
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE 28
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+DEBUG                             0
+Delay100ms                        000000E7
+Delay10ms                         000000F2
+Delay10ms01                       000000F4
+Delay10ms02                       000000F6
+Delay10ms03                       00000103
+Delay1s                           000000DC
+DelayVal01                        00000026
+DelayVal02                        00000027
+DoPWM                             00000055
+DoPWM_01                          0000005B
+DoPWM_03                          0000006B
+EEADR                             0000009B
+EECON1                            0000009C
+EECON2                            0000009D
+EEDAT                             0000009A
+EEDATA                            0000009A
+EEIE                              00000007
+EEIF                              00000007
+F                                 00000001
+FSR                               00000004
+Flag                              0000002C
+GIE                               00000007
+GO                                00000001
+GO_DONE                           00000001
+GP0                               00000000
+GP1                               00000001
+GP2                               00000002
+GP3                               00000003
+GP4                               00000004
+GP5                               00000005
+GPIE                              00000003
+GPIF                              00000000
+GPIO                              00000005
+GPIO0                             00000000
+GPIO1                             00000001
+GPIO2                             00000002
+GPIO3                             00000003
+GPIO4                             00000004
+GPIO5                             00000005
+GetADC_A0                         00000079
+GetADC_A0_01                      0000008D
+GetADC_A0_02                      000000A2
+GetADC_A0_Exit                    000000C5
+GetADC_A0_Fin                     000000B6
+GetADC_A0_Inactive                00000098
+GetADC_A0_Init                    000000CA
+GetADC_A0_NZ                      000000C1
+GetADC_A0_Ret                     000000C7
+GetBCD_Temperature                00000121
+INDF                              00000000
+INTCON                            0000000B
+INTE                              00000004
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE 29
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+INTEDG                            00000006
+INTF                              00000001
+IOC                               00000096
+IOC0                              00000000
+IOC1                              00000001
+IOC2                              00000002
+IOC3                              00000003
+IOC4                              00000004
+IOC5                              00000005
+IOCB                              00000096
+IOCB0                             00000000
+IOCB1                             00000001
+IOCB2                             00000002
+IOCB3                             00000003
+IOCB4                             00000004
+IOCB5                             00000005
+IRP                               00000007
+IntHandle                         00000077
+MainCycle                         0000000F
+MainCycle01                       0000003F
+MainCycle01c                      0000003D
+MainCycle02                       0000002E
+MainCycle02a                      0000002F
+MainCycle02b                      00000032
+MainCycle02c                      00000035
+MainCycle02d                      00000038
+MainCycle02n                      0000001A
+NOT_BOD                           00000000
+NOT_DONE                          00000001
+NOT_GPPU                          00000007
+NOT_PD                            00000003
+NOT_POR                           00000001
+NOT_T1SYNC                        00000002
+NOT_TO                            00000004
+OPTION_REG                        00000081
+OSCCAL                            00000090
+PCL                               00000002
+PCLATH                            0000000A
+PCON                              0000008E
+PEIE                              00000006
+PIC12F675                         1
+PIE1                              0000008C
+PIR1                              0000000C
+PS0                               00000000
+PS1                               00000001
+PS2                               00000002
+PSA                               00000003
+PWM_Counter                       00000021
+PWM_Period                        00000025
+PWM_Value                         00000022
+PowerOnInit                       00000113
+RAM_GPIO                          00000020
+RD                                00000000
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE 30
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+RP0                               00000005
+RP1                               00000006
+STATUS                            00000003
+SW_PWM_Init                       0000004C
+SetOverheatLED                    00000040
+SetPWM_Output                     00000048
+Start                             00000005
+T0CS                              00000005
+T0IE                              00000005
+T0IF                              00000002
+T0SE                              00000004
+T1CKPS0                           00000004
+T1CKPS1                           00000005
+T1CON                             00000010
+T1IE                              00000000
+T1IF                              00000000
+T1OSCEN                           00000003
+TMR0                              00000001
+TMR1CS                            00000001
+TMR1GE                            00000006
+TMR1H                             0000000F
+TMR1IE                            00000000
+TMR1IF                            00000000
+TMR1L                             0000000E
+TMR1ON                            00000000
+TRISIO                            00000085
+VCFG                              00000006
+VR0                               00000000
+VR1                               00000001
+VR2                               00000002
+VR3                               00000003
+VRCON                             00000099
+VREN                              00000007
+VRR                               00000005
+W                                 00000000
+WPU                               00000095
+WR                                00000001
+WREN                              00000002
+WRERR                             00000003
+Z                                 00000002
+_ADC_Done                         00000002
+_ADC_Init                         00000003
+_ADC_MaxValue                     000003FF
+_ADC_Overflow                     00000000
+_ADC_Start                        00000001
+_ADC_TempMin                      0000017C
+_ADC_Timeout                      0000FFFF
+_ADC_TimeoutError                 00000001
+_BODEN_OFF                        00003FBF
+_BODEN_ON                         00003FFF
+_CPD_OFF                          00003FFF
+_CPD_ON                           00003EFF
+_CP_OFF                           00003FFF
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE 31
+PROJECT
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+_CP_ON                            00003F7F
+_EC_OSC                           00003FFB
+_EXTRC_OSC_CLKOUT                 00003FFF
+_EXTRC_OSC_NOCLKOUT               00003FFE
+_FAN_VoltageADC                   00000002
+_GP3                              00000003
+_HS_OSC                           00003FFA
+_INTRC_OSC_CLKOUT                 00003FFD
+_INTRC_OSC_NOCLKOUT               00003FFC
+_Init_GPIO                        00000007
+_LP_OSC                           00003FF8
+_MCLRE_OFF                        00003FDF
+_MCLRE_ON                         00003FFF
+_OverheatOut                      00000004
+_PWM_Out                          00000005
+_PWRTE_OFF                        00003FFF
+_PWRTE_ON                         00003FEF
+_T_ADC                            00000000
+_V_REF                            00000001
+_WDT_OFF                          00003FF7
+_WDT_ON                           00003FFF
+_XT_OSC                           00003FF9
+__12F675                          00000001
+temp                              00000031
+
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+0000 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0040 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0080 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+00C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0100 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0140 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0180 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+01C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0200 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0240 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0280 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+02C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0300 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0340 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0380 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXX---
+2000 : -------X-------- ---------------- ---------------- ----------------
+
+All other memory blocks unused.
+
+Program Memory Words Used:   957
+Program Memory Words Free:    67
+
+
+MPASM  4.00 Released                             FAN_CTRL.ASM   5-8-2005  22:54:53         PAGE 32
+PROJECT
+
+
+
+
+Errors   :     0
+Warnings :     0 reported,     0 suppressed
+Messages :    10 reported,     0 suppressed
+
+

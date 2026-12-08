@@ -1,0 +1,1495 @@
+; Date: 05-Nov-2001 Rev. A
+; <PWRREG_C Project>
+;--------- Project '7-channel controlled power regulator' ---------
+; Status: initial
+
+; Schematics: N/A
+
+#define CLOCK	D'8000000'
+#define TEST	0
+
+#include <p16F84.inc>        ; processor specific variable definitions
+	 __CONFIG   _CP_OFF & _WDT_OFF & _PWRTE_ON & _XT_OSC
+
+;			TITLE	""
+			LIST P=16F84
+
+			INCLUDE	"Ram.asm"
+			INCLUDE	"Pins.asm"
+			INCLUDE "Const.asm"
+
+			ORG	0000h
+			GOTO	Start		; 0000
+			NOP			; 0001
+			NOP			; 0002
+			NOP			; 0003
+			GOTO	IntHandle	; 0004
+
+;--------------------------------------------------------------------
+Start:
+			CALL	PowerOnInit
+	goto bbb
+Start01:
+			CALL	EnableInterrupts
+			BCF 	Flag,_IntComplete	; reset flag
+
+			CALL	LoadDataFromEE
+			GOTO	Process
+
+;--------------------------------------------------------------------
+IntHandle:
+; Disable Interrupts
+			BCF	INTCON,GIE	; Disable all interrupts
+
+; Keep WREG and STATUS register
+			MOVWF	KeepW
+			MOVF	STATUS,w
+			MOVWF	KeepSTATUS
+; turn off all power outputs
+			MOVLW	((1<<_OUT0)|(1<<_OUT1)|(1<<_OUT2)|(1<<_OUT3)|(1<<_OUT4)|(1<<_OUT5)|(1<<_OUT6))^0xFF
+			ANDWF	RAMportB,f
+			MOVF	RAMportB,w
+			MOVWF	PORTB
+; turn off the LED
+			BCF	RAMportA,_RedLED
+			MOVF	RAMportA,w
+			MOVWF	PORTA
+
+			CALL	GetIR_Data
+; set interrupt complete flag
+			BSF 	Flag,_IntComplete
+; clear all interrupt flags
+			CLRF	INTCON
+; restore registers
+			MOVF	KeepSTATUS,w
+			MOVWF	STATUS
+			SWAPF	KeepW,f		; restore WREG
+			SWAPF	KeepW,w
+			RETFIE
+
+;--------------------------------------------------------------------
+GetIR_DataRet:
+; process final data
+
+			MOVLW	0x3			; expected characters in RX buffer
+			SUBWF	RX_CharsCount,w
+			BTFSS	STATUS,Z
+			GOTO	GetIR_DataRetFin
+; $$$
+#if TEST
+	MOVF	IR_DataBuffer+0,w
+	MOVWF	EE_DataL
+	MOVLW	0x12
+	MOVWF	EE_AddressL
+	CALL	WriteByteToEE
+	MOVF	IR_DataBuffer+1,w
+	MOVWF	EE_DataL
+	MOVLW	0x13
+	MOVWF	EE_AddressL
+	CALL	WriteByteToEE
+aaa:
+	CLRWDT
+	CLRF	INTCON
+	GOTO	aaa
+#endif
+GetIR_DataRetFin:
+			RETURN
+
+;--------------------------------------------------------------------
+; Designed for IR Remote from SAMSUNG TV CK-5314M
+; IR data contain 32 bits of data
+GetIR_Data:
+; initialize variables
+		CLRF	RX_CharsCount
+
+		MOVLW	_WaitForStartL
+		MOVWF	State
+
+#if _IR_DataBufferLength==4
+		CLRF	IR_DataBuffer+0
+		CLRF	IR_DataBuffer+1
+		CLRF	IR_DataBuffer+2
+		CLRF	IR_DataBuffer+3
+#else
+	ERROR	"Need corrections"
+#endif
+
+;		MOVLW	IR_DataBuffer
+;		MOVWF	FSR
+		CALL	SetWaitIR_Timeout
+		CALL	ClearElapsedTime
+
+; waiting for the first IR pulse
+WaitFirstPulse:
+; install timeout check here
+			CALL	IncElapsedTime
+			CALL	TimeoutCheck
+			BTFSC	STATUS,Z
+			GOTO	GetIR_DataRet	; if timeout
+
+		BTFSC	PORTB,_IR_Data
+		GOTO	WaitFirstPulse
+
+		BSF	Flag,_LowLevel
+		GOTO	CountLowLevel
+
+; This is level 1
+;----------------- HIGH LEVEL ---------------
+CountHighLevel0a:
+		GOTO	$+1
+		GOTO	$+1
+		GOTO	CountHighLevel0
+CountHighLevel:
+		BCF	RAMportA,_RedLED
+		MOVF	RAMportA,w
+		MOVWF	PORTA
+; initialize counter
+		MOVLW	.1	; initial value
+		MOVWF	IR_LengthCounterL
+		CLRF	IR_LengthCounterH
+CountHighLevel0:
+; 30 mks is one internal cycle
+; increment counter
+		INCFSZ	IR_LengthCounterL,f
+		GOTO	CountHighLevel1
+		INCF	IR_LengthCounterH,f
+CountHighLevel1:
+; check data for maximum allowable value
+_HighCountValue	EQU	7FFEh
+
+		CALL	CounterCheck	; 14 CLK
+		IORLW	0
+		BTFSS	STATUS,Z	; overflow if Z
+		GOTO	CountHighLevel2
+; Too long high-level pulse, it means the end of IR packet
+		GOTO	GetIR_Data
+
+CountHighLevel2:
+; check if pulse is finished
+		BTFSC	PORTB,_IR_Data
+		GOTO	CountHighLevel0a
+; got low level - high-level pulse is finished
+; insert data process routine here
+		CALL	ProcessIR_Data
+		BSF	Flag,_LowLevel
+		GOTO	CountLowLevel
+
+CountLowLevel0a:
+		GOTO	$+1
+		GOTO	$+1
+		GOTO	CountLowLevel0
+
+;----------------- LOWER LEVEL ---------------
+CountLowLevel:
+		BSF	RAMportA,_RedLED
+		MOVF	RAMportA,w
+		MOVWF	PORTA
+; initialize counter
+		MOVLW	.1	; initial value
+		MOVWF	IR_LengthCounterL
+		CLRF	IR_LengthCounterH
+CountLowLevel0:
+; increment counter
+		INCFSZ	IR_LengthCounterL,f
+		GOTO	CountLowLevel1
+		INCF	IR_LengthCounterH,f
+CountLowLevel1:
+; check for maximum allowable value (7ffeh)
+		CALL	CounterCheck	; 14 CLK
+		IORLW	0
+		BTFSS	STATUS,Z	; overflow if Z
+		GOTO	CountLowLevel2
+; Too long low-level pulse, wait until it ends
+WaitEndOfLowPulse:
+		BTFSS	PORTB,_IR_Data
+		GOTO	WaitEndOfLowPulse
+
+; overflow condition
+; try from the beginning
+		GOTO	GetIR_Data
+CountLowLevel2:
+; check if low level is finished
+		BTFSS	PORTB,_IR_Data
+		GOTO	CountLowLevel0a
+; got high level - low-level pulse is finished
+; install process of data here
+		CALL	ProcessIR_Data
+
+		BCF	Flag,_LowLevel
+		GOTO	CountHighLevel
+
+;--------------------------------------------------------------------
+ProcessIR_Data:
+			MOVLW	_NumberOfStates
+			SUBWF	State,w			; W:=State-nn
+			BTFSC	STATUS,C
+			GOTO	BranchError		; C=0 if (-)
+			MOVF	State,w
+			MOVWF	Offset
+
+			MOVLW	LOW Branch_Table1		;
+			ADDWF	Offset,f		; Offset is [00..10h]
+			MOVLW	HIGH Branch_Table1
+			BTFSC	STATUS,C
+			ADDLW	1
+			MOVWF	PCLATH
+			MOVF	Offset,w		
+			MOVWF	PCL			; load computed offset in PCL
+Branch_Table1:
+_WaitForStartL		EQU	0x00
+			GOTO	WaitForStartL_State		; 1
+_WaitForStartH		EQU	0x01
+			GOTO	WaitForStartH_State		; 2
+_GetCurrentBit		EQU	0x02
+			GOTO	GetCurrentBitState		; 3
+BranchTable1_End	EQU	$
+_NumberOfStates		EQU	BranchTable1_End-Branch_Table1
+BranchError:		
+; System error
+			GOTO	CriticalError
+
+;--------------------------------------------------------------------
+WaitForStartL_State:
+			BTFSS	Flag,_LowLevel
+			GOTO	WaitForStartL_StateRet
+; check for valid range of start pulse
+			MOVLW	HIGH	_StartPulseLengthL0
+			MOVWF	CompareDataH
+			MOVLW	LOW	_StartPulseLengthL0
+			MOVWF	CompareDataL
+			CALL	CheckIR_Range
+			BTFSS	STATUS,Z
+			GOTO	WaitForStartL_StateRet	; wrong length
+
+			MOVLW	HIGH	_StartPulseLengthL1
+			MOVWF	CompareDataH
+			MOVLW	LOW	_StartPulseLengthL1
+			MOVWF	CompareDataL
+			CALL	CheckIR_Range
+			BTFSC	STATUS,Z
+			GOTO	WaitForStartL_StateRet	; wrong length
+; tested ok so far
+; 013A sample here
+			MOVLW	_WaitForStartH
+			MOVWF	State
+WaitForStartL_StateRet:
+			RETURN
+
+;--------------------------------------------------------------------
+WaitForStartH_State:
+			BTFSC	Flag,_LowLevel
+			GOTO	WaitForStartH_StateRet
+; check for valid range of start pulse
+			MOVLW	HIGH	_StartPulseLengthH0
+			MOVWF	CompareDataH
+			MOVLW	LOW	_StartPulseLengthH0
+			MOVWF	CompareDataL
+			CALL	CheckIR_Range
+			BTFSS	STATUS,Z
+			GOTO	WaitForStartH_StateRet	; wrong length
+
+			MOVLW	HIGH	_StartPulseLengthH1
+			MOVWF	CompareDataH
+			MOVLW	LOW	_StartPulseLengthH1
+			MOVWF	CompareDataL
+			CALL	CheckIR_Range
+			BTFSC	STATUS,Z
+			GOTO	WaitForStartH_StateRet	; wrong length
+;
+; 011A sample here
+			MOVLW	_GetCurrentBit
+			MOVWF	State
+			CLRF	IR_BitCounter
+			MOVLW	0x80
+			MOVWF	IR_BitMask
+WaitForStartH_StateRet:
+			RETURN
+;--------------------------------------------------------------------
+GetCurrentBitState:
+			BTFSS	Flag,_LowLevel
+			GOTO	GetCurrentBitStateHigh
+; 0034h sample here
+; check for valid range of data pulse (low level)
+			MOVLW	HIGH	_DataPulseLengthL0
+			MOVWF	CompareDataH
+			MOVLW	LOW	_DataPulseLengthL0
+			MOVWF	CompareDataL
+			CALL	CheckIR_Range
+			BTFSS	STATUS,Z
+			GOTO	GetCurrentBitStateErrRet	; wrong length
+
+			MOVLW	HIGH	_DataPulseLengthL1
+			MOVWF	CompareDataH
+			MOVLW	LOW	_DataPulseLengthL1
+			MOVWF	CompareDataL
+			CALL	CheckIR_Range
+			BTFSC	STATUS,Z
+			GOTO	GetCurrentBitStateErrRet	; wrong length
+; tested ok so far
+GetCurrentBitStateRet:
+			RETURN
+GetCurrentBitStateErrRet:
+			BSF	Flag,_DataError
+			RETURN
+
+GetCurrentBitStateHigh:
+; check for valid range of data pulse (high level)
+; check for 2 possible valid ranges
+			MOVLW	HIGH	_DataPulseLengthH0
+			MOVWF	CompareDataH
+			MOVLW	LOW	_DataPulseLengthH0
+			MOVWF	CompareDataL
+			CALL	CheckIR_Range
+			BTFSS	STATUS,Z
+			GOTO	GetCurrentBitStateHigh01	; try the other possiblity
+
+			MOVLW	HIGH	_DataPulseLengthH1
+			MOVWF	CompareDataH
+			MOVLW	LOW	_DataPulseLengthH1
+			MOVWF	CompareDataL
+			CALL	CheckIR_Range
+			BTFSC	STATUS,Z
+			GOTO	GetCurrentBitStateHigh01 ;GetCurrentBitStateRet	; wrong length
+; length is ok - current bit is 1
+; calculate address in buffer
+		RRF	IR_BitCounter,w
+		MOVWF	temp
+		RRF	temp,f
+		RRF	temp,f
+		MOVLW	0x03
+		ANDWF	temp,w
+		ADDLW	IR_DataBuffer
+		MOVWF	FSR
+; update current bit
+		MOVF	IR_BitMask,w
+		IORWF	INDF,f
+; 
+GetCurrentBitStateHigh00:
+		BCF	STATUS,C
+		BTFSC	IR_BitMask,0
+		BSF	STATUS,C
+		RRF	IR_BitMask,f
+
+		INCF	IR_BitCounter,f
+		MOVLW	D'32'
+		SUBWF	IR_BitCounter,w
+		BTFSC	STATUS,Z
+		GOTO	ValidateData
+		GOTO	GetCurrentBitStateRet
+GetCurrentBitStateHigh01:
+			MOVLW	HIGH	_DataPulseLengthL0
+			MOVWF	CompareDataH
+			MOVLW	LOW	_DataPulseLengthL0
+			MOVWF	CompareDataL
+			CALL	CheckIR_Range
+			BTFSS	STATUS,Z
+			GOTO	GetCurrentBitStateRet	; wrong length
+
+			MOVLW	HIGH	_DataPulseLengthL1
+			MOVWF	CompareDataH
+			MOVLW	LOW	_DataPulseLengthL1
+			MOVWF	CompareDataL
+			CALL	CheckIR_Range
+			BTFSC	STATUS,Z
+			GOTO	GetCurrentBitStateRet	; wrong length
+; length is ok - current bit is 0
+			GOTO	GetCurrentBitStateHigh00
+
+;--------------------------------------------------------------------
+IR_toDigit:
+; verify first 2 bytes
+			MOVLW	HIGH	_KeyPrefix
+			SUBWF	IR_DataBuffer+0,w
+			BTFSS	STATUS,Z
+			GOTO	IR_toDigitErr
+			MOVLW	LOW	_KeyPrefix
+			SUBWF	IR_DataBuffer+1,w
+			BTFSS	STATUS,Z
+			GOTO	IR_toDigitErr
+; verify second 2 bytes
+			MOVLW	HIGH	_Key1
+			SUBWF	IR_DataBuffer+2,w
+			BTFSS	STATUS,Z
+			GOTO	IR_toDigitErr
+			MOVLW	LOW	_Key1
+			SUBWF	IR_DataBuffer+3,w
+			BTFSS	STATUS,Z
+			GOTO	IR_toDigitErr
+		RETLW	'1'
+			MOVLW	HIGH	_Key2
+			SUBWF	IR_DataBuffer+2,w
+			BTFSS	STATUS,Z
+			GOTO	IR_toDigitErr
+			MOVLW	LOW	_Key2
+			SUBWF	IR_DataBuffer+3,w
+			BTFSS	STATUS,Z
+			GOTO	IR_toDigitErr
+		RETLW	'2'
+			MOVLW	HIGH	_Key3
+			SUBWF	IR_DataBuffer+2,w
+			BTFSS	STATUS,Z
+			GOTO	IR_toDigitErr
+			MOVLW	LOW	_Key3
+			SUBWF	IR_DataBuffer+3,w
+			BTFSS	STATUS,Z
+			GOTO	IR_toDigitErr
+		RETLW	'3'
+			MOVLW	HIGH	_Key4
+			SUBWF	IR_DataBuffer+2,w
+			BTFSS	STATUS,Z
+			GOTO	IR_toDigitErr
+			MOVLW	LOW	_Key4
+			SUBWF	IR_DataBuffer+3,w
+			BTFSS	STATUS,Z
+			GOTO	IR_toDigitErr
+		RETLW	'4'
+			MOVLW	HIGH	_Key5
+			SUBWF	IR_DataBuffer+2,w
+			BTFSS	STATUS,Z
+			GOTO	IR_toDigitErr
+			MOVLW	LOW	_Key5
+			SUBWF	IR_DataBuffer+3,w
+			BTFSS	STATUS,Z
+			GOTO	IR_toDigitErr
+		RETLW	'5'
+			MOVLW	HIGH	_Key6
+			SUBWF	IR_DataBuffer+2,w
+			BTFSS	STATUS,Z
+			GOTO	IR_toDigitErr
+			MOVLW	LOW	_Key6
+			SUBWF	IR_DataBuffer+3,w
+			BTFSS	STATUS,Z
+			GOTO	IR_toDigitErr
+		RETLW	'6'
+			MOVLW	HIGH	_Key7
+			SUBWF	IR_DataBuffer+2,w
+			BTFSS	STATUS,Z
+			GOTO	IR_toDigitErr
+			MOVLW	LOW	_Key7
+			SUBWF	IR_DataBuffer+3,w
+			BTFSS	STATUS,Z
+			GOTO	IR_toDigitErr
+		RETLW	'7'
+			MOVLW	HIGH	_Key8
+			SUBWF	IR_DataBuffer+2,w
+			BTFSS	STATUS,Z
+			GOTO	IR_toDigitErr
+			MOVLW	LOW	_Key8
+			SUBWF	IR_DataBuffer+3,w
+			BTFSS	STATUS,Z
+			GOTO	IR_toDigitErr
+		RETLW	'8'
+			MOVLW	HIGH	_Key9
+			SUBWF	IR_DataBuffer+2,w
+			BTFSS	STATUS,Z
+			GOTO	IR_toDigitErr
+			MOVLW	LOW	_Key9
+			SUBWF	IR_DataBuffer+3,w
+			BTFSS	STATUS,Z
+			GOTO	IR_toDigitErr
+		RETLW	'9'
+			MOVLW	HIGH	_Key0
+			SUBWF	IR_DataBuffer+2,w
+			BTFSS	STATUS,Z
+			GOTO	IR_toDigitErr
+			MOVLW	LOW	_Key0
+			SUBWF	IR_DataBuffer+3,w
+			BTFSS	STATUS,Z
+			GOTO	IR_toDigitErr
+		RETLW	'0'
+IR_toDigitErr:
+			RETLW	0xFF
+
+;--------------------------------------------------------------------
+ValidateData:
+#if 1
+		CALL	IR_toDigit
+		MOVWF	temp
+		SUBLW	0xFF
+		BTFSC	STATUS,Z
+		GOTO	ValidateDataErr
+; 
+		MOVF	RX_CharsCount,w
+		BTFSS	STATUS,Z
+		GOTO	ValidateData01
+; update channel number
+		CLRF	PowerLevel
+
+		MOVLW	'0'
+		SUBWF	temp,w
+		MOVWF	temp	; 
+		SUBLW	0x7-1	; maximum channel number
+		BTFSS	STATUS,C
+		GOTO	ValidateDataErr	; channel number is out of range
+
+		MOVWF	ChannelNumber	; remember entered channel number
+		INCF	RX_CharsCount,f
+
+		MOVLW	_WaitForStartL
+		MOVWF	State
+		GOTO	ValidateDataRet
+
+ValidateData01:
+		MOVLW	0x01
+		SUBWF	RX_CharsCount,w
+		BTFSC	STATUS,Z
+		GOTO	ValidateData01a
+		MOVLW	0x01
+		SUBWF	RX_CharsCount,w
+		BTFSC	STATUS,Z
+		GOTO	ValidateData01a
+		GOTO	ValidateData02
+ValidateData01a:
+; update channel data
+; PowerLevel*=10
+; (2*2*n+n)*2
+		MOVF	PowerLevel,w
+		MOVWF	EE_DataL
+		ADDWF	PowerLevel,f
+		MOVF	PowerLevel,w
+		ADDWF	PowerLevel,f
+		MOVF	EE_DataL,w
+		ADDWF	PowerLevel,f
+		MOVF	PowerLevel,w
+		ADDWF	PowerLevel,f	; Result to here
+
+		MOVLW	'0'
+		SUBWF	temp,w
+		MOVWF	temp	; 
+
+		ADDWF	PowerLevel,f	; add entered digit to power level
+
+		INCF	RX_CharsCount,f
+
+		MOVLW	_WaitForStartL
+		MOVWF	State
+		GOTO	ValidateDataRet
+ValidateData02:
+
+#endif
+	;	MOVF	RX_CharsCount,w
+#if 1
+	MOVF	IR_DataBuffer+0,w
+	MOVWF	EE_DataL
+	MOVLW	0x20
+	MOVWF	EE_AddressL
+	CALL	WriteByteToEE
+	MOVF	IR_DataBuffer+1,w
+	MOVWF	EE_DataL
+	MOVLW	0x21
+	MOVWF	EE_AddressL
+	CALL	WriteByteToEE
+	MOVF	IR_DataBuffer+2,w
+	MOVWF	EE_DataL
+	MOVLW	0x22
+	MOVWF	EE_AddressL
+	CALL	WriteByteToEE
+	MOVF	IR_DataBuffer+3,w
+	MOVWF	EE_DataL
+	MOVLW	0x23
+	MOVWF	EE_AddressL
+	CALL	WriteByteToEE
+aaa:
+	CLRWDT
+	CLRF	INTCON
+	GOTO	aaa
+#endif		
+ValidateDataRet:
+			BSF	RAMportA,_RedLED
+			MOVF	RAMportA,w
+			MOVWF	PORTA
+			RETURN
+ValidateDataErr:
+			MOVLW	_WaitForStartL
+			MOVWF	State
+			RETURN
+
+;--------------------------------------------------------------------
+; 14 clocks (including call)
+CounterCheck:
+; Compare higher bytes
+			MOVLW	HIGH _HighCountValue
+			SUBWF	IR_LengthCounterH,w		;
+			BTFSS	STATUS,Z
+			GOTO	Cmpr_notz1
+; Compare lower bytes
+			NOP
+			MOVLW	LOW _HighCountValue
+			SUBWF	IR_LengthCounterL,w		;
+Cmpr_notz:
+			BTFSS	STATUS,C		;
+			GOTO	CC_Exit
+			NOP
+; Counter is more or equal than max. value
+			RETLW	0			;
+CC_Exit:
+			RETLW	1			;
+Cmpr_notz1:
+			GOTO	Cmpr_notz
+
+;--------------------------------------------------------------------
+_WaitIR_Timeout		EQU	D'1000'		;
+_WaitIR_TimeoutG	EQU	D'5'
+SetWaitIR_Timeout:
+			MOVLW	_WaitIR_TimeoutG
+			MOVWF	TimeoutG
+			MOVLW	HIGH	_WaitIR_Timeout
+			MOVWF	TimeoutH
+			MOVLW	LOW	_WaitIR_Timeout
+			MOVWF	TimeoutL
+			RETURN
+;--------------------------------------------------------------------
+; Timing: 7 (including CALL)
+ClearElapsedTime:
+			CLRF	ElapsedTimeG
+			CLRF	ElapsedTimeH
+			CLRF	ElapsedTimeL
+			RETURN
+
+;--------------------------------------------------------------------
+; Timing: 9 commands (incl. CALL)
+IncElapsedTime:
+			INCFSZ	ElapsedTimeL,f
+			GOTO	IE0
+			INCFSZ	ElapsedTimeH,f
+			GOTO	IncElapsedTimeRet
+			INCF	ElapsedTimeG,f
+			RETURN
+IE0:
+			GOTO	IncElapsedTimeRet
+IncElapsedTimeRet:
+			RETURN
+
+;--------------------------------------------------------------------
+; 
+CheckIR_Range:
+			MOVF	CompareDataH,w		;
+			SUBWF	IR_LengthCounterH,w		; W:=ElapsedTimeH-nn
+			BTFSS	STATUS,C
+			GOTO	TE_Exit01		; C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+			BTFSS	STATUS,Z
+			GOTO	Timeout		; ElapsedTimeH>SpecifiedTimeH
+;CompareL:
+; Compare lower bytes
+			MOVF	CompareDataL,W		;
+			SUBWF	IR_LengthCounterL,w		;W:=ElapsedTimeL-nn
+			BTFSS	STATUS,C		;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+			GOTO	TE_Exit
+			GOTO	Timeout
+
+;--------------------------------------------------------------------
+; Fixed timing: 25 cycles (incl. CALL)
+TimeoutCheck:
+; Compare ElapsedTime And specified Time
+; Compare highest bytes
+			MOVF	TimeoutG,w		;
+			SUBWF	ElapsedTimeG,w		; W:=ElapsedTimeG-nn
+			BTFSS	STATUS,C
+			GOTO	TE_ExitG		; C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+			BTFSS	STATUS,Z
+			GOTO	TE_TimeoutG		; ElapsedTimeH>SpecifiedTimeH
+			NOP
+; Compare higher bytes
+; 18 cycles (incl. CALL)
+;TimeoutCheck:
+			MOVF	TimeoutH,w		;
+			SUBWF	ElapsedTimeH,w		; W:=ElapsedTimeH-nn
+			BTFSS	STATUS,C
+			GOTO	TE_Exit01		; C=0 if (-) ElapsedTimeH<SpecifiedTimeH
+			BTFSC	STATUS,Z
+			GOTO	CompareL
+			GOTO	Timeout01		; ElapsedTimeH>SpecifiedTimeH
+Timeout01:
+			GOTO	$+1
+			GOTO	Timeout
+TE_TimeoutG:
+			GOTO	$+1
+TE_ExitG:
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			NOP
+TE_Exit01:
+			GOTO	$+1
+			GOTO	$+1
+			NOP
+			GOTO	TE_Exit
+CompareL:
+; Compare lower bytes
+			MOVF	TimeoutL,W		;
+			SUBWF	ElapsedTimeL,w		;W:=ElapsedTimeL-nn
+			BTFSS	STATUS,C		;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+			GOTO	TE_Exit
+			NOP
+; If ElapsedTime>Timeout Value then we're here
+Timeout:
+			NOP
+			ANDLW	0x00
+			RETURN			; Timeout has been reached
+TE_Exit:
+			MOVLW	0x01
+			IORLW	0x00		; Timeout hasn't been reached
+			RETURN
+
+
+;--------------------------------------------------------------------
+LoadDataFromEE:
+#if 0
+; for testing only
+			MOVLW	D'100'
+			CALL	GetTimingValue
+			MOVWF	PowerLevel0
+			MOVLW	D'14'
+			CALL	GetTimingValue
+			MOVWF	PowerLevel1
+			MOVLW	D'29'
+			CALL	GetTimingValue
+			MOVWF	PowerLevel2
+			MOVLW	D'43'
+			CALL	GetTimingValue
+			MOVWF	PowerLevel3
+			MOVLW	D'57'
+			CALL	GetTimingValue
+			MOVWF	PowerLevel4
+			MOVLW	D'71'
+			CALL	GetTimingValue
+			MOVWF	PowerLevel5
+			MOVLW	D'86'
+			CALL	GetTimingValue
+			MOVWF	PowerLevel6
+#else
+; Read data from EEPROM
+; channel 0
+			MOVLW	0x00
+			MOVWF	EE_AddressL
+			CALL	ReadByteFromEE
+			MOVF	EE_DataL,w
+			CALL	GetTimingValue
+			MOVWF	PowerLevel0
+; channel 1
+			MOVLW	0x01
+			MOVWF	EE_AddressL
+			CALL	ReadByteFromEE
+			MOVF	EE_DataL,w
+			CALL	GetTimingValue
+			MOVWF	PowerLevel1
+; channel 2
+			MOVLW	0x02
+			MOVWF	EE_AddressL
+			CALL	ReadByteFromEE
+			MOVF	EE_DataL,w
+			CALL	GetTimingValue
+			MOVWF	PowerLevel2
+; channel 3
+			MOVLW	0x03
+			MOVWF	EE_AddressL
+			CALL	ReadByteFromEE
+			MOVF	EE_DataL,w
+			CALL	GetTimingValue
+			MOVWF	PowerLevel3
+; channel 4
+			MOVLW	0x04
+			MOVWF	EE_AddressL
+			CALL	ReadByteFromEE
+			MOVF	EE_DataL,w
+			CALL	GetTimingValue
+			MOVWF	PowerLevel4
+; channel 5
+			MOVLW	0x05
+			MOVWF	EE_AddressL
+			CALL	ReadByteFromEE
+			MOVF	EE_DataL,w
+			CALL	GetTimingValue
+			MOVWF	PowerLevel5
+; channel 6
+			MOVLW	0x06
+			MOVWF	EE_AddressL
+			CALL	ReadByteFromEE
+			MOVF	EE_DataL,w
+			CALL	GetTimingValue
+			MOVWF	PowerLevel6
+#endif
+			RETURN
+
+;--------------------------------------------------------------------
+EnableInterrupts:
+			MOVLW	(1<<GIE)|(1<<INTE)
+			MOVWF	INTCON
+			RETURN
+
+;--------------------------------------------------------------------
+Process:
+; turn off outputs
+			MOVLW	((1<<_OUT0)|(1<<_OUT1)|(1<<_OUT2)|(1<<_OUT3)|(1<<_OUT4)|(1<<_OUT5)|(1<<_OUT6))^0xFF
+			ANDWF	RAMportB,f
+			MOVF	RAMportB,w
+			MOVWF	PORTB
+; wait for zero crossing voltage to begin
+WaitForZeroToBegin:
+			BTFSC	PORTA,_ZeroDet
+			GOTO	WaitForZeroToBegin
+ProcessInit:
+; initialize pwm counter
+			MOVLW	0x01
+			MOVWF	PowerLevelCounter
+
+; wait for zero crossing voltage to finish
+WaitForZeroToFinish:
+			BTFSS	PORTA,_ZeroDet
+			GOTO	WaitForZeroToFinish
+ProcessDo:
+; Process channel 0
+			BCF	RAMportB,_OUT0
+			MOVF	PowerLevel0,w
+			SUBWF	PowerLevelCounter,w
+			BTFSC	STATUS,C
+			BSF	RAMportB,_OUT0
+; Process channel 1
+			BCF	RAMportB,_OUT1
+			MOVF	PowerLevel1,w
+			SUBWF	PowerLevelCounter,w
+			BTFSC	STATUS,C
+			BSF	RAMportB,_OUT1
+; Process channel 2
+			BCF	RAMportB,_OUT2
+			MOVF	PowerLevel2,w
+			SUBWF	PowerLevelCounter,w
+			BTFSC	STATUS,C
+			BSF	RAMportB,_OUT2
+; Process channel 3
+			BCF	RAMportB,_OUT3
+			MOVF	PowerLevel3,w
+			SUBWF	PowerLevelCounter,w
+			BTFSC	STATUS,C
+			BSF	RAMportB,_OUT3
+; Process channel 4
+			BCF	RAMportB,_OUT4
+			MOVF	PowerLevel4,w
+			SUBWF	PowerLevelCounter,w
+			BTFSC	STATUS,C
+			BSF	RAMportB,_OUT4
+; Process channel 5
+			BCF	RAMportB,_OUT5
+			MOVF	PowerLevel5,w
+			SUBWF	PowerLevelCounter,w
+			BTFSC	STATUS,C
+			BSF	RAMportB,_OUT5
+; Process channel 6
+			BCF	RAMportB,_OUT6
+			MOVF	PowerLevel6,w
+			SUBWF	PowerLevelCounter,w
+			BTFSC	STATUS,C
+			BSF	RAMportB,_OUT6
+; Update outputs
+			MOVF	RAMportB,w
+			MOVWF	PORTB
+
+			CLRWDT
+; Increment PWM counter
+			INCF	PowerLevelCounter,f
+			MOVLW	_MaxPWM_Value
+			SUBWF	PowerLevelCounter,w
+			MOVLW	_MaxPWM_Value
+			BTFSC	STATUS,Z
+			MOVWF	PowerLevelCounter
+; Check for zero crossing voltage
+#if 1
+; LED flashing
+			DECFSZ	FlashCounterL,f
+			MOVLW	0xFF
+			SUBWF	FlashCounterL,w
+			BTFSS	STATUS,Z
+			GOTO	SkipFlash01
+			DECF	FlashCounterH,f
+			MOVLW	0xFF
+			SUBWF	FlashCounterH,w
+			BTFSS	STATUS,Z
+			GOTO	SkipFlash02
+; reload counter
+			MOVLW	LOW	_FlashCounter
+			MOVWF	FlashCounterL
+			MOVLW	HIGH	_FlashCounter
+			MOVWF	FlashCounterH
+; opdate LED
+			MOVLW	(1<<_RedLED)
+			XORWF	RAMportA,f
+			MOVF	RAMportA,w
+			MOVWF	PORTA
+			GOTO	Flash01
+SkipFlash01:
+			GOTO	$+1
+			GOTO	$+1
+			NOP
+SkipFlash02:
+			NOP
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	Flash01
+Flash01:
+#else
+			BTFSS	PORTA,_ZeroDet
+			GOTO	ProcessInit
+			BTFSS	PORTA,_ZeroDet
+			GOTO	ProcessInit
+			BTFSS	PORTA,_ZeroDet
+			GOTO	ProcessInit
+			BTFSS	PORTA,_ZeroDet
+			GOTO	ProcessInit
+			BTFSS	PORTA,_ZeroDet
+			GOTO	ProcessInit
+			BTFSS	PORTA,_ZeroDet
+			GOTO	ProcessInit
+			BTFSS	PORTA,_ZeroDet
+			GOTO	ProcessInit
+			BTFSS	PORTA,_ZeroDet
+			GOTO	ProcessInit
+			BTFSS	PORTA,_ZeroDet
+			GOTO	ProcessInit
+			BTFSS	PORTA,_ZeroDet
+			GOTO	ProcessInit
+#endif
+			BTFSS	PORTA,_ZeroDet
+			GOTO	ProcessInit
+			BTFSS	PORTA,_ZeroDet
+			GOTO	ProcessInit
+			BTFSS	PORTA,_ZeroDet
+			GOTO	ProcessInit
+			BTFSS	PORTA,_ZeroDet
+			GOTO	ProcessInit
+			BTFSS	PORTA,_ZeroDet
+			GOTO	ProcessInit
+			BTFSS	PORTA,_ZeroDet
+			GOTO	ProcessInit
+
+; re-enable interrupt handling
+			BTFSC 	Flag,_IntComplete
+			GOTO	Start01
+			GOTO	ProcessDo	; 80 cycles (40ms @ 8MHz clock)
+
+;--------------------------------------------------------------------
+GetTimingValue:
+			MOVWF	Offset
+			SUBLW	.100
+			MOVWF	Offset
+		
+			MOVF	Offset,w		; check for range
+			SUBLW	TimingTableEnd-TimingTable-1
+			BTFSS	STATUS,C
+			GOTO	GetTimingVAlueError		;C=0 if (-)
+
+			MOVLW	LOW TimingTable		;
+			ADDWF	Offset,f		; Offset is [00..10h]
+			MOVLW	HIGH TimingTable
+			BTFSC	STATUS,C
+			ADDLW	1
+			MOVWF	PCLATH
+			MOVF	Offset,w		
+			MOVWF	PCL			; load computed offset in PCL
+GetTimingVAlueError:
+			RETLW	_MaxPWM_Value
+; Values in 40mks intervals
+TimingTable:
+			RETLW	.1
+			RETLW	.16
+			RETLW	.23
+			RETLW	.28
+			RETLW	.32
+			RETLW	.36
+			RETLW	.39
+			RETLW	.43
+			RETLW	.46
+			RETLW	.48
+			RETLW	.51
+
+			RETLW	.54
+			RETLW	.56
+			RETLW	.59
+			RETLW	.61
+			RETLW	.63
+			RETLW	.65
+			RETLW	.68
+			RETLW	.70
+			RETLW	.72
+			RETLW	.74
+
+			RETLW	.76
+			RETLW	.78
+			RETLW	.80
+			RETLW	.81
+			RETLW	.83
+			RETLW	.85
+			RETLW	.87
+			RETLW	.89
+			RETLW	.91
+			RETLW	.92
+
+			RETLW	.94
+			RETLW	.96
+			RETLW	.97
+			RETLW	.99
+			RETLW	.101
+			RETLW	.102
+			RETLW	.104
+			RETLW	.106
+			RETLW	.107
+			RETLW	.109
+
+			RETLW	.111
+			RETLW	.112
+			RETLW	.114
+			RETLW	.115
+			RETLW	.117
+			RETLW	.119
+			RETLW	.120
+			RETLW	.122
+			RETLW	.123
+			RETLW	.125
+			RETLW	.127
+
+			RETLW	.128
+			RETLW	.130
+			RETLW	.131
+			RETLW	.133
+			RETLW	.135
+			RETLW	.136
+			RETLW	.138
+			RETLW	.139
+			RETLW	.141
+			RETLW	.143
+
+			RETLW	.144
+			RETLW	.146
+			RETLW	.148
+			RETLW	.149
+			RETLW	.151
+			RETLW	.153
+			RETLW	.154
+			RETLW	.156
+			RETLW	.158
+			RETLW	.159
+
+			RETLW	.161
+			RETLW	.163
+			RETLW	.165
+			RETLW	.167
+			RETLW	.169
+			RETLW	.170
+			RETLW	.172
+			RETLW	.174
+			RETLW	.176
+			RETLW	.178
+
+			RETLW	.180
+			RETLW	.182
+			RETLW	.185
+			RETLW	.187
+			RETLW	.189
+			RETLW	.191
+			RETLW	.194
+			RETLW	.196
+			RETLW	.199
+			RETLW	.202
+
+			RETLW	.204
+			RETLW	.207
+			RETLW	.211
+			RETLW	.214
+			RETLW	.218
+			RETLW	.222
+			RETLW	.227
+			RETLW	.234
+_MaxPWM_Value		EQU	.250
+			RETLW	_MaxPWM_Value
+TimingTableEnd:
+
+;--------------------------------------------------------------------
+;------- Update PortA based on memory mirror cell ------------
+UpdatePortA:
+			MOVWF	RAMportAtemp
+			MOVF	RAMportA,w
+			MOVWF	PORTA
+			MOVF	RAMportAtemp,w
+			RETURN
+
+;--------------------------------------------------------------------
+;------- Update PortB based on memory mirror cell ------------
+UpdatePortB:
+			MOVWF	RAMportBtemp
+			MOVF	RAMportB,w
+			MOVWF	PORTB
+			MOVF	RAMportBtemp,w
+			RETURN
+
+;--------------------------------------------------------------------
+PowerOnInit:
+			CLRF	PORTA		; turn off everything
+			CLRF	PORTB		;
+
+; Set Bank 1 (80h -ffh)
+			BSF	STATUS,RP0
+			MOVLW	_Init_A1
+			MOVWF	PORTA	; TRISA		;Set data direction for Port_A
+			MOVLW	_Init_B
+			MOVWF	PORTB	; TRISB		;Set data direction for Port_B
+			BCF	STATUS,RP0
+			CLRF	RAMportA
+			CLRF	RAMportA
+; set interrupt values
+			BCF	INTCON,GIE
+			CLRWDT
+			BSF	STATUS,RP0
+; interrupt ob RB0 occurs on falling edge
+			MOVLW	(1<<NOT_RBPU)|(1<<PSA)|(1<<PS2)|(1<<PS1)|(1<<PS0)
+			MOVWF	OPTION_REG
+			BCF	STATUS,RP0
+
+			MOVLW	LOW	_FlashCounter
+			MOVWF	FlashCounterL
+			MOVLW	HIGH	_FlashCounter
+			MOVWF	FlashCounterH
+
+			RETURN
+
+#if 1
+;--------------------------------------------------------------------
+ReturnZero:
+			ANDLW	0x00	; set zero flag
+			RETURN
+			
+;--------------------------------------------------------------------
+ReturnOne:
+			MOVLW	0x01
+UpdateZeroFlag:
+			IORLW	0x00
+			RETURN
+
+;--------------------------------------------------------------------
+; 24LC02 command set:
+_EE_WRITE		EQU	B'10100000'
+_EE_READ		EQU	B'10100001'
+
+; 2048bits/8=256bytes
+;_EE_MaxAddress	EQU	0xFF	; length in bytes
+_EE_MaxAddress	EQU	0x0F	; actually used only 8 bytes
+
+;--------------------------------------------------------------------
+; Read EEPROM Data and verify data integrity
+; Read 16 bytes of data
+VerifyEE_Data:
+			CLRF	EE_AddressL
+EE_ReadAllData01:
+			CALL	ReadByteFromEE
+; here are the data
+			MOVF	EE_DataL,w
+			MOVWF	PowerLevel
+; verify data (read again and compare)
+			CALL	ReadByteFromEE
+			MOVF	EE_DataL,w
+			SUBWF	PowerLevel,w
+			BTFSS	STATUS,Z
+			GOTO	ReadEE_AllDataErr
+; data verified ok
+; check for address
+; compare lower bytes
+			MOVLW	LOW	_EE_MaxAddress
+			SUBWF	EE_AddressL,w
+			BTFSS	STATUS,Z
+			GOTO	EE_ReadAllData02
+; maximum address has been reached
+			GOTO	EE_ReadAllDataRet
+; increment address
+EE_ReadAllData02:
+			INCF	EE_AddressL,f
+			GOTO	EE_ReadAllData01	; continue to process next address
+ReadEE_AllDataErr:
+			MOVLW	_EEPROM_ReadError
+			GOTO	CriticalError
+EE_NoAckError:
+			MOVLW	_EE_NoAckError
+			GOTO	CriticalError
+EE_ReadAllDataRet:
+			RETURN
+
+;--------------------------------------------------------------------
+CriticalError:
+; turn off everything
+			MOVLW	((1<<_OUT0)|(1<<_OUT1)|(1<<_OUT2)|(1<<_OUT3)|(1<<_OUT4)|(1<<_OUT5)|(1<<_OUT6))^0xFF
+			ANDWF	RAMportB,f
+			MOVF	RAMportB,w
+			MOVWF	PORTB
+
+			CLRWDT
+; LED flashing
+			DECFSZ	FlashCounterL,f
+			MOVLW	0xFF
+			SUBWF	FlashCounterL,w
+			BTFSS	STATUS,Z
+			GOTO	CriticalError01
+			DECF	FlashCounterH,f
+			MOVLW	0xFF
+			SUBWF	FlashCounterH,w
+			BTFSS	STATUS,Z
+			GOTO	CriticalError02
+; reload counter
+			MOVLW	LOW	_ErrorFlashCounter
+			MOVWF	FlashCounterL
+			MOVLW	HIGH	_ErrorFlashCounter
+			MOVWF	FlashCounterH
+; opdate LED
+			MOVLW	(1<<_RedLED)
+			XORWF	RAMportA,f
+			MOVF	RAMportA,w
+			MOVWF	PORTA
+			GOTO	CriticalError03
+CriticalError01:
+			GOTO	$+1
+			GOTO	$+1
+			NOP
+CriticalError02:
+			NOP
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	CriticalError03
+CriticalError03:
+
+			GOTO	CriticalError
+
+;--------------------------------------------------------------------
+SetDataDirPICtoEE:
+; set data bit for OUT (from the PIC)
+			BSF	STATUS,RP0	; select bank 1
+			MOVLW	_Init_A2
+			MOVWF	PORTA		; TRISA
+			BCF	STATUS,RP0	; select bank 0
+			RETURN
+
+;--------------------------------------------------------------------
+SetDataDirEEtoPIC:
+; set data bit for IN (from the EE)
+			BSF	STATUS,RP0	; select bank 1
+			MOVLW	_Init_A1
+			MOVWF	PORTA		; TRISA
+			BCF	STATUS,RP0	; select bank 0
+			RETURN
+
+;--------------------------------------------------------------------
+; Generate START bit
+EE_Start:
+			CALL	SetDataDirPICtoEE
+			CALL	EE_SetData
+			CALL	EE_ResetClock
+
+			CALL	EE_SetClock
+			CALL	EE_ResetData		; data line goes low
+							; during high clock
+			CALL	EE_Delay
+			CALL	EE_ResetClock
+
+			RETURN
+
+;--------------------------------------------------------------------
+; Generate STOP bit
+EE_Stop:
+			CALL	SetDataDirPICtoEE
+			CALL	EE_ResetData
+			CALL	EE_SetClock
+			CALL	EE_SetData		; data line goes high
+							; during high clock
+			CALL	EE_Delay
+			CALL	EE_ResetClock
+
+			RETURN
+;--------------------------------------------------------------------
+EE_Delay:
+			RETURN
+
+;--------------------------------------------------------------------
+; in: EE_AddressL
+; out: EE_DataL
+ReadByteFromEE:
+			CALL	EE_Start	; start bit
+
+			MOVLW	_EE_WRITE	; "DUMMY WRITE"
+			CALL	SendEE_Command
+
+			CALL	CheckEE_Ack
+			BTFSS	STATUS,Z
+			GOTO	EE_NoAckError
+
+; send 8-bit (8 bits are valid) of address
+			MOVF	EE_AddressL,w
+			CALL	SendEE_Command
+			CALL	CheckEE_Ack
+			BTFSS	STATUS,Z
+			GOTO	EE_NoAckError
+
+			CALL	EE_Start	; start bit
+
+			MOVLW	_EE_READ	; READ
+			CALL	SendEE_Command
+
+			CALL	CheckEE_Ack
+			BTFSS	STATUS,Z
+			GOTO	EE_NoAckError
+
+			CALL	SetDataDirEEtoPIC
+			CALL	GetEE_Data8
+			CALL	CheckEE_Ack	; there's no ACK this time
+			CALL	EE_Stop		; stop bit
+			RETURN
+
+;--------------------------------------------------------------------
+; in: EE_AddressL
+;     EE_DataL
+WriteByteToEE:
+			CALL	EE_Start	; start bit
+
+			MOVLW	_EE_WRITE	; "DUMMY WRITE"
+			CALL	SendEE_Command
+
+			CALL	CheckEE_Ack
+			BTFSS	STATUS,Z
+			GOTO	EE_NoAckError
+
+; send 8-bit (8 bits are valid) of address
+			MOVF	EE_AddressL,w
+			CALL	SendEE_Command
+			CALL	CheckEE_Ack
+			BTFSS	STATUS,Z
+			GOTO	EE_NoAckError
+
+			MOVF	EE_DataL,w
+			CALL	SendEE_Command
+			CALL	CheckEE_Ack
+			BTFSS	STATUS,Z
+			GOTO	EE_NoAckError
+
+			CALL	SetDataDirEEtoPIC
+			CALL	EE_Stop		; stop bit
+			CALL	Delay10ms
+			RETURN
+
+;--------------------------------------------------------------------
+Delay10ms:
+			CALL	Delay1ms
+			CALL	Delay1ms
+			CALL	Delay1ms
+			CALL	Delay1ms
+			CALL	Delay1ms
+			CALL	Delay1ms
+			CALL	Delay1ms
+			CALL	Delay1ms
+			CALL	Delay1ms
+			GOTO	Delay1ms
+
+;--------------------------------------------------------------------
+Delay1ms:
+#if CLOCK==D'8000000'
+; 2000 cycles
+			MOVLW	D'199'
+			MOVWF	DelayVal01
+Delay1ms1:
+			CLRWDT
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			DECFSZ	DelayVal01,f
+			GOTO	Delay1ms1	; *10
+			NOP
+
+			GOTO	$+1
+			GOTO	$+1
+#else
+	ERROR	"Need corrections"
+#endif
+			RETURN
+
+;--------------------------------------------------------------------
+; out: zero flag is set if OK
+CheckEE_Ack:
+			BCF	Flag,_Success
+			CALL	SetDataDirEEtoPIC
+			CALL	EE_SetData
+
+			CALL	EE_SetClock
+			BTFSS	PORTA,_EE_SDA
+			BSF	Flag,_Success
+			CALL	EE_ResetClock
+			CALL	SetDataDirPICtoEE
+			BTFSC	Flag,_Success
+			GOTO	ReturnZero
+CheckEE_AckNone:
+			MOVLW	0x01	; reset zero flag
+			GOTO	UpdateZeroFlag
+
+;--------------------------------------------------------------------
+; in: W=command
+; 8 bits are to be sent as:
+; 7 6 5 4 3 2 1 0
+SendEE_Command:
+			MOVWF	EE_Command
+			MOVLW	0x08
+			MOVWF	ByteCounter
+SendEE_Cmd01:
+			BTFSS	EE_Command,7
+			CALL	EE_ResetData
+			BTFSC	EE_Command,7
+			CALL	EE_SetData
+			RLF	EE_Command,f
+			CALL	EE_SetClock
+			CALL	EE_ResetClock
+			DECFSZ	ByteCounter,f
+			GOTO	SendEE_Cmd01
+			RETURN
+
+;--------------------------------------------------------------------
+; out: EE_DataL
+GetEE_Data8:
+			CALL	SetDataDirEEtoPIC
+			CALL	EE_SetData
+; get bits 0..7
+			CLRF	EE_DataL
+			MOVLW	0x08
+			MOVWF	ByteCounter
+GetEE_Data8a:
+			BCF	STATUS,C
+			RLF	EE_DataL,f
+
+			CALL	EE_SetClock
+
+			BTFSC	PORTA,_EE_SDA	; 
+			BSF	EE_DataL,0
+
+			CALL	EE_ResetClock
+
+			DECFSZ	ByteCounter,f
+			GOTO	GetEE_Data8a
+			GOTO	SetDataDirPICtoEE
+
+;--------------------------------------------------------------------
+EE_SetData:
+			BSF	RAMportA,_EE_SDA
+			GOTO	UpdatePortA
+;--------------------------------------------------------------------
+EE_ResetData:
+			BCF	RAMportA,_EE_SDA
+			GOTO	UpdatePortA
+;--------------------------------------------------------------------
+EE_SetClock:
+			BSF	RAMportA,_EE_SCL
+			CALL	UpdatePortA
+			GOTO	EE_Delay
+
+;--------------------------------------------------------------------
+EE_ResetClock:
+			BCF	RAMportA,_EE_SCL
+			CALL	UpdatePortA
+			GOTO	EE_Delay
+
+;--------------------------------------------------------------------
+#endif
+			END
+

@@ -1,0 +1,457 @@
+#if PIC18F252
+; 00..FF	
+BASERAM				EQU	0x00
+#endif
+
+RAM_ChecksumH			EQU	BASERAM+0x00
+RAM_ChecksumL			EQU	BASERAM+0x01
+
+ElapsedTimeG			EQU	BASERAM+0x02
+ElapsedTimeH			EQU	BASERAM+0x03
+ElapsedTimeL			EQU	BASERAM+0x04
+
+TimeoutG			EQU	BASERAM+0x05
+TimeoutH			EQU	BASERAM+0x06
+TimeoutL			EQU	BASERAM+0x07
+
+; used by rs232sw.asm
+TempChar			EQU	BASERAM+0x08
+RX_TempChar			EQU	BASERAM+0x09
+temp				EQU	BASERAM+0x0A
+;TimeoutG			EQU	BASERAM+0x0B
+;TimeoutH			EQU	BASERAM+0x0C
+;TimeoutL			EQU	BASERAM+0x0D
+
+DelayValueL			EQU	BASERAM+0x0E
+DelayValueH			EQU	BASERAM+0x0F
+
+RX_ErrorCode			EQU	BASERAM+0x10
+RX_TimeoutCounterG		EQU	BASERAM+0x11
+RX_TimeoutCounterH		EQU	BASERAM+0x12
+RX_TimeoutCounterL		EQU	BASERAM+0x13
+
+TestByte			EQU	BASERAM+0x14
+; used by RingDetect
+RingDetectStatus		EQU	BASERAM+0x15
+RingsCounter			EQU	BASERAM+0x16
+RingDataTemp			EQU	BASERAM+0x17
+
+ReceivedByte			EQU	BASERAM+0x18
+ErrorCode			EQU	BASERAM+0x19
+
+Flag				EQU	BASERAM+0x1A
+_RX_Error			EQU	0x0
+_DisplayCallingPartyNumber	EQU	0x1
+_Success			EQU	0x2
+_ArmDisarmButtonEntry		EQU	0x3
+_ME_RX_Performance		EQU	0x4
+; used in AT command communications
+_ME_AnswerOK			EQU	0x5
+_ME_AnswerRing			EQU	0x6
+_InputVoltageMeasured		EQU	0x7
+
+ME_Flags			EQU	BASERAM+0x1B
+_RingDetected			EQU	0x0
+_AnswerNeeded			EQU	0x1
+_CallingPartyIdentified		EQU	0x2
+_ResponseReceived		EQU	0x3
+_Passed				EQU	0x4
+_LowOrHigh			EQU	0x5
+_Exit				EQU	0x6	; used by PDU_Decode
+
+; used by SendCommandToME
+CommandNumber			EQU	BASERAM+0x1C
+StringAddressH			EQU	BASERAM+0x1D
+StringAddressL			EQU	BASERAM+0x1E
+
+HexValue			EQU	BASERAM+0x1F
+
+ME_LED_ElapsedTimeG		EQU	BASERAM+0x20
+ME_LED_ElapsedTimeH		EQU	BASERAM+0x21
+ME_LED_ElapsedTimeL		EQU	BASERAM+0x22
+
+ME_LED_TimeoutG			EQU	BASERAM+0x23
+ME_LED_TimeoutH			EQU	BASERAM+0x24
+ME_LED_TimeoutL			EQU	BASERAM+0x25
+
+USER_LED_ElapsedTimeG		EQU	BASERAM+0x26
+USER_LED_ElapsedTimeH		EQU	BASERAM+0x27
+USER_LED_ElapsedTimeL		EQU	BASERAM+0x28
+
+USER_LED_TimeoutG		EQU	BASERAM+0x29
+USER_LED_TimeoutH		EQU	BASERAM+0x2A
+USER_LED_TimeoutL		EQU	BASERAM+0x2B
+
+; used by RingDetect
+RingLED_CounterG		EQU	BASERAM+0x2C
+RingLED_CounterH		EQU	BASERAM+0x2D
+RingLED_CounterL		EQU	BASERAM+0x2E
+RingLED_FlashCounterH		EQU	BASERAM+0x2F
+RingLED_FlashCounterL		EQU	BASERAM+0x30
+
+;--------------------------------------------------------------------
+ME_ProcessState			EQU	BASERAM+0x31
+ME_ProcessStatePrev		EQU	BASERAM+0x32
+
+ME_ElapsedTimeG			EQU	BASERAM+0x33
+ME_ElapsedTimeH			EQU	BASERAM+0x34
+ME_ElapsedTimeL			EQU	BASERAM+0x35
+
+ME_TimeoutG			EQU	BASERAM+0x36
+ME_TimeoutH			EQU	BASERAM+0x37
+ME_TimeoutL			EQU	BASERAM+0x38
+;--------------------------------------------------------------------
+ME_LED_State			EQU	BASERAM+0x39
+_NoME_Response			EQU	0x00
+_WaitingPIN			EQU	0x00	; _NoME_Response
+_UnuseableME			EQU	0x01
+_UnsupportedME			EQU	0x02
+_WaitingNetwork			EQU	0x03
+_ConnectedToNetwork		EQU	0x04
+_Ring				EQU	0x05
+_MaxME_LED_State		EQU	0x06
+ME_LED_StatePrev		EQU	BASERAM+0x3A
+
+Offset				EQU	BASERAM+0x3B
+;
+TTX_DataPointerH		EQU	BASERAM+0x3C
+TTX_DataPointerL		EQU	BASERAM+0x3D
+TTX_ByteCounterH		EQU	BASERAM+0x3E
+TTX_ByteCounterL		EQU	BASERAM+0x3F
+
+;--------------------------------------------------------------------
+USER_ElapsedTimeG		EQU	BASERAM+0x40
+USER_ElapsedTimeH		EQU	BASERAM+0x41
+USER_ElapsedTimeL		EQU	BASERAM+0x42
+
+USER_TimeoutG			EQU	BASERAM+0x43
+USER_TimeoutH			EQU	BASERAM+0x44
+USER_TimeoutL			EQU	BASERAM+0x45
+
+;--------------------------------------------------------------------
+USER_LED_State			EQU	BASERAM+0x46
+_USER_LED_Off			EQU	0x00
+_USER_LED_Ready			EQU	0x01
+_USER_LED_Activated		EQU	0x02
+_USER_LED_Armed			EQU	0x03
+_USER_LED_PreAlarm		EQU	0x04
+_USER_LED_Alarm			EQU	0x05
+_USER_LED_Panic			EQU	0x06
+_MaxUSER_LED_State		EQU	0x07
+USER_LED_StatePrev		EQU	BASERAM+0x47
+
+;--------------------------------------------------------------------
+USER_ProcessState		EQU	BASERAM+0x48
+;--------------------------------------------------------------------
+ADC_CounterH			EQU	BASERAM+0x49
+ADC_CounterL			EQU	BASERAM+0x4A
+
+InputVoltageI			EQU	BASERAM+0x4B
+InputVoltageD			EQU	BASERAM+0x4C
+
+ADC_DataH			EQU	BASERAM+0x4D
+ADC_DataL			EQU	BASERAM+0x4E
+
+;--------------------------------------------------------------------
+AlarmFlags			EQU	BASERAM+0x4F
+_EnableSMS			EQU	0x0
+_EnableCalls			EQU	0x1
+_StatusSMS_SentOK		EQU	0x2
+
+;--------------------------------------------------------------------
+CallLengthH			EQU	BASERAM+0x50
+CallLengthL			EQU	BASERAM+0x51
+
+;--------------------------------------------------------------------
+; used by ser_hw02.asm
+KeepFSR2H			EQU	BASERAM+0x52
+KeepFSR2L			EQU	BASERAM+0x53
+
+TX_DataPointerH			EQU	BASERAM+0x54
+TX_DataPointerL			EQU	BASERAM+0x55
+TX_ByteCounterH			EQU	BASERAM+0x56
+TX_ByteCounterL			EQU	BASERAM+0x57
+
+RX_DataPointerH			EQU	BASERAM+0x58
+RX_DataPointerL			EQU	BASERAM+0x59
+RX_ByteCounterH			EQU	BASERAM+0x5A
+RX_ByteCounterL			EQU	BASERAM+0x5B
+
+KeepW_Send			EQU	BASERAM+0x5C
+
+; used by GetNumberOfCallingParty
+GNCP_CharOffset			EQU	BASERAM+0x5D
+GNCP_Temp			EQU	BASERAM+0x5E
+GNCP_NumberLength		EQU	BASERAM+0x5F
+GNCP_ProcessState		EQU	BASERAM+0x60
+
+; used by PrintCallingPartyNumber and SendSMS_UserData
+ByteCounter			EQU	BASERAM+0x61
+
+; used by ME_VErifyAnswer
+StringNumber			EQU	BASERAM+0x62
+CharOffset			EQU	BASERAM+0x63
+ME_TempChar			EQU	BASERAM+0x64
+StringLength			EQU	BASERAM+0x65
+
+; used by ParseNetworkReg
+CurrentLAC			EQU	BASERAM+0x66	; word
+CurrentCID			EQU	BASERAM+0x68	; word
+; used by ParseNetworkReg
+PNR_CharOffset			EQU	BASERAM+0x6A
+PNR_State			EQU	BASERAM+0x6B
+_PNR_ParsePrefix		EQU	0x00
+_PNR_ParseFirstParam		EQU	0x01
+_PNR_ParseNetRegStatus		EQU	0x02
+_PNR_ParseLAC			EQU	0x03
+_PNR_ParseCID			EQU	0x04
+_PNR_ParseFinishedErr		EQU	0x05
+_PNR_ParseFinished		EQU	0x06
+_PNR_ParseFinishedAll		EQU	0x07
+PNR_TempChar			EQU	BASERAM+0x6C
+FirstParam			EQU	BASERAM+0x6D
+NetRegStatus			EQU	BASERAM+0x6E
+QuoteCount			EQU	BASERAM+0x6F	; not used for now
+; used by ParseParamDecimal8
+Digit8				EQU	BASERAM+0x70
+; used by ParseParamHex16
+Hex16L				EQU	BASERAM+0x71
+Hex16H				EQU	BASERAM+0x70
+CID_ValidityCounterH		EQU	BASERAM+0x72
+CID_ValidityCounterL		EQU	BASERAM+0x73
+;--------------------------------------------------------------------
+LastValidLAC			EQU	BASERAM+0x74 ; word
+LastValidCID			EQU	BASERAM+0x76 ; word
+;--------------------------------------------------------------------
+V_Batt_In_ADC_H			EQU	BASERAM+0x78
+V_Batt_In_ADC_L			EQU	BASERAM+0x79
+
+V_Batt_ADC_H			EQU	BASERAM+0x7A
+V_Batt_ADC_L			EQU	BASERAM+0x7B
+
+V_SourceADC_H			EQU	BASERAM+0x7C
+V_SourceADC_L			EQU	BASERAM+0x7D
+
+ADC_SampleCounter		EQU	BASERAM+0x7E
+
+BATTERY_ProcessState		EQU	BASERAM+0x7F
+
+BATTERY_ElapsedTimeG		EQU	BASERAM+0x80
+BATTERY_ElapsedTimeH		EQU	BASERAM+0x81
+BATTERY_ElapsedTimeL		EQU	BASERAM+0x82
+
+BATTERY_TimeoutG		EQU	BASERAM+0x83
+BATTERY_TimeoutH		EQU	BASERAM+0x84
+BATTERY_TimeoutL		EQU	BASERAM+0x85
+
+SumV_Batt_In_ADC_G		EQU	BASERAM+0x86
+SumV_Batt_In_ADC_H		EQU	BASERAM+0x87
+SumV_Batt_In_ADC_L		EQU	BASERAM+0x88
+
+SumV_Batt_ADC_G			EQU	BASERAM+0x89
+SumV_Batt_ADC_H			EQU	BASERAM+0x8A
+SumV_Batt_ADC_L			EQU	BASERAM+0x8B
+
+SumV_SourceADC_G		EQU	BASERAM+0x8C
+SumV_SourceADC_H		EQU	BASERAM+0x8D
+SumV_SourceADC_L		EQU	BASERAM+0x8E
+
+BatteryChargeCurrentH		EQU	BASERAM+0x8F
+BatteryChargeCurrentL		EQU	BASERAM+0x90
+
+;BatteryChargeTimerH		EQU	BASERAM+0x91
+;BatteryChargeTimerL		EQU	BASERAM+0x92
+
+;BatteryStatus			EQU	BASERAM+0x93
+
+BATTERY_LED_ElapsedTimeG	EQU	BASERAM+0x94
+BATTERY_LED_ElapsedTimeH	EQU	BASERAM+0x95
+BATTERY_LED_ElapsedTimeL	EQU	BASERAM+0x96
+
+BATTERY_LED_TimeoutG		EQU	BASERAM+0x97
+BATTERY_LED_TimeoutH		EQU	BASERAM+0x98
+BATTERY_LED_TimeoutL		EQU	BASERAM+0x99
+
+BATTERY_LED_State		EQU	BASERAM+0x9A
+_BATTERY_LED_Off		EQU	0x00
+_BATTERY_LED_Ready		EQU	0x01
+_BATTERY_LED_Overcharged	EQU	0x02
+_BATTERY_LED_Overdischarged	EQU	0x03
+_BATTERY_LED_OnBatteryOk	EQU	0x04
+_BATTERY_LED_OnBatteryLow	EQU	0x05
+_BATTERY_LED_ReplaceBattery	EQU	0x06
+_BATTERY_LED_ChargingHigh	EQU	0x07
+_BATTERY_LED_ChargingLow	EQU	0x08
+_MaxBATTERY_LED_State		EQU	0x09
+BATTERY_LED_StatePrev		EQU	BASERAM+0x9B
+
+;--------------------------------------------------------------------
+; begin - do not modify the following order
+ButtonStage			EQU	BASERAM+0x9C	;
+ButtonFlags			EQU	ButtonStage	;
+_ButtonPressed			EQU	4
+_ButtonCurrentlyPressed		EQU	5
+_ButtonReleased			EQU	6
+_ButtonTimeout			EQU	7
+ButtonCounterH			EQU	BASERAM+0x9D	;
+ButtonCounterL			EQU	BASERAM+0x9E	;
+
+ButtonMask			EQU	BASERAM+0x9F
+
+; define your button(s)
+ArmDisarmButtonStage		EQU	BASERAM+0xA0
+ArmDisarmButtonFlags		EQU	ArmDisarmButtonStage
+ArmDisarmButtonCounterH		EQU	BASERAM+0xA1
+ArmDisarmButtonCounterL		EQU	BASERAM+0xA2
+;--------------------------------------------------------------------
+TraceToTerminalFlag		EQU	BASERAM+0xA3
+_TraceME_Commands		EQU	0x0
+_TraceME_Responses		EQU	0x1
+_TraceME_ProcessChange		EQU	0x2
+
+;--------------------------------------------------------------------
+; used by Bin2BCD
+bcd1				EQU	BASERAM+0xA4
+bcd2				EQU	BASERAM+0xA5
+bcd3				EQU	BASERAM+0xA6
+BinH				EQU	BASERAM+0xA7	; reuse
+BinL				EQU	BASERAM+0xA8	; reuse
+;--------------------------------------------------------------------
+NumberOfAttemptsToCall		EQU	BASERAM+0xA9
+NumberOfAttemptsToSendSMS	EQU	BASERAM+0xAA
+
+;--------------------------------------------------------------------
+; used by ParseSMS
+SMS_TempChar			EQU	BASERAM+0xAB
+SMS_LengthOfSMSC_Info		EQU	BASERAM+0xAC
+;SMS_ServCenterNumber		EQU	BASERAM+0xNN	; char buffer
+;_SMS_ServCenterNumberLength	EQU	D'16'
+SMS_SenderNumberLength		EQU	BASERAM+0xAD
+SMS_TypeOfAddressOfSenderNumber	EQU	BASERAM+0xAE
+
+;SMS_SenderNumber		EQU	BASERAM+0xNN
+;_SMS_SenderNumberLength	EQU	D'16'
+;CallingPartyNumberBuffer	EQU	BASERAM+0xNN
+;_CallingPartyNumberBufferLength	EQU	D'16'
+; TP-PID. Protocol identifier.
+
+;--------------------------------------------------------------------
+SMS_TP_PID			EQU	BASERAM+0xAF
+; TP-DCS. Data coding scheme
+SMS_TP_DCS			EQU	BASERAM+0xB0
+; Time stamp
+;SMS_TP_SCTS			EQU	BASERAM+0xB1 ; 7 bytes
+SMS_TP_SCTS_YY			EQU	BASERAM+0xB1	; year
+SMS_TP_SCTS_MM			EQU	BASERAM+0xB2	; month
+SMS_TP_SCTS_DD			EQU	BASERAM+0xB3	; day
+SMS_TP_SCTS_HH			EQU	BASERAM+0xB4	; hours
+SMS_TP_SCTS_MIN			EQU	BASERAM+0xB5	; minutes
+SMS_TP_SCTS_SS			EQU	BASERAM+0xB6	; seconds
+SMS_TP_SCTS_TZ			EQU	BASERAM+0xB7	; timezone
+
+; TP-UDL. User data length, length of message
+SMS_TP_UDL			EQU	BASERAM+0xB8
+
+SMS_ParseState			EQU	BASERAM+0xB9
+; also used by ParseSMS
+;--------------------------------------------------------------------
+SMS_CharOffset			EQU	BASERAM+0xBA
+
+SMS_Index			EQU	BASERAM+0xBB
+SMS_Stat			EQU	BASERAM+0xBC
+SMS_Alpha			EQU	BASERAM+0xBD
+SMS_Length			EQU	BASERAM+0xBE
+;--------------------------------------------------------------------
+; used by ParseSMS_Storage
+SMSS_TempChar			EQU	SMS_TempChar
+SMSS_ParseState			EQU	SMS_ParseState
+SMSS_CharOffset			EQU	SMS_CharOffset
+SMSS_StringLength		EQU	SMS_Length
+SMSS_String			EQU	BASERAM+0xC3	; 2 bytes
+
+SMSS_Mem1_Used			EQU	BASERAM+0xC5
+SMSS_Mem1_Total			EQU	BASERAM+0xC6
+SMSS_Mem2_Used			EQU	BASERAM+0xC7
+SMSS_Mem2_Total			EQU	BASERAM+0xC8
+SMSS_Mem3_Used			EQU	BASERAM+0xC9
+SMSS_Mem3_Total			EQU	BASERAM+0xCA
+
+;--------------------------------------------------------------------
+SMS_ReadIndex			EQU	BASERAM+0xCB
+
+;--------------------------------------------------------------------
+; used by ParseReadSMS_Response
+SMSR_TempChar			EQU	SMS_TempChar
+SMSR_ParseState			EQU	SMS_ParseState
+SMSR_CharOffset			EQU	SMS_CharOffset
+SMSR_TempLength			EQU	BASERAM+0xCF
+SMSR_SC_NumLength		EQU	BASERAM+0xD0
+
+;--------------------------------------------------------------------
+PDU_DataBufferPointerH		EQU	BASERAM+0xD1
+PDU_DataBufferPointerL		EQU	BASERAM+0xD2
+
+PDU_Offset			EQU	BASERAM+0xD3
+;--------------------------------------------------------------------
+; for encoding/decoding user data
+PDU_BinaryDataBlock		EQU	BASERAM+0xD4
+_PDU_BinaryDataBlockLength	EQU	D'7'
+PDU_CharDataBlock		EQU	BASERAM+0xDB
+_PDU_CharDataBlockLength	EQU	D'8'
+; length of SMS user encoded data
+SMS_UserDataLength		EQU	BASERAM+0xE3
+
+PDU_DecKeepFSR2H		EQU	BASERAM+0xE4
+PDU_DecKeepFSR2L		EQU	BASERAM+0xE5
+PDU_DecUDL_Counter		EQU	BASERAM+0xE6
+;--------------------------------------------------------------------
+BatteryMainProcessState		EQU	BASERAM+0xE7
+
+;--------------------------------------------------------------------
+SourceVoltageI			EQU	BASERAM+0xE8
+SourceVoltageD			EQU	BASERAM+0xE9
+
+BatteryInVoltageI		EQU	BASERAM+0xEA
+BatteryInVoltageD		EQU	BASERAM+0xEB
+
+BatteryVoltageI			EQU	BASERAM+0xEC
+BatteryVoltageD			EQU	BASERAM+0xED
+
+BatteryInVoltageBinH		EQU	BASERAM+0xEE
+BatteryInVoltageBinL		EQU	BASERAM+0xEF
+BatteryVoltageBinH		EQU	BASERAM+0xF0
+BatteryVoltageBinL		EQU	BASERAM+0xF1
+
+ChargeCurrentH			EQU	BASERAM+0xF2
+ChargeCurrentL			EQU	BASERAM+0xF3
+
+temp1				EQU	BASERAM+0xF4
+BCD_H				EQU	BASERAM+0xF5
+BCD_L				EQU	BASERAM+0xF6
+
+;--------------------------------------------------------------------
+
+; received message data
+SMS_MessageData			EQU	BASERAM+0x100
+_SMS_MessageDataLength		EQU	D'160'+1	;
+
+TTX_DataBuffer			EQU	SMS_MessageData+_SMS_MessageDataLength
+_TTX_DataBufferLength		EQU	0x280-TTX_DataBuffer
+
+TX_DataBuffer			EQU	0x280	; 
+_TX_DataBufferLength		EQU	D'128'
+
+RX_DataBuffer			EQU	0x300	; 
+_RX_DataBufferLength		EQU	D'256'+D'128'	; D'256'*3
+
+PDU_BinaryDataBuffer		EQU	0x500
+_PDU_BinaryDataBufferLength	EQU	D'256'
+
+;--------------------------------------------------------------------
+SMS_SenderNumber		EQU	0x480
+_SMS_SenderNumberLength		EQU	D'16'
+CallingPartyNumberBuffer	EQU	0x490
+_CallingPartyNumberBufferLength	EQU	D'16'
+SMS_ServCenterNumber		EQU	0x4A0	; char buffer
+_SMS_ServCenterNumberLength	EQU	D'16'
+

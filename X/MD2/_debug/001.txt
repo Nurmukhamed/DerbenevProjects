@@ -1,0 +1,211 @@
+;--------------------------------------------------------------------; used RAM:; XmodemCRC_H           EQU     BASERAM+0x00; XmodemCRC_L           EQU     BASERAM+0x01; xCRC_Counter          EQU     BASERAM+0x02; XmodemBlockSize       EQU     BASERAM+0x03; XmodemByteCounter     EQU     BASERAM+0x04; XmodemBlockNumber     EQU     BASERAM+0x05    ; starting from 0x01, 0xFF rolls to 0x00; XmodemBlockNumberPrev EQU     BASERAM+0x06; XmodemRetryCounter    EQU     BASERAM+0x07;--------------------------------------------------------------------; constants_XmodemSOH      EQU     0x01_XmodemEOT      EQU     0x04_XmodemACK      EQU     0x06_XmodemNAK      EQU     0x15_XmodemCAN      EQU     0x18_XmodemC        EQU     0x43;--------------------------------------------------------------------; Receive Xmodem data from COM1 and send them to COM2XmodemTest:#if 1;                       CALL   InitSerial1;                       CALL   InitSerial2;                      CALL    ResetModem                       CALL    EnableInterruptsXmodemTestLoopStart:                        CALL    XmodemProcessInitXmodemTestLoopNxt:                        MOVLW   D'10'                        MOVWF   XmodemRetryCounterXmodemTestLoop00:                        CALL    SetModem10_SecTimeout                        CALL    ModemClearElapsedTimeXmodemTestLoop01:                        CALL    RX_TX1                        CALL    RX_TX2;                        CALL    MRX_TX; get data from the Modem                CALL    RX1_QueueStatusEmpty;                CALL    MRX_QueueStatusEmpty                BZ      XmodemTestLoop02 ; still no data from the modem                        CALL    GetByteFromRX1_Queue;                        CALL    PutByteToTX2_Queue;                        CALL    GetByteFromMRX_Queue                        CALL    XmodemProcess                        BZ      XmodemTestLoopF         ; finished                        CALL    ModemClearElapsedTime                        BRA     XmodemTestLoop02; check Xmodem process stateXmodemTestLoopF:                        MOVLW   _XmodemFinishedOk                        SUBWF   XmodemProcessState,w                        BZ      XmodemTestLoopF_OK                        MOVLW   _XmodemFinishedErr                        SUBWF   XmodemProcessState,w                        BZ      XmodemTestLoopF_Err                        MOVLW   _XmodemFinishedFin                        SUBWF   XmodemProcessState,w                        BZ      XmodemTestLoopF_Fin; error                BRA     XmodemTestLoopF_Err                        BRA     XmodemTestLoop02XmodemTestLoopF_OK:; send 'ACK'                        MOVLW   _XmodemACK                        CALL    PutByteToTX1_Queue                        CALL    SendXmodemBufferToSerial2                        MOVLW   _XmodemWaitStart                ; prepare for the next data packet                        MOVWF   XmodemProcessState                        BRA     XmodemTestLoopNxtXmodemTestLoopF_Err:; send 'NAK'                        MOVLW   _XmodemNAK                        CALL    PutByteToTX1_Queue                        BRA     XmodemTestLoop02XmodemTestLoopF_Fin:; normal exit; send 'ACK'                        MOVLW   _XmodemACK                        CALL    PutByteToTX1_Queue                        BRA     XmodemTestExitXmodemTestLoop02:#if 0; get data from COM1                CALL    RX1_QueueStatusEmpty                BZ      XmodemTestLoop03 ; still no data from SERIAL1                        CALL    GetByteFromRX1_QueueXmodemTestLoop03:; get data from COM2                CALL    RX2_QueueStatusEmpty                BZ      XmodemTestLoop04 ; still no data from SERIAL1                        CALL    GetByteFromRX2_QueueXmodemTestLoop04:#endif                        CALL    ModemIncTimeTimeoutCheck                        BTFSS   STATUS,Z                        GOTO    XmodemTestLoop01; timeout; send 'NAK'                        MOVLW   _XmodemNAK                        CALL    PutByteToTX1_Queue                        DECFSZ  XmodemRetryCounter,f                        BRA     XmodemTestLoop00        ; try over again;                        BRA     XmodemTestExitXmodemTestExit:; Flush SERIAL1 and Serial2 buffersXmodemFlush:                        CALL    RX_TX1                        CALL    RX_TX2;                        CALL    MRX_TX                CALL    RX1_QueueStatusEmpty                BZ      XmodemFlush01 ; still no data from SERIAL1                CALL    GetByteFromRX1_QueueXmodemFlush01:                CALL    RX2_QueueStatusEmpty                BZ      XmodemFlush02 ; still no data from SERIAL2                CALL    GetByteFromRX2_QueueXmodemFlush02:                CALL    TX1_QueueStatusEmpty                BNZ     XmodemFlush             ; still data to be sent                CALL    TX2_QueueStatusEmpty                BNZ     XmodemFlush             ; still data to be sent#endif                RETURN#if 1;--------------------------------------------------------------------SendXmodemBufferToSerial2:                        LFSR    FSR0,XmodemReadBuffer                        MOVLW   D'128'                        MOVWF   XmodemByteCounterSendXmodemBufferToSerial2A:                        MOVF    POSTINC0,w                        CALL    PutByteToTX2_Queue                        DECFSZ  XmodemByteCounter,f                        BRA     SendXmodemBufferToSerial2A                        RETURN;--------------------------------------------------------------------XmodemProcessInit:; initialize variables                        MOVLW   0x01                    ; initial value                        MOVWF   XmodemBlockNumberPrev                        MOVLW   _XmodemWaitStart                        MOVWF   XmodemProcessState                        RETURN;--------------------------------------------------------------------; out: zero flag is set if _FinishedOk or _FinishedErrXmodemProcess:; keep WREG                                MOVWF   XmodemTempChar                        MOVF    XmodemProcessState,w                                MOVLW   _NumberOfXmodemProcessStates                                SUBWF   XmodemProcessState,w                     ; W:=State-nn                                BTFSC   STATUS,C                                GOTO    XmodemBranchError                ; C=0 if (-)                                MOVF    XmodemProcessState,w                                MOVWF   ProcessMdmOffsetL                                CLRF    ProcessMdmOffsetH#if _NEXT_CMD==4; multiply by 4                                BCF     STATUS,C                                RLCF    ProcessMdmOffsetL,f                                RLCF    ProcessMdmOffsetH,f                                RLCF    ProcessMdmOffsetL,f                                RLCF    ProcessMdmOffsetH,f#else                ERROR#endif                                MOVLW   LOW XmodemBranchTable            ;                                ADDWF   ProcessMdmOffsetL,f             ;                                MOVLW   HIGH XmodemBranchTable                                ADDWFC  ProcessMdmOffsetH,w                                MOVWF   PCLATH                                MOVF    ProcessMdmOffsetL,w                                             MOVWF   PCL                     ; load computed offset in PCLXmodemBranchTable:_XmodemWaitStart                EQU     ($-XmodemBranchTable)/_NEXT_CMD  ; 00                                GOTO    XmodemWaitStart_XmodemWaitBlockNumber          EQU     ($-XmodemBranchTable)/_NEXT_CMD  ;                                 GOTO    XmodemWaitBlockNumber_XmodemWaitBlockNumberC         EQU     ($-XmodemBranchTable)/_NEXT_CMD  ;                                 GOTO    XmodemWaitBlockNumberC_XmodemReadData                 EQU     ($-XmodemBranchTable)/_NEXT_CMD  ;                                 GOTO    XmodemReadData_XmodemReadChecksum             EQU     ($-XmodemBranchTable)/_NEXT_CMD  ;                                 GOTO    XmodemReadChecksum_XmodemFinishedOk               EQU     ($-XmodemBranchTable)/_NEXT_CMD  ;                                 GOTO    XmodemFinishedOk_XmodemFinishedErr              EQU     ($-XmodemBranchTable)/_NEXT_CMD  ;                                 GOTO    XmodemFinishedErr_XmodemFinishedFin              EQU     ($-XmodemBranchTable)/_NEXT_CMD  ;                                 GOTO    XmodemFinishedFinXmodemBranchTable_End           EQU     $_NumberOfXmodemProcessStates    EQU     (XmodemBranchTable_End-XmodemBranchTable)/_NEXT_CMDXmodemBranchError:               ; System error                        MOVLW   _XmodemBranchError       ; error code                        GOTO    CriticalErrorHalt                        RETURN;--------------------------------------------------------------------XmodemProcessRetZ:                        BSF     STATUS,Z                        RETURN;--------------------------------------------------------------------XmodemProcessRetNZ:                        BCF     STATUS,Z                        RETURN;--------------------------------------------------------------------XmodemWaitStart:                        MOVLW   _XmodemSOH                        SUBWF    XmodemTempChar,w                        BZ      XmodemWaitStart01       ; Start detected                        MOVLW   _XmodemEOT                        SUBWF    XmodemTempChar,w                        BZ      XmodemWaitStart02       ; EOT detected                        BRA     XmodemWaitStartRet; change stateXmodemWaitStart01:                        MOVLW   _XmodemWaitBlockNumber                        MOVWF   XmodemProcessState                        BRA     XmodemWaitStartRet;ýüûúùø÷öõôóòñðïîíìëêéèçæåäãâáàßÞÝÜÛÚÙØ×ÖÕÔÓÒÑÐÏÎÍÌËÊÉÈÇÆÅÄÃÂÁÀ¿¾½¼»º¹¸·¶µ´³²±°¯®­¬«ª©¨§¦¥¤£¢¡ Ÿžœ›š™˜—–•”“’‘ŽŒ‹Š‰ˆ‡†…„ƒ‚€~}|{zyxwvutsrqponmlkjihgfedcba`_^]\[ZYXWVUTSRQPONMLKJIHGFEDCBA@?>=<;:9876543210/.-,+*)('&%$#"! 
+	 ÿ
+Critical Error. Code: 46
+0000 47 00 00 01  00 00 00 02  00 00 00 03  00 00 00 05  
+0010 01 00 00 01  FF 90 00 FF  00 00 00 00  00 00 00 00  
+0020 00 00 00 00  20 0E 75 30  0E 75 30 00  00 00 00 0A  
+0030 11 00 00 00  00 00 00 00  EF 00 08 08  00 00 00 FF  
+0040 00 FE 46 47  00 F0 5A 00  00 EE 00 00  00 00 00 00  
+0050 00 00 00 00  00 00 01 01  00 0C 40 00  0A 2A 21 00  
+0060 80 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0070 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0080 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0090 00 00 00 00  00 00 5A 21  00 00 F8 05  06 0A 05 00  
+00A0 40 10 00 00  00 7E 31 00  00 08 F7 31  00 00 09 5A  
+00B0 5A 5A 21 20  00 01 08 0A  FF 90 05 00  56 00 00 00  
+00C0 00 00 00 00  00 00 0D B8  00 00 0D 03  06 83 31 00  
+00D0 00 02 00 00  00 08 F6 4E  01 4E 01 00  00 0D 00 00  
+00E0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+00F0 00 00 00 00  00 00 00 00  00 FF 00 00  FF 00 00 00  
+0100 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0110 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0120 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0130 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0140 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0150 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0160 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0170 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0180 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0190 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+01A0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+01B0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+01C0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+01D0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+01E0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+01F0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0200 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0210 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0220 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0230 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0240 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0250 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0260 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0270 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0280 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0290 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+02A0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+02B0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+02C0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+02D0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+02E0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+02F0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0300 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0310 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0320 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0330 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0340 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0350 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0360 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0370 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0380 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0390 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+03A0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+03B0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+03C0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+03D0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+03E0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+03F0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0400 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0410 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0420 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0430 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0440 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0450 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0460 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0470 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0480 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0490 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+04A0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+04B0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+04C0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+04D0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+04E0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+04F0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0500 FF 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0510 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0520 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0530 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0540 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0550 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0560 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0570 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0580 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0590 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+05A0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+05B0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+05C0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+05D0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+05E0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+05F0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0600 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0610 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0620 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0630 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0640 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0650 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0660 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0670 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0680 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0690 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+06A0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+06B0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+06C0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+06D0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+06E0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+06F0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0700 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0710 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0720 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0730 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0740 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0750 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0760 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0770 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0780 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0790 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+07A0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+07B0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+07C0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+07D0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+07E0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+07F0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0800 20 6E 6F 74  20 63 75 72  72 65 6E 74  6C 79 20 69  
+0810 6D 70 6C 65  6D 65 6E 74  65 64 21 0D  0A 43 4F 4D  
+0820 6E 5F 4D 4F  44 45 2C 20  77 68 65 72  65 20 6E 3D  
+0830 30 2E 2E 31  20 0D 0A 20  30 78 30 30  20 2D 20 74  
+0840 65 78 74 2C  20 30 78 30  31 20 2D 20  62 69 6E 61  
+0850 72 79 20 0D  0A 20 4E 6F  74 65 3A 20  43 4F 4D 6E  
+0860 5F 4D 4F 44  45 20 69 73  20 6E 6F 74  20 63 75 72  
+0870 72 65 6E 74  6C 79 20 69  6D 70 6C 65  6D 65 6E 74  
+0880 65 64 21 0D  0A 44 65 76  69 63 65 20  6F 70 65 72  
+0890 61 74 69 6E  67 20 6D 6F  64 65 73 3A  20 42 6F 6F  
+08A0 74 6C 6F 61  64 65 72 2C  20 52 42 6F  6F 74 6C 6F  
+08B0 61 64 65 72  2C 20 43 4F  4E 46 49 47  2C 20 4C 4F  
+08C0 43 41 4C 2C  20 72 65 6D  6F 74 65 3A  20 49 4E 2C  
+08D0 20 4F 55 54  20 0D 0A 0D  0A 4D 44 32  5F 49 4E 5F  
+08E0 52 45 41 44  59 3E 20 74  72 61 6E 73  70 61 72 65  
+08F0 6E 74 5F 63  6F 6D 31 53  50 4F 4E 53  45 20 69 73  
+0900 20 58 6D 6F  64 65 6D 57  61 69 74 53  74 61 72 74  
+0910 52 65 74 0D  58 6D 6F 64  65 6D 57 61  69 74 53 74  
+0920 61 72 74 52  65 74 3A 0D  20 20 20 20  20 20 20 20  
+0930 20 20 20 20  20 20 20 20  20 20 20 20  20 20 20 20  
+0940 42 52 41 20  20 20 20 20  58 6D 6F 64  65 6D 50 72  
+0950 6F 63 65 73  73 52 65 74  4E 5A 20 63  68 61 6E 67  
+0960 65 20 73 74  61 74 65 0D  58 6D 6F 64  65 6D 57 61  
+0970 69 74 53 74  61 72 74 30  32 3A 0D 20  20 20 20 20  
+0980 20 20 20 20  20 20 20 20  20 20 20 20  20 20 20 20  
+0990 20 20 20 4D  4F 56 4C 57  20 20 20 5F  58 6D 6F 64  
+09A0 65 6D 46 69  6E 69 73 68  65 64 46 69  6E 0D 20 20  
+09B0 20 20 20 20  20 20 20 20  20 20 20 20  20 20 20 20  
+09C0 20 20 20 20  20 20 4D 4F  56 57 46 20  20 20 58 6D  
+09D0 6F 64 65 6D  50 72 6F 63  65 73 73 53  74 61 74 65  
+09E0 0D 20 20 20  20 20 20 20  20 20 20 20  20 20 20 20  
+09F0 20 20 20 20  20 20 20 20  20 42 52 41  20 20 20 20  
+0A00 00 72 61 6E  73 70 61 72  65 6E 74 5F  63 6F 6D 31  
+0A10 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0A20 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0A30 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0A40 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0A50 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0A60 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0A70 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0A80 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0A90 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0AA0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0AB0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0AC0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0AD0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0AE0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0AF0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0B00 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0B10 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0B20 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0B30 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0B40 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0B50 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0B60 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0B70 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0B80 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0B90 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0BA0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0BB0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0BC0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0BD0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0BE0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0BF0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0C00 00 00 02 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0C10 00 00 00 00  00 04 00 00  00 00 00 14  00 00 00 00  
+0C20 00 00 00 00  00 00 00 00  00 00 00 01  00 00 00 00  
+0C30 00 FF 00 00  00 FF 00 00  00 FF 00 00  00 00 00 00  
+0C40 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0C50 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0C60 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0C70 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0C80 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0C90 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0CA0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0CB0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0CC0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0CD0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0CE0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  
+0CF0 00 00 00 00  00 00 00 00  00 00 00 00  00 00 00 00  

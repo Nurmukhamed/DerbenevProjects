@@ -1,0 +1,1364 @@
+; Date: 2007-0509
+;------- Project 'CLK_Tx2' -------
+; Status: in progress
+#define CLOCK   D'4000000'
+#define PIC18F252      1
+
+#if PIC18F252
+#define _NEXT_CMD       4       ; length of GOTO instruction for PIC18
+#define _NEXT_CMD_REL   2       ; length of BRA instruction for PIC18
+#else
+;#define _NEXT_CMD      1       ; length of GOTO instruction for PIC16
+#endif
+
+#define DEBUG_NO_DS1820 0
+
+
+                        TITLE   "PROJECT"
+                        LIST P=18F252
+
+#include <p18f252.inc>        ; processor specific variable definitions
+                CONFIG  OSC=XT
+                CONFIG  PWRT=ON
+                CONFIG  WDT=ON
+                CONFIG  LVP=OFF
+                CONFIG  CP0=ON
+                CONFIG  CP1=ON
+                CONFIG  CP2=ON
+                CONFIG  CP3=ON
+                CONFIG  CPB=ON
+                CONFIG  WRT0=OFF
+                CONFIG  WRT1=OFF
+                CONFIG  WRT2=OFF
+                CONFIG  WRT3=OFF
+                CONFIG  WRTB=OFF
+                CONFIG  WRTC=OFF
+                CONFIG  WRTD=OFF
+                CONFIG  BORV=27         ; 42
+
+;--------------------------------------------------------------------
+
+                        ORG     0000h
+
+                        GOTO    Start
+
+#INCLUDE                "ram.asm"
+#INCLUDE                "pins.asm"
+#INCLUDE                "const.asm"
+
+;--------------------------------------------------------------------
+; High priority interrupt vector
+; This code will start executing when a high priority interrupt occurs or
+; when any interrupt occurs if interrupt priorities are not enabled.
+
+                        ORG     0x0008
+
+                        GOTO    IntHandleHigh
+
+;--------------------------------------------------------------------
+; Low priority interrupt vector and routine
+; This code will start executing when a low priority interrupt occurs.
+; This code can be removed if low priority interrupts are not used.
+
+                        ORG     0x0018
+                        GOTO    IntHandleLow
+;--------------------------------------------------------------------
+Start:
+                                CALL    PowerOnInit
+
+                                CALL    ClearScreen
+                                CALL    UpdateScreen
+
+                                CALL    PowerupDelay
+
+                                CALL    PCF_Init
+
+                                CALL    SetMainInitState
+#if 0
+        MOVLW   0xFF
+        MOVWF   DSSIGN
+        MOVLW   0xFF
+        MOVWF   DSMAG
+        CALL    ConvertTemperatureToLED
+        HALT
+; TESTING ONLY
+                                MOVLW   0x01
+                                MOVWF   Hours
+                                MOVLW   0x23
+                                MOVWF   Minutes
+                                CALL    DisplayTime
+                                CALL    MainloopDelay
+                                GOTO    MainLoop
+#endif
+
+                                GOTO    MainLoop
+
+;--------------------------------------------------------------------
+MainLoop:
+                                CLRWDT
+                                CALL    MainProcess
+                                GOTO    MainLoop
+                                CALL    ReadCurrentTime
+;                        CALL    DisplayTemperature
+                        CALL    UpdateScreen
+                                CALL    DisplayMMSS
+                                GOTO    MainLoop
+
+;--------------------------------------------------------------------
+MainProcess:
+                        MOVF    MainProcessState,w
+
+                                MOVLW   _NumberOfMainProcessStates
+                                SUBWF   MainProcessState,w                     ; W:=State-nn
+                                BTFSC   STATUS,C
+                                GOTO    MainBranchError                ; C=0 if (-)
+                                MOVF    MainProcessState,w
+                                MOVWF   ProcessMainOffsetL
+                                CLRF    ProcessMainOffsetH
+#if _NEXT_CMD==4
+; multiply by 4
+                                BCF     STATUS,C
+                                RLCF    ProcessMainOffsetL,f
+                                RLCF    ProcessMainOffsetH,f
+                                RLCF    ProcessMainOffsetL,f
+                                RLCF    ProcessMainOffsetH,f
+#else
+                ERROR
+#endif
+                                MOVLW   LOW MainBranchTable            ;
+                                ADDWF   ProcessMainOffsetL,f             ;
+                                MOVLW   HIGH MainBranchTable
+                                ADDWFC  ProcessMainOffsetH,w
+                                MOVWF   PCLATH
+                                MOVF    ProcessMainOffsetL,w             
+                                MOVWF   PCL                     ; load computed offset in PCL
+MainBranchTable:
+_MainInitState                  EQU     ($-MainBranchTable)/_NEXT_CMD  ; 00
+                                GOTO    MainInitState
+_CheckTimeValidityState         EQU     ($-MainBranchTable)/_NEXT_CMD  ; 01
+                                GOTO    CheckTimeValidityState
+_WaitTimeCorrectionState        EQU     ($-MainBranchTable)/_NEXT_CMD  ;
+                                GOTO    WaitTimeCorrectionState
+_MainShowTimeState              EQU     ($-MainBranchTable)/_NEXT_CMD  ;
+                                GOTO    MainShowTimeState
+_HoursCorrectionState           EQU     ($-MainBranchTable)/_NEXT_CMD  ;
+                                GOTO    HoursCorrectionState
+_MinutesCorrectionState         EQU     ($-MainBranchTable)/_NEXT_CMD  ;
+                                GOTO    MinutesCorrectionState
+_MeasureTemperatureA            EQU     ($-MainBranchTable)/_NEXT_CMD  ;
+                                GOTO    MeasureTemperatureA
+_MeasureTemperatureAw           EQU     ($-MainBranchTable)/_NEXT_CMD  ;
+                                GOTO    MeasureTemperatureAw
+_DisplayTemperatureA            EQU     ($-MainBranchTable)/_NEXT_CMD  ;
+                                GOTO    DisplayTemperatureA
+_MeasureTemperatureB            EQU     ($-MainBranchTable)/_NEXT_CMD  ;
+                                GOTO    MeasureTemperatureB
+_MeasureTemperatureBw           EQU     ($-MainBranchTable)/_NEXT_CMD  ;
+                                GOTO    MeasureTemperatureBw
+_DisplayTemperatureB            EQU     ($-MainBranchTable)/_NEXT_CMD  ;
+                                GOTO    DisplayTemperatureB
+MainBranchTable_End             EQU     $
+_NumberOfMainProcessStates      EQU     (MainBranchTable_End-MainBranchTable)/_NEXT_CMD
+MainBranchError:               
+; System error
+                                MOVLW   _MainBranchError       ; error code
+                                GOTO    CriticalErrorHalt
+
+;--------------------------------------------------------------------
+SetMainProcessState:
+                                MOVWF   MainProcessState
+                                RETURN
+;--------------------------------------------------------------------
+SetMainInitState:
+                                CALL    InitBrighnessTable
+                                CALL    InitFlashCounter
+
+                                MOVLW   _CheckTimeValidityState
+                                CALL    SetMainProcessState
+                                RETURN
+
+;--------------------------------------------------------------------
+MainInitState:
+                                CALL    InitSelectButton
+                                CALL    InitCorrectionButton
+                                BSF     Flag,_FirstEntryC
+                                BSF     Flag,_FirstEntryS
+
+                                MOVLW   _CheckTimeValidityState
+                                CALL    SetMainProcessState
+                                RETURN
+
+;--------------------------------------------------------------------
+CheckTimeValidityState:
+                                CALL    ReadCurrentTime
+                                CALL    CheckTimeValidity
+                                BZ      CheckTimeValidityState01
+; time is invalid, set screen to "--.--"
+                                CALL    SetScreenToNA
+                                MOVLW   _WaitTimeCorrectionState
+                                CALL    SetMainProcessState
+                                BRA     CheckTimeValidityStateRet
+CheckTimeValidityState01:
+                                CALL    CalculateIntervalT_Init
+                                MOVLW   _MainShowTimeState
+                                CALL    SetMainProcessState
+CheckTimeValidityStateRet:
+                                RETURN
+;--------------------------------------------------------------------
+WaitTimeCorrectionState:
+                                CALL    UpdateDecimalPoint
+
+                                CALL    CheckSelectButton
+                                BTFSS   SelectButtonFlags,_ButtonPressed
+                                BRA     MainShowTimeState01
+; button pressed, move to HoursCorrection state
+; clear time
+                                MOVLW   0x00
+                                CALL    SetPCF_Hours
+                                MOVLW   0x00
+                                CALL    SetPCF_Minutes
+                                MOVLW   0x00
+                                CALL    SetPCF_Seconds
+; change state
+                                MOVLW   _HoursCorrectionState
+                                CALL    SetMainProcessState
+                                RETURN
+
+;--------------------------------------------------------------------
+MainShowTimeState:
+                                CALL    CheckSelectButton
+                                BTFSS   SelectButtonFlags,_ButtonCurrentlyPressed
+                                BRA     MainShowTimeState01a
+
+                                BTFSS   Flag,_FirstEntryS
+                                BRA     MainShowTimeState01
+
+; button pressed, move to HoursCorrection state
+                                BSF     Flag,_FirstEntryC
+                                BCF     Flag,_FirstEntryS
+                                BCF     Flag,_Direction
+                                MOVLW   _HoursCorrectionState
+                                CALL    SetMainProcessState
+                                BRA     MainShowTimeStateRet
+MainShowTimeState01a:
+                                BSF     Flag,_FirstEntryS
+                                BRA     MainShowTimeState01
+MainShowTimeState01:
+                                CALL    ReadCurrentTime
+                                CALL    DisplayHHMM
+
+                                CALL    UpdateDecimalPoint
+                                CALL    UpdateScreen
+
+;        CALL    SetBrightnessLevelLow
+                                CALL    UpdateBrightness
+                                CALL    CalculateIntervalT
+                                BNZ     MainShowTimeState02
+                                CALL    CalculateIntervalT_Init
+; change state to display TEMPERATURE 1
+                                MOVLW   _MeasureTemperatureA
+                                CALL    SetMainProcessState
+                                BRA     MainShowTimeStateRet
+MainShowTimeState02:
+MainShowTimeStateRet:
+                                RETURN
+
+;--------------------------------------------------------------------
+MeasureTemperatureA:
+; check sensor #0 presense
+                                CALL    CheckDS1820_0
+                                BNZ     MeasureTemperatureA_NA  ; sensor 0 not present
+
+                                CALL    ReadDS1820_0_FirstCmd
+
+;                                CALL    DisplayTemperature0
+;                                BNZ     MeasureTemperatureA_NA
+
+;                                CALL    ClearScreen
+;                                CALL    UpdateScreen
+
+                                CALL    CalculateIntervalTc_Init
+
+                                MOVLW   _MeasureTemperatureAw
+                                CALL    SetMainProcessState
+                                BRA     MeasureTemperatureA_Ret
+MeasureTemperatureA_NA:
+; change state
+                                MOVLW   _MainShowTimeState
+                                CALL    SetMainProcessState
+                                BRA     MeasureTemperatureA_Ret
+MeasureTemperatureA_Ret:
+                                RETURN
+
+;--------------------------------------------------------------------
+; wait about 1sec here
+MeasureTemperatureAw:
+                                CALL    ReadCurrentTime
+                                CALL    DisplayHHMM
+                                CALL    UpdateDecimalPoint
+
+                                CALL    CalculateIntervalTc
+                                BNZ     MeasureTemperatureAwRet
+
+                                CALL    MeasureTemperatureT0
+                                CALL    UpdateScreen
+
+                                CALL    CalculateIntervalTc_Init
+                                MOVLW   _DisplayTemperatureA
+                                CALL    SetMainProcessState
+                                BRA     MeasureTemperatureAwRet
+MeasureTemperatureAwRet:
+                                RETURN
+
+;--------------------------------------------------------------------
+DisplayTemperatureA:
+                                CALL    ReadCurrentTime
+
+                                CALL    CalculateIntervalT1
+                                BNZ     DisplayTemperatureA_01
+
+                                CALL    CalculateIntervalT_Init
+; change state
+                                MOVLW   _MeasureTemperatureB     ;_MainShowTimeState
+                                CALL    SetMainProcessState
+                                BRA     DisplayTemperatureA_Ret
+DisplayTemperatureA_01:
+;                                MOVLW   _TrapError01            ; $$$ DELETEME
+;                                GOTO    CriticalErrorHalt
+DisplayTemperatureA_Ret:
+                                RETURN
+
+;--------------------------------------------------------------------
+MeasureTemperatureB:
+; check sensor #B presense
+                                CALL    CheckDS1820_1
+                                BNZ     MeasureTemperatureB_NA  ; sensor 0 not present
+
+                                CALL    ReadDS1820_1_FirstCmd
+
+;                                CALL    DisplayTemperature1
+;                                BNZ     MeasureTemperatureB_NA
+
+;                                CALL    ClearScreen
+;                                CALL    UpdateScreen
+
+                                CALL    CalculateIntervalTc_Init
+
+                                MOVLW   _MeasureTemperatureBw
+                                CALL    SetMainProcessState
+                                BRA     MeasureTemperatureB_Ret
+MeasureTemperatureB_NA:
+; change state
+                                MOVLW   _MainShowTimeState
+                                CALL    SetMainProcessState
+                                BRA     MeasureTemperatureA_Ret
+MeasureTemperatureB_Ret:
+
+                                RETURN
+
+;--------------------------------------------------------------------
+; wait about 1sec here
+MeasureTemperatureBw:
+                                CALL    ReadCurrentTime
+                                CALL    DisplayHHMM
+                                CALL    UpdateDecimalPoint
+
+                                CALL    CalculateIntervalTc
+                                BNZ     MeasureTemperatureBwRet
+
+                                CALL    MeasureTemperatureT1
+                                CALL    UpdateScreen
+
+                                CALL    CalculateIntervalTc_Init
+                                MOVLW   _DisplayTemperatureB
+                                CALL    SetMainProcessState
+                                BRA     MeasureTemperatureBwRet
+MeasureTemperatureBwRet:
+                                RETURN
+
+;--------------------------------------------------------------------
+DisplayTemperatureB:
+                                CALL    ReadCurrentTime
+
+                                CALL    CalculateIntervalT1
+                                BNZ     DisplayTemperatureB_01
+
+                                CALL    CalculateIntervalT_Init
+; change state
+                                MOVLW   _MainShowTimeState
+                                CALL    SetMainProcessState
+                                BRA     DisplayTemperatureB_Ret
+DisplayTemperatureB_01:
+;                                MOVLW   _TrapError01            ; $$$ DELETEME
+;                                GOTO    CriticalErrorHalt
+DisplayTemperatureB_Ret:
+                                RETURN
+
+;--------------------------------------------------------------------
+HoursCorrectionState:
+                                CALL    UpdateFlashCounter
+                                CALL    FlashHHdMM
+
+                                CALL    CheckCorrectionButton
+                                CALL    CheckSelectButton
+
+                                BTFSS   CorrectionButtonFlags,_ButtonCurrentlyPressed
+                                BRA     HoursCorrectionState01a
+
+                                BTFSS   Flag,_FirstEntryC
+                                BRA     HoursCorrectionState01b
+; change direction on each press
+                                BTG     Flag,_Direction
+                                BCF     Flag,_FirstEntryC
+HoursCorrectionState01b:
+                                BTFSS   CorrectionButtonFlags,_ButtonTimeout
+                                BRA     HoursCorrectionState01
+; update Hours
+                                CALL    ClearCorrectionButtonCounter
+                                BCF     CorrectionButtonFlags,_ButtonTimeout
+; update Hours on RTC chip
+                                CALL    ModifyHours
+                                MOVF    Hours,w
+                                CALL    SetPCF_Hours
+
+                                BRA     HoursCorrectionState01
+HoursCorrectionState01a:
+                                BSF     Flag,_FirstEntryC
+                                BRA     HoursCorrectionState01
+HoursCorrectionState01:
+#if 1
+                                BTFSS   SelectButtonFlags,_ButtonCurrentlyPressed
+                                BRA     HoursCorrectionState02a
+
+
+                                BTFSS   Flag,_FirstEntryS
+                                BRA     HoursCorrectionState02f
+                                BCF     Flag,_FirstEntryS
+; button pressed, move to MinutesCorrection state
+                                BSF     Flag,_FirstEntryC
+                                BCF     Flag,_Direction
+
+                                MOVLW   _MinutesCorrectionState
+                                CALL    SetMainProcessState
+                                BRA     HoursCorrectionStateRet
+HoursCorrectionState02a:
+                                BSF     Flag,_FirstEntryS
+HoursCorrectionState02f:
+                                BRA     HoursCorrectionStateRet
+#endif
+HoursCorrectionStateRet:
+                                RETURN
+
+;--------------------------------------------------------------------
+MinutesCorrectionState:
+                                CALL    UpdateFlashCounter
+                                CALL    FlashMMdHH
+
+                                CALL    CheckCorrectionButton
+                                CALL    CheckSelectButton
+
+                                BTFSS   CorrectionButtonFlags,_ButtonCurrentlyPressed
+                                BRA     MinutesCorrectionState01a
+
+                                BTFSS   Flag,_FirstEntryC
+                                BRA     MinutesCorrectionState01b
+; change direction on each press
+                                BTG     Flag,_Direction
+                                BCF     Flag,_FirstEntryC
+MinutesCorrectionState01b:
+                                BTFSS   CorrectionButtonFlags,_ButtonTimeout
+                                BRA     MinutesCorrectionState01
+; update Minutes
+                                CALL    ClearCorrectionButtonCounter
+                                BCF     CorrectionButtonFlags,_ButtonTimeout
+; update Minutes on RTC chip
+                                CALL    ModifyMinutes
+                                MOVF    Minutes,w
+                                CALL    SetPCF_Minutes
+; clear seconds $$$
+
+                                BRA     MinutesCorrectionState01
+MinutesCorrectionState01a:
+                                BSF     Flag,_FirstEntryC
+                                BRA     MinutesCorrectionState01
+MinutesCorrectionState01:
+#if 1
+                                BTFSS   SelectButtonFlags,_ButtonCurrentlyPressed
+                                BRA     MinutesCorrectionState02a
+
+                                BTFSS   Flag,_FirstEntryS
+                                BRA     MinutesCorrectionState02f
+                                BCF     Flag,_FirstEntryS
+; button pressed, move to MinutesCorrection state
+                                BSF     Flag,_FirstEntryC
+                                BCF     Flag,_Direction
+
+                                CALL    CalculateIntervalT_Init
+                                MOVLW   _MainShowTimeState
+                                CALL    SetMainProcessState
+                                BRA     MinutesCorrectionStateRet
+MinutesCorrectionState02a:
+                                BSF     Flag,_FirstEntryS
+MinutesCorrectionState02f:
+                                BRA     MinutesCorrectionStateRet
+#endif
+MinutesCorrectionStateRet:
+                                RETURN
+
+;--------------------------------------------------------------------
+CalculateIntervalT_Init:
+                                CALL    ReadCurrentTime
+                                MOVF    Seconds,w
+                                MOVWF   SecondsPrev
+                                RETURN
+
+;--------------------------------------------------------------------
+; calculate Seconds-SecondsPrev, if delta > nn, result is Z
+CalculateIntervalT:
+                                MOVF    Seconds,w
+                                MOVWF   BCD_L
+                                CLRF    BCD_H
+                                CALL    BCD2BIN
+                                MOVF    BinH,w
+                                BNZ     CalculateIntervalOvf
+                                MOVF    BinL,w
+                                MOVWF   BinSeconds
+
+                                MOVF    SecondsPrev,w
+                                MOVWF   BCD_L
+                                CLRF    BCD_H
+                                CALL    BCD2BIN
+                                MOVF    BinH,w
+                                BNZ     CalculateIntervalOvf
+                                MOVF    BinL,w
+                                MOVWF   BinSecondsPrev
+; calculate delta
+                                MOVF    BinSecondsPrev,w
+                                SUBWF   BinSeconds,w
+                                BC      CalculateIntervalT01
+; next value is less than previous, add D'60'
+                                MOVLW   D'60'
+                                ADDWF   BinSeconds,f
+CalculateIntervalT01:
+                                MOVF    BinSecondsPrev,w
+                                SUBWF   BinSeconds,w
+                                MOVWF   temp                    ; result=DELTA
+; check DELTA
+                                MOVLW   _ShowTimeInterval
+                                SUBWF   temp,w
+                                BNC     CalculateIntervalT_Err
+CalculateIntervalT_Ok:
+                                BSF     STATUS,Z
+                                RETLW   0x00
+CalculateIntervalT_Err:
+                                BCF     STATUS,Z
+                                RETLW   0xFF
+CalculateIntervalOvf:
+                                MOVLW   _BCD_OverflowError
+                                GOTO    CriticalErrorHalt
+        
+;--------------------------------------------------------------------
+; calculate Seconds-SecondsPrev, if delta > nn, result is Z
+CalculateIntervalT1:
+                                MOVF    Seconds,w
+                                MOVWF   BCD_L
+                                CLRF    BCD_H
+                                CALL    BCD2BIN
+                                MOVF    BinH,w
+                                BNZ     CalculateIntervalT1_Ovf
+                                MOVF    BinL,w
+                                MOVWF   BinSeconds
+
+                                MOVF    SecondsPrev,w
+                                MOVWF   BCD_L
+                                CLRF    BCD_H
+                                CALL    BCD2BIN
+                                MOVF    BinH,w
+                                BNZ     CalculateIntervalT1_Ovf
+                                MOVF    BinL,w
+                                MOVWF   BinSecondsPrev
+; calculate delta
+                                MOVF    BinSecondsPrev,w
+                                SUBWF   BinSeconds,w
+                                BC      CalculateIntervalT1_01
+; next value is less than previous, add D'60'
+                                MOVLW   D'60'
+                                ADDWF   BinSeconds,f
+CalculateIntervalT1_01:
+                                MOVF    BinSecondsPrev,w
+                                SUBWF   BinSeconds,w
+                                MOVWF   temp                    ; result=DELTA
+; check DELTA
+                                MOVLW   _ShowT1_Interval
+                                SUBWF   temp,w
+                                BNC     CalculateIntervalT1_Err
+CalculateIntervalT1_Ok:
+                                BSF     STATUS,Z
+                                RETLW   0x00
+CalculateIntervalT1_Err:
+                                BCF     STATUS,Z
+                                RETLW   0xFF
+CalculateIntervalT1_Ovf:
+                                MOVLW   _BCD_OverflowError
+                                GOTO    CriticalErrorHalt
+        
+;--------------------------------------------------------------------
+CalculateIntervalTc_Init:
+                                GOTO    CalculateIntervalT_Init
+
+;--------------------------------------------------------------------
+_TemperatureConversionInterval  EQU     1
+; calculate Seconds-SecondsPrev, if delta > nn, result is Z
+CalculateIntervalTc:
+                                MOVF    Seconds,w
+                                MOVWF   BCD_L
+                                CLRF    BCD_H
+                                CALL    BCD2BIN
+                                MOVF    BinH,w
+                                BNZ     CalculateIntervalTc_Ovf
+                                MOVF    BinL,w
+                                MOVWF   BinSeconds
+
+                                MOVF    SecondsPrev,w
+                                MOVWF   BCD_L
+                                CLRF    BCD_H
+                                CALL    BCD2BIN
+                                MOVF    BinH,w
+                                BNZ     CalculateIntervalTc_Ovf
+                                MOVF    BinL,w
+                                MOVWF   BinSecondsPrev
+; calculate delta
+                                MOVF    BinSecondsPrev,w
+                                SUBWF   BinSeconds,w
+                                BC      CalculateIntervalTc_01
+; next value is less than previous, add D'60'
+                                MOVLW   D'60'
+                                ADDWF   BinSeconds,f
+CalculateIntervalTc_01:
+                                MOVF    BinSecondsPrev,w
+                                SUBWF   BinSeconds,w
+                                MOVWF   temp                    ; result=DELTA
+; check DELTA
+                                MOVLW   _TemperatureConversionInterval
+                                SUBWF   temp,w
+                                BNC     CalculateIntervalTc_Err
+CalculateIntervalTc_Ok:
+                                BSF     STATUS,Z
+                                RETLW   0x00
+CalculateIntervalTc_Err:
+                                BCF     STATUS,Z
+                                RETLW   0xFF
+CalculateIntervalTc_Ovf:
+                                MOVLW   _BCD_OverflowError
+                                GOTO    CriticalErrorHalt
+;--------------------------------------------------------------------
+; in: Hours (BCD)
+; in: Flag,_Direction
+ModifyHours:
+                                BTFSS   Flag,_Direction
+                                BRA     ModifyHoursDec
+;ModifyHoursInc:
+                                MOVF    Hours,w
+                                CALL    IncBCD
+                                MOVWF   Hours
+                                MOVLW   0x24    ; D'23'+1
+                                SUBWF   Hours,w
+                                MOVLW   0x00
+                                BTFSC   STATUS,Z
+                                MOVWF   Hours           ; set Hours to "00" on increment from "23"
+                                BRA     ModifyHoursRet
+ModifyHoursDec:
+                                MOVF    Hours,w
+                                CALL    DecBCD
+                                MOVWF   Hours
+                                MOVLW   0x99
+                                SUBWF   Hours,w
+                                MOVLW   0x23            ; set Hours to "23" on decrement from "00"
+                                BTFSC   STATUS,Z
+                                MOVWF   Hours
+                                BRA     ModifyHoursRet
+ModifyHoursRet:
+                                RETURN
+
+;--------------------------------------------------------------------
+; in: Hours (BCD)
+; in: Flag,_Direction
+ModifyMinutes:
+                                BTFSS   Flag,_Direction
+                                BRA     ModifyMinutesDec
+;ModifyMinutesInc:
+                                MOVF    Minutes,w
+                                CALL    IncBCD
+                                MOVWF   Minutes
+                                MOVLW   0x60    ; D'59'+1
+                                SUBWF   Minutes,w
+                                MOVLW   0x00
+                                BTFSC   STATUS,Z
+                                MOVWF   Minutes         ; set Minutes to "00" on increment from "59"
+                                BRA     ModifyMinutesRet
+ModifyMinutesDec:
+                                MOVF    Minutes,w
+                                CALL    DecBCD
+                                MOVWF   Minutes
+                                MOVLW   0x99
+                                SUBWF   Minutes,w
+                                MOVLW   0x59            ; set Minutes to "59" on decrement from "00"
+                                BTFSC   STATUS,Z
+                                MOVWF   Minutes
+                                BRA     ModifyMinutesRet
+ModifyMinutesRet:
+                                RETURN
+
+;--------------------------------------------------------------------
+InitFlashCounter:
+                                BCF     Flag,_Flash
+InitFlashCounterC:
+                                MOVLW   0x02
+                                MOVWF   FlashCounterH
+                                MOVLW   0xFF
+                                MOVWF   FlashCounterL
+                                RETURN
+
+;--------------------------------------------------------------------
+; in/out: Flag,_Flash
+UpdateFlashCounter:
+                                DECF    FlashCounterL,f
+                                INCF    FlashCounterL,w
+                                BNZ     UpdateFlashCounterRet
+                                DECF    FlashCounterH,f
+                                INCF    FlashCounterH,w
+                                BNZ     UpdateFlashCounterRet
+
+                                CALL    InitFlashCounterC
+
+                                BTG     Flag,_Flash
+UpdateFlashCounterRet:
+                                RETURN
+
+;--------------------------------------------------------------------
+; in: Hours, Minutes, Seconds
+; out: zero flag is clear if time invalid (invalid range)
+CheckTimeValidity:
+                                MOVLW   0x23+1    ; BCD
+                                SUBWF   Hours,w
+                                BC      CheckTimeValidityStateErr       ; hours >=0x23+1
+                                MOVLW   0x59+1    ; BCD
+                                SUBWF   Minutes,w
+                                BC      CheckTimeValidityStateErr       ; minutes >=0x59+1
+                                MOVLW   0x59+1    ; BCD
+                                SUBWF   Seconds,w
+                                BC      CheckTimeValidityStateErr       ; seconds >=0x59+1
+; additional checks for invalid digits ( >0x9 )
+                                SWAPF   Hours,w
+                                ANDLW   0x0F
+                                SUBLW   0x9
+                                BNC     CheckTimeValidityStateErr
+                                MOVF    Hours,w
+                                ANDLW   0x0F
+                                SUBLW   0x9
+                                BNC     CheckTimeValidityStateErr
+                                SWAPF   Minutes,w
+                                ANDLW   0x0F
+                                SUBLW   0x9
+                                BNC     CheckTimeValidityStateErr
+                                MOVF    Minutes,w
+                                ANDLW   0x0F
+                                SUBLW   0x9
+                                BNC     CheckTimeValidityStateErr
+                                SWAPF   Seconds,w
+                                ANDLW   0x0F
+                                SUBLW   0x9
+                                BNC     CheckTimeValidityStateErr
+                                MOVF    Seconds,w
+                                ANDLW   0x0F
+                                SUBLW   0x9
+                                BNC     CheckTimeValidityStateErr
+CheckTimeValidityStateOk:
+                                BSF     STATUS,Z
+                                RETLW   0x00
+CheckTimeValidityStateErr:
+                                BCF     STATUS,Z
+                                RETLW   0xFF
+
+;--------------------------------------------------------------------
+; Flash Hours, Display Minutes
+; in: Flag,_Flash
+FlashHHdMM:
+                                BTFSC   Flag,_Flash
+                                BRA     FlashHHdMM_Z
+
+                                SWAPF   Hours,w
+                                ANDLW   0x0F
+                                CALL    GetLED_Digit
+                                MOVWF   LED_Digit3
+                                MOVF    Hours,w
+                                ANDLW   0x0F
+                                CALL    GetLED_Digit
+                                MOVWF   LED_Digit2
+                                BRA     FlashHHdMM_01
+FlashHHdMM_Z:
+                                CALL    GetSym_Space
+                                MOVWF   LED_Digit3
+                                MOVWF   LED_Digit2
+;                                BRA     FlashHHdMM_01
+FlashHHdMM_01:
+;
+                                SWAPF   Minutes,w
+                                ANDLW   0x0F
+                                CALL    GetLED_Digit
+                                MOVWF   LED_Digit1
+                                MOVF    Minutes,w
+                                ANDLW   0x0F
+                                CALL    GetLED_Digit
+                                MOVWF   LED_Digit0
+; update screen
+                                CALL    UpdateScreen
+                                RETURN
+
+;--------------------------------------------------------------------
+; Flash Minutes, Display Hours
+; in: Flag,_Flash
+FlashMMdHH:
+                                BTFSC   Flag,_Flash
+                                BRA     FlashMMdHH_Z
+
+                                SWAPF   Minutes,w
+                                ANDLW   0x0F
+                                CALL    GetLED_Digit
+                                MOVWF   LED_Digit1
+                                MOVF    Minutes,w
+                                ANDLW   0x0F
+                                CALL    GetLED_Digit
+                                MOVWF   LED_Digit0
+                                BRA     FlashMMdHH_01
+FlashMMdHH_Z:
+                                CALL    GetSym_Space
+                                MOVWF   LED_Digit1
+                                MOVWF   LED_Digit0
+;                                BRA     FlashMMdHH_01
+FlashMMdHH_01:
+;
+                                SWAPF   Hours,w
+                                ANDLW   0x0F
+                                CALL    GetLED_Digit
+                                MOVWF   LED_Digit3
+                                MOVF    Hours,w
+                                ANDLW   0x0F
+                                CALL    GetLED_Digit
+                                MOVWF   LED_Digit2
+; update screen
+                                CALL    UpdateScreen
+                                RETURN
+
+;--------------------------------------------------------------------
+; in: Minutes, Seconds (BCD)
+DisplayMMSS:
+                                SWAPF   Minutes,w
+                                ANDLW   0x0F
+                                CALL    GetLED_Digit
+                                MOVWF   LED_Digit3
+                                MOVF    Minutes,w
+                                ANDLW   0x0F
+                                CALL    GetLED_Digit
+                                MOVWF   LED_Digit2
+;
+                                SWAPF   Seconds,w
+                                ANDLW   0x0F
+                                CALL    GetLED_Digit
+                                MOVWF   LED_Digit1
+                                MOVF    Seconds,w
+                                ANDLW   0x0F
+                                CALL    GetLED_Digit
+                                MOVWF   LED_Digit0
+; update screen
+                                CALL    UpdateScreen
+                                RETURN
+
+;--------------------------------------------------------------------
+; in: Hours, Minutes (BCD)
+DisplayHHMM:
+DisplayTime:
+                                SWAPF   Hours,w
+                                ANDLW   0x0F
+                                CALL    GetLED_Digit
+                                MOVWF   LED_Digit3
+                                MOVF    Hours,w
+                                ANDLW   0x0F
+                                CALL    GetLED_Digit
+                                MOVWF   LED_Digit2
+;
+                                SWAPF   Minutes,w
+                                ANDLW   0x0F
+                                CALL    GetLED_Digit
+                                MOVWF   LED_Digit1
+                                MOVF    Minutes,w
+                                ANDLW   0x0F
+                                CALL    GetLED_Digit
+                                MOVWF   LED_Digit0
+; update screen
+                                CALL    UpdateScreen
+                                RETURN
+;--------------------------------------------------------------------
+; Update Decimal point according to PCF_INT
+UpdateDecimalPoint:
+                                BCF     LED_Digit2,7    ; segment H
+                                BTFSC   PORTB,_PCF_INT
+                                BSF     LED_Digit2,7    ; segment H
+                                CALL    UpdateScreen
+                                RETURN
+
+;--------------------------------------------------------------------
+; Set screen to "    "
+ClearScreen:
+                                CALL    GetSym_Space
+                                MOVWF   LED_Digit3
+                                MOVWF   LED_Digit2
+                                MOVWF   LED_Digit1
+                                MOVWF   LED_Digit0
+                                CALL    UpdateScreen
+                                RETURN
+
+;--------------------------------------------------------------------
+; Set screen to "----"
+SetScreenToNA:
+                                CALL    GetSym_Minus
+                                MOVWF   LED_Digit3
+                                MOVWF   LED_Digit2
+                                MOVWF   LED_Digit1
+                                MOVWF   LED_Digit0
+                                RETURN
+
+;--------------------------------------------------------------------
+UpdateScreen:
+                                CALL    DeselectAllRegs
+                                MOVF    LED_Digit3,w
+                                CALL    SetRegData
+                                CALL    SelectReg3
+                                CALL    DeselectReg3
+
+                                MOVF    LED_Digit2,w
+                                CALL    SetRegData
+                                CALL    SelectReg2
+                                CALL    DeselectReg2
+
+                                MOVF    LED_Digit1,w
+                                CALL    SetRegData
+                                CALL    SelectReg1
+                                CALL    DeselectReg1
+
+                                MOVF    LED_Digit0,w
+                                CALL    SetRegData
+                                CALL    SelectReg0
+                                CALL    DeselectReg0
+                                RETURN
+
+;--------------------------------------------------------------------
+MainloopDelay:
+                        NOP
+                        NOP
+                        NOP
+                        NOP
+                        NOP
+                        NOP
+                        NOP
+                        NOP
+                        NOP
+                        NOP
+                        NOP
+                        NOP
+                        NOP
+                        NOP
+                        NOP
+                        NOP
+                        NOP
+                        NOP
+                        NOP
+                        NOP
+                        RETURN
+
+;--------------------------------------------------------------------
+DeselectAllRegs:
+                                BCF     LATB,_RegSelect0
+                                BCF     LATB,_RegSelect1
+                                BCF     LATB,_RegSelect2
+                                BCF     LATB,_RegSelect3
+                                RETURN
+
+;--------------------------------------------------------------------
+SelectReg3:
+                                BSF     LATB,_RegSelect3
+                                RETURN
+;--------------------------------------------------------------------
+DeselectReg3:
+                                BCF     LATB,_RegSelect3
+                                RETURN
+;--------------------------------------------------------------------
+SelectReg2:
+                                BSF     LATB,_RegSelect2
+                                RETURN
+;--------------------------------------------------------------------
+DeselectReg2:
+                                BCF     LATB,_RegSelect2
+                                RETURN
+;--------------------------------------------------------------------
+SelectReg1:
+                                BSF     LATB,_RegSelect1
+                                RETURN
+;--------------------------------------------------------------------
+DeselectReg1:
+                                BCF     LATB,_RegSelect1
+                                RETURN
+;--------------------------------------------------------------------
+SelectReg0:
+                                BSF     LATB,_RegSelect0
+                                RETURN
+;--------------------------------------------------------------------
+DeselectReg0:
+                                BCF     LATB,_RegSelect0
+                                RETURN
+
+;--------------------------------------------------------------------
+; in: WREG
+SetRegData:
+                                BTFSS   WREG,2
+                                BCF     LATB,_DATA2
+                                BTFSC   WREG,2
+                                BSF     LATB,_DATA2
+#if 1
+                                BCF     WREG,_PWM_DIM
+#endif
+                                MOVWF   PORTC           ; LED DATA port except RC2, which is used for PWM
+                                RETURN
+;--------------------------------------------------------------------
+CriticalErrorHalt:
+; $$$ to be done
+                                GOTO    CriticalErrorReboot
+CriticalErrorReboot:
+                                MOVWF   ErrorCode
+                                CALL    DisplayErrorCodeHex
+;DeadLoop:
+                                CLRF    INTCON
+                                CALL    Delay1s
+                                CALL    Delay1s
+                                CALL    Delay1s
+                                CALL    Delay1s
+                                CALL    Delay1s
+                                RESET
+;--------------------------------------------------------------------
+; in: ErrorCode
+DisplayErrorCodeHex:
+                                MOVLW   0x0E
+                                CALL    GetLED_Digit
+                                MOVWF   LED_Digit3
+                                CALL    GetSym_r
+;                                CALL    GetLED_Digit
+                                MOVWF   LED_Digit2
+;
+                                SWAPF   ErrorCode,w
+                                ANDLW   0x0F
+                                CALL    GetLED_Digit
+                                MOVWF   LED_Digit1
+                                MOVF    ErrorCode,w
+                                ANDLW   0x0F
+                                CALL    GetLED_Digit
+                                MOVWF   LED_Digit0
+; update screen
+                                CALL    UpdateScreen
+                                RETURN
+
+
+;--------------------------------------------------------------------
+InitBrighnessTable:
+#if 1
+        MOVLW   0x00
+        MOVWF   BCD_L
+        CLRF    BCD_H
+        CALL    BCD2BIN
+        MOVF    BinL,w
+        MOVWF   DimmingStartHour
+        MOVLW   0x06
+        MOVWF   BCD_L
+        CLRF    BCD_H
+        CALL    BCD2BIN
+        MOVF    BinL,w
+        MOVWF   DimmingEndHour
+#endif
+#if 1
+; range check
+        MOVLW   D'24'
+        SUBWF   DimmingStartHour,w
+        BC      InitBrighnessTableErr
+
+        MOVLW   D'24'
+        SUBWF   DimmingEndHour,w
+        BC      InitBrighnessTableErr
+#endif
+                                LFSR    FSR1,BrightnessTable
+                                MOVLW   D'24'
+                                MOVWF   temp
+InitBrighnessTable01:
+                                MOVLW   0xFF
+                                MOVWF   POSTINC1
+                                DECFSZ  temp,f
+                                BRA     InitBrighnessTable01
+; check if Start=End
+                                MOVF    DimmingStartHour,w
+                                SUBWF   DimmingEndHour,w
+                                BTFSC   STATUS,Z
+                                BRA     InitBrighnessTableRet
+; fill table
+; look for Start position
+                                LFSR    FSR1,BrightnessTable
+                                MOVLW   D'00'
+                                MOVWF   temp
+InitBrighnessTable02:
+                                MOVF    temp,w
+                                SUBWF   DimmingStartHour,w
+                                BZ      InitBrighnessTable03s   ; found starting point
+                                INCF    temp,f
+                                MOVF    POSTINC1,w      ; dummy read
+                                MOVLW   D'24'
+                                SUBWF   temp,w
+                                BNZ     InitBrighnessTable02
+                                BRA     InitBrighnessTableErr1
+                                
+InitBrighnessTable03s:
+InitBrighnessTable03:
+                                CLRF    INDF1           ; clear cell
+; check for Fin position
+                                MOVF    temp,w
+                                SUBWF   DimmingEndHour,w
+                                BZ      InitBrighnessTable04s   ; found finishing point
+
+                                INCF    temp,f
+                                MOVF    POSTINC1,w      ; dummy read
+                                MOVLW   D'24'
+                                SUBWF   temp,w
+                                BNZ     InitBrighnessTable03
+                                LFSR    FSR1,BrightnessTable    ; rollover to starting position, if needed
+                                MOVLW   D'00'
+                                MOVWF   temp
+                                BRA     InitBrighnessTable03
+                                BRA     InitBrighnessTableRet
+InitBrighnessTable04s:
+
+InitBrighnessTableRet:
+                                RETURN
+InitBrighnessTableErr1:
+; should never happen
+; $$$
+InitBrighnessTableErr:
+                                MOVLW   _DataOutOfRangeError
+                                GOTO    CriticalErrorHalt
+
+;--------------------------------------------------------------------
+; Set brightness according to time (Hours).
+; Update PWM only if brightness changed
+UpdateBrightness:
+                                LFSR    FSR1,BrightnessTable
+                                MOVFF   Hours,BCD_L
+                                CLRF    BCD_H
+                                CALL    BCD2BIN
+                                MOVF    BinL,w
+                                ADDWF   FSR1L,f
+                                MOVLW   0x00
+                                ADDWFC  FSR1H,f
+                                MOVF    INDF1,w
+                                BTFSS   STATUS,Z
+                                BRA     UpdateBrightness02
+;UpdateBrightness01:
+                                CALL    SetBrightnessLevelLow
+                                BRA     UpdateBrightnessRet
+UpdateBrightness02:
+                                CALL    SetBrightnessLevelHigh
+                                BRA     UpdateBrightnessRet
+UpdateBrightnessRet:
+                                RETURN
+
+;--------------------------------------------------------------------
+;SelectBrightness:
+;                                BCF     LATC,_PWM_DIM
+;                                GOTO    SetBrightnessLevel
+;                                RETURN
+;--------------------------------------------------------------------
+SetBrightnessLevelHigh:
+
+                                MOVLW   0x07    ; max
+                                CALL    GetBrightnessPWM
+                                BRA     SetBrightnessLevel
+;--------------------------------------------------------------------
+SetBrightnessLevelLow:
+
+                                MOVLW   0x00    ; min
+                                CALL    GetBrightnessPWM
+                                BRA     SetBrightnessLevel
+;--------------------------------------------------------------------
+; in: PWM_DataH, PWM_DataL
+SetBrightnessLevel:
+; set PWM operating mode
+                                MOVLW   (1<<CCP1M3)|(1<<CCP1M2)
+                                MOVWF   CCP1CON
+
+; set TMR2 prescale value to D'16'
+                                MOVLW   (1<<T2CKPS1)
+                                MOVWF   T2CON
+; set PWM Duty cycle
+; update lower bits
+                                MOVF    PWM_DataL,w
+                                MOVWF   CCPR1L
+; update higher bits
+                                MOVF    PWM_DataH,w
+; CCP1CON - bits CCP1X=5,CCP1Y=4
+                                BCF     CCP1CON,CCP1Y
+                                BTFSC   WREG,0
+                                BSF     CCP1CON,CCP1Y
+                                BCF     CCP1CON,CCP1X
+                                BTFSC   WREG,1
+                                BSF     CCP1CON,CCP1X
+; enable TMR2
+                                BSF     T2CON,TMR2ON
+                                RETURN
+
+;--------------------------------------------------------------------
+; in: W=BrightnessLevel=[0x00..0x07]
+; out: PWM_DataH, PWM_DataL
+GetBrightnessPWM:
+                        MOVWF   temp
+; check command number range
+                        MOVLW   _MaxBrightness
+                        SUBWF   temp,w
+                        BC      GetBrightnessPWM_RetErr   ; CommandNumber>=
+
+                        MOVLW   HIGH    BrightnessPWM_Table
+                        MOVWF   TBLPTRH
+                        MOVLW   LOW     BrightnessPWM_Table
+                        MOVWF   TBLPTRL
+; *2 (ME_CMD_TableSize)
+                        MOVF    temp,w
+                        ADDWF   TBLPTRL,f
+                        BTFSC   STATUS,C
+                        INCF    TBLPTRH,f
+                        MOVF    temp,w
+                        ADDWF   TBLPTRL,f
+                        BTFSC   STATUS,C
+                        INCF    TBLPTRH,f
+
+                        TBLRD   *+              ; get low byte of address from program memory
+                        MOVF    TABLAT,w
+                        MOVWF   PWM_DataL
+                        TBLRD   *+              ; get low byte of address from program memory
+                        MOVF    TABLAT,w
+                        MOVWF   PWM_DataH
+; Result is OK
+                        BCF     STATUS,Z
+                        RETLW   0x01
+GetBrightnessPWM_RetErr:
+                        BSF     STATUS,Z
+                        RETLW   0x00
+
+;--------------------------------------------------------------------
+BrightnessPWM_Table:
+                                DW      0x00F7          ; min brightness
+                                DW      0x00F0
+                                DW      0x00E0
+                                DW      0x0060
+                                DW      0x0040
+                                DW      0x0020
+                                DW      0x0010
+                                DW      0x0001          ; max brightness
+ModemCMD_TableEnd:
+_MaxBrightness          EQU     ($-BrightnessPWM_Table)/2+1    ; max allowed+1
+
+;--------------------------------------------------------------------
+PowerOnInit:
+                                CLRF    INTCON
+                                MOVLB   0x00
+; reset control register
+                                BCF     RCON,IPEN       ; Disable priority levels on interrupts (16CXXX Compatibility mode)
+; initialize PORTA
+
+                                MOVLW    0x00
+                                MOVWF    LATA
+                                MOVLW   _Init_A
+                                MOVWF   TRISA
+; properly init RTC
+                                MOVLW   (1<<_PCF_SCL)
+                                MOVWF    LATA
+                                MOVLW   (1<<_PCF_SDA)
+                                MOVWF    LATA
+; configure PORTA as digital I/O
+                                MOVLW   (1<<PCFG3)|(1<<PCFG2)|(1<<PCFG1)
+                                MOVWF   ADCON1
+; initialize PORTB
+                                CLRF    LATB
+                                MOVLW   _Init_B
+                                MOVWF   TRISB
+; initialize PORTC
+; turn off all digits
+                                MOVLW   (1<<_PWM_DIM)
+                                MOVWF   LATC
+
+                                MOVLW   _Init_C
+                                MOVWF   TRISC
+; 
+                                RETURN
+
+;--------------------------------------------------------------------
+IntHandleHigh:
+                                CLRF    INTCON
+                                RETFIE
+;--------------------------------------------------------------------
+
+IntHandleLow:
+                                CLRF    INTCON
+                                RETFIE
+
+;--------------------------------------------------------------------
+PowerupDelay:
+                                MOVLW   0xFF
+                                MOVWF   DelayValueH
+PowerupDelay01:
+                                MOVLW   0xFF
+                                MOVWF   DelayValueL
+PowerupDelay02:
+                                CLRWDT
+                                NOP
+                                NOP
+                                NOP
+                                NOP
+                                NOP
+                                NOP
+                                DECFSZ  DelayValueL,f
+                                BRA     PowerupDelay02
+
+                                DECFSZ  DelayValueH,f
+                                BRA     PowerupDelay01
+
+                                RETURN
+
+;--------------------------------------------------------------------
+#include                "pcf8583d.asm"
+#include                "led7seg.asm"
+#include                "ds1820r1.asm"
+#include                "ds1820tp.asm"
+#include                "ds1820tm.asm"
+#include                "but1p18.asm"
+#include                "timeout.asm"
+#include                "bcd_msc.asm"
+#include                "bcd2bin.asm"
+#include                "dly_p18.asm"
+
+;--------------------------------------------------------------------
+#if PIC18F252
+;       FILL    (RESET), 0x4000*_NEXT_CMD_REL-$-0x20
+#else
+        ERROR   "Not supported PIC"
+#endif
+;
+
+#if $>=0x8000
+        ERROR   "Out of program memory"
+#endif
+;--------------------------------------------------------------------
+                        END
+

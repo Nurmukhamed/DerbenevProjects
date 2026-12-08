@@ -1,0 +1,1808 @@
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE  1
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00001 ; Date: 27-June-2000 Rev. A
+                      00002 ;
+                      00003 ;------------------- Project 'LED48' ---------------
+                      00004 ; 48-channel LED controller (custom design)
+                      00005 
+                      00006 ; Status: seems ok, one error is corrected
+                      00007 ;
+                      00008 ; F=4 MHz
+                      00009 ; 1 command=1 mks or 2 mks
+                      00010 
+  00000001            00011 TRUE    equ     1
+  00000000            00012 FALSE   equ     0
+                      00013 
+                      00014 #define DEBUG           FALSE   ; TRUE  ; removes delay
+                      00015 #define TEST            FALSE   ; test registers (moving '1')
+                      00016 
+                      00017                 TITLE   "Project"
+                      00018 
+                      00019                 LIST P=16F84
+                      00020 #include <p16f84.inc>        ; processor specific variable definitions
+                      00001         LIST
+                      00002 ; P16F84.INC  Standard Header File, Version 2.00    Microchip Technology, Inc.
+                      00136         LIST
+2007   0005           00021         __CONFIG   _CP_ON & _WDT_ON & _PWRTE_ON & _XT_OSC
+                      00022 
+                      00023                 INCLUDE "Ram.asm"
+                      00001 ; PIC 16F84
+                      00002 ; 0C..4F - register file
+                      00003 
+                      00004 ; Working memory locations
+                      00005 ;WrkA                   SET     0x0C
+                      00006 ;WrkB                   SET     0x0D
+                      00007 
+  0000000E            00008 RAMportA                SET     0x0E
+  0000000F            00009 RAMportB                SET     0x0F
+                      00010 
+  00000010            00011 DelayValue              SET     0x10
+  00000011            00012 DelayVal                SET     0x11
+  00000012            00013 DelayInt                SET     0x12
+  00000013            00014 Delay1                  SET     0x13
+                      00015 
+  00000014            00016 temp                    SET     0x14    ; for local temp use
+                      00017 
+  00000015            00018 Cycle                   SET     0x15
+                      00019 
+                      00020 ;EffectNumber           SET     0x16
+                      00021 
+  0000001C            00022 WrkR0                   SET     0x1C
+  0000001D            00023 WrkR1                   SET     0x1D
+  0000001E            00024 WrkR2                   SET     0x1E
+  0000001F            00025 WrkR3                   SET     0x1F
+  00000020            00026 WrkR4                   SET     0x20
+  00000021            00027 WrkR5                   SET     0x21
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE  2
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00028 
+                      00024                 INCLUDE "Pins.asm"
+                      00001 ;----------------- Pins descriptions --------------
+                      00002 ; PORTA
+  00000000            00003 _Init_A         EQU     B'00000000'
+                      00004 ; everything's for out
+                      00005 ; 5 bits are supported by PIC
+                      00006 ; bits 0..2 = select one of 6 8-bit latch registers
+                      00007 ; bit 3 = enable selection
+                      00008 ; bit 4 - LED (not necessarily used)
+  00000003            00009 _EnableSelect   EQU     .3      ; the same for both PICs
+                      00010 
+                      00011 ; The same for both PICs
+                      00012 ; PORTB
+                      00013 ; bits 0..7 = bits 0..7 of selected register
+                      00014 
+                      00015 ; for output
+  00000000            00016 _Init_B         EQU     B'00000000'     ; everything's for out
+  00000003            00017 _Init_B1        EQU     B'00000011'     ; for buttons checking
+  00000000            00018 _PlusButton     EQU     .0
+  00000001            00019 _MinusButton    EQU     .1
+                      00020 
+                      00025                 INCLUDE "Const.asm"
+                      00001 ;
+                      00002 ;--------- Constants -------------------
+                      00003 
+                      00004 ; effect 01
+  00000001            00005 _PreloadA_01    SET     0x01
+  00000000            00006 _PreloadB_01    SET     0x00
+                      00007 
+  00000000            00008 _PreloadA_02    SET     0x00
+  00000080            00009 _PreloadB_02    SET     0x80
+                      00010 
+  00000000            00011 _CountValueG_01 SET     0x00
+  00000000            00012 _CountValueH_01 SET     0x00
+  00000009            00013 _CountValueL_01 SET     0x0A-1
+                      00014 
+  00000000            00015 _CountValueG_02 SET     0x00
+  00000000            00016 _CountValueH_02 SET     0x00
+  00000009            00017 _CountValueL_02 SET     0x0A-1
+                      00018 
+                      00026 
+                      00027 
+0000                  00028                 ORG     0000h
+                      00029 
+0000   2807           00030                 GOTO    Start           ; 0000
+0001   0000           00031                 NOP                     ; 0002
+0002   0000           00032                 NOP                     ; 0002
+0003   0000           00033                 NOP                     ; 0003
+0004   2805           00034                 GOTO    Interrupt       ; 0004
+                      00035 ;--------------------------------------------------------------------
+0005                  00036 Interrupt:
+0005   018B           00037                 CLRF    INTCON
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE  3
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0006   0009           00038                 RETFIE
+                      00039 
+                      00040 ;--------------------------------------------------------------------
+0007                  00041 Start:
+0007   231B           00042                 CALL    PowerOnInit
+                      00043 
+                      00044 ;--------------------------------------------------------------------
+                      00045 ; Main Cycle
+0008                  00046 Begin:
+0008   231A           00047                 CALL    Init
+                      00048 
+0009                  00049 Begin0:
+0009   0064           00050                 CLRWDT
+                      00051 #if TEST
+                      00052 ; set initial values
+                      00053                 MOVLW   0x01
+                      00054                 MOVWF   WrkR0
+                      00055                 MOVLW   0x00
+                      00056                 MOVWF   WrkR1
+                      00057                 MOVWF   WrkR2
+                      00058                 MOVWF   WrkR3
+                      00059                 MOVWF   WrkR4
+                      00060                 MOVWF   WrkR5
+                      00061                 CALL    Proc1
+                      00062 
+                      00063                 MOVLW   .47
+                      00064                 MOVWF   Cycle
+                      00065 Rotate:
+                      00066                 BCF     STATUS,C
+                      00067                 RLF     WrkR0,f
+                      00068                 RLF     WrkR1,f
+                      00069                 RLF     WrkR2,f
+                      00070                 RLF     WrkR3,f
+                      00071                 RLF     WrkR4,f
+                      00072                 RLF     WrkR5,f
+                      00073                 CALL    Proc1
+                      00074                 DECFSZ  Cycle,f
+                      00075                 GOTO    Rotate
+                      00076 
+                      00077 #else
+                      00078 ; page 01
+                      00079 ; set initial values
+000A   30FF           00080                 MOVLW   0xFF
+000B   009C           00081                 MOVWF   WrkR0
+000C   009D           00082                 MOVWF   WrkR1
+000D   009E           00083                 MOVWF   WrkR2
+000E   009F           00084                 MOVWF   WrkR3
+000F   3000           00085                 MOVLW   0x00
+0010   00A0           00086                 MOVWF   WrkR4
+0011   00A1           00087                 MOVWF   WrkR5
+0012   3032           00088                 MOVLW   .50
+0013   22CF           00089                 CALL    Proc
+                      00090 ; 51
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE  4
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0014   16A1           00091                 BSF     WrkR5,5
+0015   22D3           00092                 CALL    Proc2
+                      00093 ; 53
+0016   12A1           00094                 BCF     WrkR5,5
+0017   1721           00095                 BSF     WrkR5,6
+0018   22D3           00096                 CALL    Proc2
+                      00097 
+                      00098 ; 55
+0019   1321           00099                 BCF     WrkR5,6
+001A   17A1           00100                 BSF     WrkR5,7
+001B   22D3           00101                 CALL    Proc2
+                      00102 
+                      00103 ; 57
+001C   13A1           00104                 BCF     WrkR5,7
+001D   16A1           00105                 BSF     WrkR5,5
+001E   22D3           00106                 CALL    Proc2
+                      00107 ; 59
+001F   12A1           00108                 BCF     WrkR5,5
+0020   1721           00109                 BSF     WrkR5,6
+0021   22D3           00110                 CALL    Proc2
+                      00111 ; page 02
+                      00112 ; 01
+0022   1321           00113                 BCF     WrkR5,6
+0023   17A1           00114                 BSF     WrkR5,7
+0024   22D3           00115                 CALL    Proc2
+                      00116 ; 03
+0025   13A1           00117                 BCF     WrkR5,7
+0026   16A1           00118                 BSF     WrkR5,5
+0027   22D3           00119                 CALL    Proc2
+                      00120 
+                      00121 ; 05
+0028   12A1           00122                 BCF     WrkR5,5
+0029   1721           00123                 BSF     WrkR5,6
+002A   22D3           00124                 CALL    Proc2
+                      00125 ; 07
+002B   1321           00126                 BCF     WrkR5,6
+002C   17A1           00127                 BSF     WrkR5,7
+002D   22D3           00128                 CALL    Proc2
+                      00129 
+                      00130 ; 09
+002E   30FF           00131                 MOVLW   0xFF
+002F   00A0           00132                 MOVWF   WrkR4
+0030   307F           00133                 MOVLW   0x7F
+0031   00A1           00134                 MOVWF   WrkR5
+0032   22D3           00135                 CALL    Proc2
+                      00136 
+                      00137 ; 11
+0033   3000           00138                 MOVLW   0x00
+0034   00A0           00139                 MOVWF   WrkR4
+0035   00A1           00140                 MOVWF   WrkR5
+0036   22D3           00141                 CALL    Proc2
+                      00142 
+                      00143 ; 13
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE  5
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0037   30FF           00144                 MOVLW   0xFF
+0038   00A0           00145                 MOVWF   WrkR4
+0039   307F           00146                 MOVLW   0x7F
+003A   00A1           00147                 MOVWF   WrkR5
+003B   22D3           00148                 CALL    Proc2
+                      00149 
+                      00150 ; 15
+003C   3000           00151                 MOVLW   0x00
+003D   00A0           00152                 MOVWF   WrkR4
+003E   00A1           00153                 MOVWF   WrkR5
+003F   22D3           00154                 CALL    Proc2
+                      00155 
+                      00156 ; 17
+0040   30FF           00157                 MOVLW   0xFF
+0041   00A0           00158                 MOVWF   WrkR4
+0042   307F           00159                 MOVLW   0x7F
+0043   00A1           00160                 MOVWF   WrkR5
+0044   22D3           00161                 CALL    Proc2
+                      00162 
+                      00163 ; 19
+0045   3000           00164                 MOVLW   0x00
+0046   00A0           00165                 MOVWF   WrkR4
+0047   00A1           00166                 MOVWF   WrkR5
+0048   22D3           00167                 CALL    Proc2
+                      00168 
+                      00169 ; 21
+0049   30FF           00170                 MOVLW   0xFF
+004A   00A0           00171                 MOVWF   WrkR4
+004B   307F           00172                 MOVLW   0x7F
+004C   00A1           00173                 MOVWF   WrkR5
+004D   22D3           00174                 CALL    Proc2
+                      00175 
+                      00176 ; 23
+004E   3000           00177                 MOVLW   0x00
+004F   00A0           00178                 MOVWF   WrkR4
+0050   00A1           00179                 MOVWF   WrkR5
+0051   3014           00180                 MOVLW   .20
+0052   22CF           00181                 CALL    Proc
+                      00182 
+                      00183 ; 43
+0053   30FC           00184                 MOVLW   B'11111100'
+0054   009C           00185                 MOVWF   WrkR0
+0055   22CE           00186                 CALL    Proc1
+                      00187 
+0056   300F           00188                 MOVLW   .59-.44
+0057   0095           00189                 MOVWF   Cycle
+0058                  00190 Fill0_44:
+0058   22C1           00191                 CALL    RL_Regs0_3
+0059   0B95           00192                 DECFSZ  Cycle,f
+005A   2858           00193                 GOTO    Fill0_44
+                      00194 
+                      00195 ; 59
+005B   30FC           00196                 MOVLW   B'11111100'
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE  6
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+005C   009C           00197                 MOVWF   WrkR0
+005D   22CE           00198                 CALL    Proc1
+                      00199 
+                      00200 ; 60
+005E   300B           00201                 MOVLW   .71-.60
+005F   0095           00202                 MOVWF   Cycle
+0060                  00203 Fill0_60:
+0060   22BB           00204                 CALL    RL_Regs0_2
+0061   0B95           00205                 DECFSZ  Cycle,f
+0062   2860           00206                 GOTO    Fill0_60
+                      00207 
+                      00208 ; page 03
+                      00209 ; 11
+0063   30FF           00210                 MOVLW   B'11111111'
+0064   009E           00211                 MOVWF   WrkR2
+0065   303C           00212                 MOVLW   B'00111100'
+0066   009F           00213                 MOVWF   WrkR3
+0067   22CE           00214                 CALL    Proc1
+                      00215 
+                      00216 ; 12
+0068   3033           00217                 MOVLW   B'00110011'
+0069   009F           00218                 MOVWF   WrkR3
+006A   22CE           00219                 CALL    Proc1
+                      00220 
+                      00221 ; 13
+006B   300F           00222                 MOVLW   B'00001111'
+006C   009F           00223                 MOVWF   WrkR3
+006D   22CE           00224                 CALL    Proc1
+                      00225 
+                      00226 ; 14
+006E   30FC           00227                 MOVLW   B'11111100'
+006F   009C           00228                 MOVWF   WrkR0
+0070   22CE           00229                 CALL    Proc1
+                      00230 
+0071   300B           00231                 MOVLW   .26-.15
+0072   0095           00232                 MOVWF   Cycle
+0073                  00233 Fill1_15:
+0073   22BB           00234                 CALL    RL_Regs0_2
+0074   0B95           00235                 DECFSZ  Cycle,f
+0075   2873           00236                 GOTO    Fill1_15
+                      00237 
+                      00238 ; 26
+0076   30FF           00239                 MOVLW   B'11111111'
+0077   009E           00240                 MOVWF   WrkR2
+0078   300C           00241                 MOVLW   B'00001100'
+0079   009F           00242                 MOVWF   WrkR3
+007A   22CE           00243                 CALL    Proc1
+                      00244 
+                      00245 ; 27
+007B   3003           00246                 MOVLW   B'00000011'
+007C   009F           00247                 MOVWF   WrkR3   ;!
+007D   22CE           00248                 CALL    Proc1
+                      00249 
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE  7
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00250 ; 28
+007E   30FC           00251                 MOVLW   B'11111100'
+007F   009C           00252                 MOVWF   WrkR0
+0080   22CE           00253                 CALL    Proc1
+                      00254 
+0081   300B           00255                 MOVLW   .40-.29
+0082   0095           00256                 MOVWF   Cycle
+0083                  00257 Fill1_29:
+0083   22BB           00258                 CALL    RL_Regs0_2
+0084   0B95           00259                 DECFSZ  Cycle,f
+0085   2883           00260                 GOTO    Fill1_29
+                      00261 
+                      00262 ; 40
+0086   30FF           00263                 MOVLW   B'11111111'
+0087   009E           00264                 MOVWF   WrkR2
+0088   3000           00265                 MOVLW   B'00000000'
+0089   009F           00266                 MOVWF   WrkR3
+008A   22CE           00267                 CALL    Proc1
+                      00268 
+                      00269 ; 41
+008B   30FC           00270                 MOVLW   B'11111100'
+008C   009C           00271                 MOVWF   WrkR0
+008D   22CE           00272                 CALL    Proc1
+                      00273 
+008E   3007           00274                 MOVLW   .49-.42
+008F   0095           00275                 MOVWF   Cycle
+0090                  00276 Fill1_42:
+0090   22B6           00277                 CALL    RL_Regs0_1
+0091   0B95           00278                 DECFSZ  Cycle,f
+0092   2890           00279                 GOTO    Fill1_42
+                      00280 ; 49
+0093   30FF           00281                 MOVLW   B'11111111'
+0094   009D           00282                 MOVWF   WrkR1
+0095   30FC           00283                 MOVLW   B'11111100'
+0096   009E           00284                 MOVWF   WrkR2
+0097   22CE           00285                 CALL    Proc1
+                      00286 
+                      00287 ; 50
+0098   30F3           00288                 MOVLW   B'11110011'
+0099   009E           00289                 MOVWF   WrkR2
+009A   22CE           00290                 CALL    Proc1
+                      00291 
+                      00292 ; 51
+009B   30CF           00293                 MOVLW   B'11001111'
+009C   009E           00294                 MOVWF   WrkR2
+009D   22CE           00295                 CALL    Proc1
+                      00296 
+                      00297 ; 52
+009E   303F           00298                 MOVLW   B'00111111'
+009F   009E           00299                 MOVWF   WrkR2
+00A0   22CE           00300                 CALL    Proc1
+                      00301 
+                      00302 ; 53
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE  8
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00A1   30FC           00303                 MOVLW   B'11111100'
+00A2   009C           00304                 MOVWF   WrkR0
+00A3   22CE           00305                 CALL    Proc1
+                      00306 
+00A4   3007           00307                 MOVLW   .61-.54
+00A5   0095           00308                 MOVWF   Cycle
+00A6                  00309 Fill1_54:
+00A6   22B6           00310                 CALL    RL_Regs0_1
+00A7   0B95           00311                 DECFSZ  Cycle,f
+00A8   28A6           00312                 GOTO    Fill1_54
+                      00313 
+                      00314 ; page 04
+                      00315 ; 01
+00A9   30FF           00316                 MOVLW   B'11111111'
+00AA   009D           00317                 MOVWF   WrkR1
+00AB   303C           00318                 MOVLW   B'00111100'
+00AC   009E           00319                 MOVWF   WrkR2
+00AD   22CE           00320                 CALL    Proc1
+                      00321 
+                      00322 ; 02
+00AE   3033           00323                 MOVLW   B'00110011'
+00AF   009E           00324                 MOVWF   WrkR2
+00B0   22CE           00325                 CALL    Proc1
+                      00326 
+                      00327 ; 03
+00B1   300F           00328                 MOVLW   B'00001111'
+00B2   009E           00329                 MOVWF   WrkR2
+00B3   22CE           00330                 CALL    Proc1
+                      00331 
+                      00332 ; 04
+00B4   30FC           00333                 MOVLW   B'11111100'
+00B5   009C           00334                 MOVWF   WrkR0
+00B6   22CE           00335                 CALL    Proc1
+                      00336 
+00B7   3007           00337                 MOVLW   .12-.05
+00B8   0095           00338                 MOVWF   Cycle
+00B9                  00339 Fill4_05:
+00B9   22B6           00340                 CALL    RL_Regs0_1
+00BA   0B95           00341                 DECFSZ  Cycle,f
+00BB   28B9           00342                 GOTO    Fill4_05
+                      00343 
+                      00344 ; 12
+00BC   30FF           00345                 MOVLW   B'11111111'
+00BD   009D           00346                 MOVWF   WrkR1
+00BE   300C           00347                 MOVLW   B'00001100'
+00BF   009E           00348                 MOVWF   WrkR2
+00C0   22CE           00349                 CALL    Proc1
+                      00350 
+                      00351 ; 13
+00C1   30FC           00352                 MOVLW   B'11111100'
+00C2   009C           00353                 MOVWF   WrkR0
+00C3   3003           00354                 MOVLW   B'00000011'
+00C4   009E           00355                 MOVWF   WrkR2
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE  9
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00C5   22CE           00356                 CALL    Proc1
+                      00357 
+00C6   3007           00358                 MOVLW   .21-.14
+00C7   0095           00359                 MOVWF   Cycle
+00C8                  00360 Fill4_14:
+00C8   22B6           00361                 CALL    RL_Regs0_1
+00C9   0B95           00362                 DECFSZ  Cycle,f
+00CA   28C8           00363                 GOTO    Fill4_14
+                      00364 
+                      00365 ; 21
+00CB   30FF           00366                 MOVLW   B'11111111'
+00CC   009D           00367                 MOVWF   WrkR1
+00CD   3000           00368                 MOVLW   B'00000000'
+00CE   009E           00369                 MOVWF   WrkR2
+00CF   22CE           00370                 CALL    Proc1
+                      00371 
+                      00372 ; 22
+00D0   30FC           00373                 MOVLW   B'11111100'
+00D1   009C           00374                 MOVWF   WrkR0
+00D2   22CE           00375                 CALL    Proc1
+                      00376 
+00D3   3006           00377                 MOVLW   .29-.23
+00D4   0095           00378                 MOVWF   Cycle
+00D5                  00379 Fill4_23:
+00D5   22B6           00380                 CALL    RL_Regs0_1
+00D6   0B95           00381                 DECFSZ  Cycle,f
+00D7   28D5           00382                 GOTO    Fill4_23
+                      00383 
+                      00384 ; 29
+00D8   30FC           00385                 MOVLW   B'11111100'
+00D9   009C           00386                 MOVWF   WrkR0
+00DA   303F           00387                 MOVLW   B'00111111'
+00DB   009D           00388                 MOVWF   WrkR1
+00DC   22CE           00389                 CALL    Proc1
+                      00390 
+00DD   3003           00391                 MOVLW   .33-.30
+00DE   0095           00392                 MOVWF   Cycle
+00DF                  00393 Fill4_30:
+00DF   22B2           00394                 CALL    RL_Reg0
+00E0   0B95           00395                 DECFSZ  Cycle,f
+00E1   28DF           00396                 GOTO    Fill4_30
+                      00397 
+                      00398 ; 33
+00E2   30FF           00399                 MOVLW   B'11111111'
+00E3   009C           00400                 MOVWF   WrkR0
+00E4   303C           00401                 MOVLW   B'00111100'
+00E5   009D           00402                 MOVWF   WrkR1
+00E6   22CE           00403                 CALL    Proc1
+                      00404 
+                      00405 ; 34
+00E7   3033           00406                 MOVLW   B'00110011'
+00E8   009D           00407                 MOVWF   WrkR1
+00E9   22CE           00408                 CALL    Proc1
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE 10
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00409 
+                      00410 ; 35
+00EA   30FC           00411                 MOVLW   B'11111100'
+00EB   009C           00412                 MOVWF   WrkR0
+00EC   300F           00413                 MOVLW   B'00001111'
+00ED   009D           00414                 MOVWF   WrkR1
+00EE   22CE           00415                 CALL    Proc1
+                      00416 
+                      00417 ; 36
+00EF   22B2           00418                 CALL    RL_Reg0
+                      00419 ; 37
+00F0   22B2           00420                 CALL    RL_Reg0
+                      00421 ; 38
+00F1   22B2           00422                 CALL    RL_Reg0
+                      00423 
+                      00424 ; 39
+00F2   30FF           00425                 MOVLW   B'11111111'
+00F3   009C           00426                 MOVWF   WrkR0
+00F4   300C           00427                 MOVLW   B'00001100'
+00F5   009D           00428                 MOVWF   WrkR1
+00F6   22CE           00429                 CALL    Proc1
+                      00430 
+                      00431 ; 40
+00F7   30FF           00432                 MOVLW   B'11111111'
+00F8   009C           00433                 MOVWF   WrkR0
+00F9   3003           00434                 MOVLW   B'00000011'
+00FA   009D           00435                 MOVWF   WrkR1
+00FB   22CE           00436                 CALL    Proc1
+                      00437 ; 41
+00FC   30FC           00438                 MOVLW   B'11111100'
+00FD   009C           00439                 MOVWF   WrkR0
+00FE   22CE           00440                 CALL    Proc1
+                      00441 ; 42
+00FF   22B2           00442                 CALL    RL_Reg0
+                      00443 
+                      00444 ; 43
+0100   22B2           00445                 CALL    RL_Reg0
+                      00446 ; 44
+0101   22B2           00447                 CALL    RL_Reg0
+                      00448 
+                      00449 ; 45
+0102   30FF           00450                 MOVLW   B'11111111'
+0103   009C           00451                 MOVWF   WrkR0
+0104   3000           00452                 MOVLW   B'00000000'
+0105   009D           00453                 MOVWF   WrkR1
+0106   22CE           00454                 CALL    Proc1
+                      00455 
+                      00456 ; 46
+0107   30FC           00457                 MOVLW   B'11111100'
+0108   009C           00458                 MOVWF   WrkR0
+0109   22CE           00459                 CALL    Proc1
+                      00460 
+                      00461 ; 47
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE 11
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+010A   22B2           00462                 CALL    RL_Reg0
+                      00463 ; 48
+010B   22B2           00464                 CALL    RL_Reg0
+                      00465 ; 49
+010C   22B2           00466                 CALL    RL_Reg0
+                      00467 
+                      00468 ; 50
+010D   303C           00469                 MOVLW   B'00111100'
+010E   009C           00470                 MOVWF   WrkR0
+010F   22CE           00471                 CALL    Proc1
+                      00472 
+                      00473 ; 51
+0110   3033           00474                 MOVLW   B'00110011'
+0111   009C           00475                 MOVWF   WrkR0
+0112   22CE           00476                 CALL    Proc1
+                      00477 
+                      00478 ; 52
+0113   300F           00479                 MOVLW   B'00001111'
+0114   009C           00480                 MOVWF   WrkR0
+0115   22CE           00481                 CALL    Proc1
+                      00482 
+                      00483 ; 53
+0116   300C           00484                 MOVLW   B'00001100'
+0117   009C           00485                 MOVWF   WrkR0
+0118   22CE           00486                 CALL    Proc1
+                      00487 
+                      00488 ; 54
+0119   3003           00489                 MOVLW   B'00000011'
+011A   009C           00490                 MOVWF   WrkR0
+011B   22CE           00491                 CALL    Proc1
+                      00492 
+                      00493 ; 55
+011C   3000           00494                 MOVLW   B'00000000'
+011D   009C           00495                 MOVWF   WrkR0
+011E   3032           00496                 MOVLW   .6+.44
+011F   22CF           00497                 CALL    Proc
+                      00498 ; page 05
+                      00499 ; 45
+0120   3020           00500                 MOVLW   B'00100000'
+0121   00A1           00501                 MOVWF   WrkR5
+0122   22D3           00502                 CALL    Proc2
+                      00503 
+                      00504 ; 47
+0123   3040           00505                 MOVLW   B'01000000'
+0124   00A1           00506                 MOVWF   WrkR5
+0125   22D3           00507                 CALL    Proc2
+                      00508 
+                      00509 ; 49
+0126   3080           00510                 MOVLW   B'10000000'
+0127   00A1           00511                 MOVWF   WrkR5
+0128   22D3           00512                 CALL    Proc2
+                      00513 
+                      00514 ; 51
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE 12
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0129   3020           00515                 MOVLW   B'00100000'
+012A   00A1           00516                 MOVWF   WrkR5
+012B   22D3           00517                 CALL    Proc2
+                      00518 
+                      00519 ; 53
+012C   3040           00520                 MOVLW   B'01000000'
+012D   00A1           00521                 MOVWF   WrkR5
+012E   22D3           00522                 CALL    Proc2
+                      00523 
+                      00524 ; 55
+012F   3080           00525                 MOVLW   B'10000000'
+0130   00A1           00526                 MOVWF   WrkR5
+0131   22D3           00527                 CALL    Proc2
+                      00528 
+                      00529 ; 57
+0132   3020           00530                 MOVLW   B'00100000'
+0133   00A1           00531                 MOVWF   WrkR5
+0134   22D3           00532                 CALL    Proc2
+                      00533 
+                      00534 ; 59
+0135   3040           00535                 MOVLW   B'01000000'
+0136   00A1           00536                 MOVWF   WrkR5
+0137   22D3           00537                 CALL    Proc2
+                      00538 
+                      00539 ; page 06
+                      00540 ; 01
+0138   3080           00541                 MOVLW   B'10000000'
+0139   00A1           00542                 MOVWF   WrkR5
+013A   22D3           00543                 CALL    Proc2
+                      00544 
+                      00545 ; 03
+013B   3020           00546                 MOVLW   B'00100000'
+013C   00A1           00547                 MOVWF   WrkR5
+013D   22D3           00548                 CALL    Proc2
+                      00549 
+                      00550 ; 05
+013E   3060           00551                 MOVLW   B'01100000'
+013F   00A1           00552                 MOVWF   WrkR5
+0140   22D3           00553                 CALL    Proc2
+                      00554 
+                      00555 ; 07
+0141   30E0           00556                 MOVLW   B'11100000'
+0142   00A1           00557                 MOVWF   WrkR5
+0143   22D3           00558                 CALL    Proc2
+                      00559 
+                      00560 ; 09
+0144   3001           00561                 MOVLW   B'00000001'
+0145   00A0           00562                 MOVWF   WrkR4
+0146   22D3           00563                 CALL    Proc2
+                      00564 
+                      00565 ; 11
+0147   3003           00566                 MOVLW   B'00000011'
+0148   00A0           00567                 MOVWF   WrkR4
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE 13
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0149   22D3           00568                 CALL    Proc2
+                      00569 
+                      00570 ; 13
+014A   3007           00571                 MOVLW   B'00000111'
+014B   00A0           00572                 MOVWF   WrkR4
+014C   22D3           00573                 CALL    Proc2
+                      00574 
+                      00575 ; 15
+014D   300F           00576                 MOVLW   B'00001111'
+014E   00A0           00577                 MOVWF   WrkR4
+014F   22D3           00578                 CALL    Proc2
+                      00579 
+                      00580 ; 17
+0150   301F           00581                 MOVLW   B'00011111'
+0151   00A0           00582                 MOVWF   WrkR4
+0152   22D3           00583                 CALL    Proc2
+                      00584 
+                      00585 ; 19
+0153   303F           00586                 MOVLW   B'00111111'
+0154   00A0           00587                 MOVWF   WrkR4
+0155   22D3           00588                 CALL    Proc2
+                      00589 
+                      00590 ; 21
+0156   307F           00591                 MOVLW   B'01111111'
+0157   00A0           00592                 MOVWF   WrkR4
+0158   22D3           00593                 CALL    Proc2
+                      00594 
+                      00595 ; 23
+0159   30FF           00596                 MOVLW   B'11111111'
+015A   00A0           00597                 MOVWF   WrkR4
+015B   22D3           00598                 CALL    Proc2
+                      00599 
+                      00600 ; 25
+015C   30E1           00601                 MOVLW   B'11100001'
+015D   00A1           00602                 MOVWF   WrkR5
+015E   22D3           00603                 CALL    Proc2
+                      00604 
+                      00605 ; 27
+015F   30E3           00606                 MOVLW   B'11100011'
+0160   00A1           00607                 MOVWF   WrkR5
+0161   22D3           00608                 CALL    Proc2
+                      00609 
+                      00610 ; 29
+0162   30E7           00611                 MOVLW   B'11100111'
+0163   00A1           00612                 MOVWF   WrkR5
+0164   22D3           00613                 CALL    Proc2
+                      00614 
+                      00615 ; 31
+0165   30EF           00616                 MOVLW   B'11101111'
+0166   00A1           00617                 MOVWF   WrkR5
+0167   22D3           00618                 CALL    Proc2
+                      00619 
+                      00620 ; 33
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE 14
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0168   30FF           00621                 MOVLW   B'11111111'
+0169   00A1           00622                 MOVWF   WrkR5
+016A   301F           00623                 MOVLW   .64-.33
+016B   22CF           00624                 CALL    Proc
+                      00625 
+                      00626 ; page 07
+                      00627 ; 04
+016C   3001           00628                 MOVLW   B'00000001'
+016D   009C           00629                 MOVWF   WrkR0
+016E   22CE           00630                 CALL    Proc1
+                      00631 ; 05
+016F   301E           00632                 MOVLW   .35-.05
+0170   0095           00633                 MOVWF   Cycle
+0171                  00634 Fill7_05:
+0171   22B1           00635                 CALL    RL_Regs0_3F1
+0172   0B95           00636                 DECFSZ  Cycle,f
+0173   2971           00637                 GOTO    Fill7_05
+                      00638 ; 35
+0174   22B1           00639                 CALL    RL_Regs0_3F1
+                      00640 ; 36
+0175   301E           00641                 MOVLW   .65-.35
+0176   22CF           00642                 CALL    Proc
+                      00643 ; page 08
+                      00644 ; 05
+0177   30EF           00645                 MOVLW   B'11101111'
+0178   00A1           00646                 MOVWF   WrkR5
+0179   22CE           00647                 CALL    Proc1
+                      00648 ; 06
+017A   22AE           00649                 CALL    RR_Reg5f1
+                      00650 ; 07
+017B   22AE           00651                 CALL    RR_Reg5f1
+                      00652 ; 08
+017C   22AE           00653                 CALL    RR_Reg5f1
+                      00654 ; 09
+017D   22AE           00655                 CALL    RR_Reg5f1
+                      00656 
+                      00657 ; 10
+017E   30FF           00658                 MOVLW   B'11111111'
+017F   00A1           00659                 MOVWF   WrkR5
+0180   307F           00660                 MOVLW   B'01111111'
+0181   22A5           00661                 CALL    R4Proc1
+                      00662 
+                      00663 ; 11
+0182   30BF           00664                 MOVLW   B'10111111'
+0183   22A5           00665                 CALL    R4Proc1
+                      00666 ; 12
+0184   30DF           00667                 MOVLW   B'11011111'
+0185   22A5           00668                 CALL    R4Proc1
+                      00669 
+                      00670 ; 13
+0186   30EF           00671                 MOVLW   B'11101111'
+0187   22A5           00672                 CALL    R4Proc1
+                      00673 
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE 15
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      00674 ; 14
+0188   30F7           00675                 MOVLW   B'11110111'
+0189   22A5           00676                 CALL    R4Proc1
+                      00677 
+                      00678 ; 15
+018A   30FB           00679                 MOVLW   B'11111011'
+018B   22A5           00680                 CALL    R4Proc1
+                      00681 
+                      00682 ; 16
+018C   30FD           00683                 MOVLW   B'11111101'
+018D   22A5           00684                 CALL    R4Proc1
+                      00685 
+                      00686 ; 17
+018E   30FE           00687                 MOVLW   B'11111110'
+018F   00A0           00688                 MOVWF   WrkR4
+0190   30EF           00689                 MOVLW   B'11101111'
+0191   00A1           00690                 MOVWF   WrkR5
+0192   22CE           00691                 CALL    Proc1
+                      00692 ; 18
+0193   22AE           00693                 CALL    RR_Reg5f1
+                      00694 ; 19
+0194   22AE           00695                 CALL    RR_Reg5f1
+                      00696 ; 20
+0195   22AE           00697                 CALL    RR_Reg5f1
+                      00698 ; 21
+0196   22AE           00699                 CALL    RR_Reg5f1
+                      00700 ; 22
+0197   30FF           00701                 MOVLW   B'11111111'
+0198   00A1           00702                 MOVWF   WrkR5
+0199   307E           00703                 MOVLW   B'01111110'
+019A   22A5           00704                 CALL    R4Proc1
+                      00705 
+                      00706 ; 23
+019B   30BE           00707                 MOVLW   B'10111110'
+019C   22A5           00708                 CALL    R4Proc1
+                      00709 
+                      00710 ; 24
+019D   30DE           00711                 MOVLW   B'11011110'
+019E   22A5           00712                 CALL    R4Proc1
+                      00713 
+                      00714 ; 25
+019F   30EE           00715                 MOVLW   B'11101110'
+01A0   22A5           00716                 CALL    R4Proc1
+                      00717 
+                      00718 ; 26
+01A1   30F6           00719                 MOVLW   B'11110110'
+01A2   22A5           00720                 CALL    R4Proc1
+                      00721 
+                      00722 ; 27
+01A3   30FA           00723                 MOVLW   B'11111010'
+01A4   22A5           00724                 CALL    R4Proc1
+                      00725 
+                      00726 ; 28
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE 16
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01A5   30FC           00727                 MOVLW   B'11111100'
+01A6   00A0           00728                 MOVWF   WrkR4
+01A7   30EF           00729                 MOVLW   B'11101111'
+01A8   00A1           00730                 MOVWF   WrkR5
+01A9   22CE           00731                 CALL    Proc1
+                      00732 
+                      00733 ; 29
+01AA   22AE           00734                 CALL    RR_Reg5f1
+                      00735 ; 30
+01AB   22AE           00736                 CALL    RR_Reg5f1
+                      00737 ; 31
+01AC   22AE           00738                 CALL    RR_Reg5f1
+                      00739 ; 32
+01AD   22AE           00740                 CALL    RR_Reg5f1
+                      00741 ; 33
+01AE   307C           00742                 MOVLW   B'01111100'
+01AF   00A0           00743                 MOVWF   WrkR4
+01B0   30FF           00744                 MOVLW   B'11111111'
+01B1   00A1           00745                 MOVWF   WrkR5
+01B2   22CE           00746                 CALL    Proc1
+                      00747 
+                      00748 ; 34
+01B3   30BC           00749                 MOVLW   B'10111100'
+01B4   22A5           00750                 CALL    R4Proc1
+                      00751 
+                      00752 ; 35
+01B5   30DC           00753                 MOVLW   B'11011100'
+01B6   22A5           00754                 CALL    R4Proc1
+                      00755 
+                      00756 ; 36
+01B7   30EC           00757                 MOVLW   B'11101100'
+01B8   22A5           00758                 CALL    R4Proc1
+                      00759 
+                      00760 ; 37
+01B9   30F4           00761                 MOVLW   B'11110100'
+01BA   22A5           00762                 CALL    R4Proc1
+                      00763 
+                      00764 ; 38
+01BB   30F8           00765                 MOVLW   B'11111000'
+01BC   00A0           00766                 MOVWF   WrkR4
+01BD   30EF           00767                 MOVLW   B'11101111'
+01BE   00A1           00768                 MOVWF   WrkR5
+01BF   22CE           00769                 CALL    Proc1
+                      00770 
+                      00771 ; 39
+01C0   22AE           00772                 CALL    RR_Reg5f1
+                      00773 ; 40
+01C1   22AE           00774                 CALL    RR_Reg5f1
+                      00775 ; 41
+01C2   22AE           00776                 CALL    RR_Reg5f1
+                      00777 ; 42
+01C3   22AE           00778                 CALL    RR_Reg5f1
+                      00779 ; 43
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE 17
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01C4   30F8           00780                 MOVLW   B'11111000'
+01C5   00A0           00781                 MOVWF   WrkR4
+01C6   30FF           00782                 MOVLW   B'11111111'
+01C7   00A1           00783                 MOVWF   WrkR5
+01C8   22CE           00784                 CALL    Proc1
+                      00785 
+                      00786 ; 44
+01C9   30B8           00787                 MOVLW   B'10111000'
+01CA   22A5           00788                 CALL    R4Proc1
+                      00789 
+                      00790 ; 45
+01CB   30D8           00791                 MOVLW   B'11011000'
+01CC   22A5           00792                 CALL    R4Proc1
+                      00793 
+                      00794 ; 46
+01CD   30E8           00795                 MOVLW   B'11101000'
+01CE   22A5           00796                 CALL    R4Proc1
+                      00797 
+                      00798 ; 47
+01CF   30F0           00799                 MOVLW   B'11110000'
+01D0   00A0           00800                 MOVWF   WrkR4
+01D1   30EF           00801                 MOVLW   B'11101111'
+01D2   00A1           00802                 MOVWF   WrkR5
+01D3   22CE           00803                 CALL    Proc1
+                      00804 ; 48
+01D4   22AE           00805                 CALL    RR_Reg5f1
+                      00806 ; 49
+01D5   22AE           00807                 CALL    RR_Reg5f1
+                      00808 ; 50
+01D6   22AE           00809                 CALL    RR_Reg5f1
+                      00810 ; 51
+01D7   22AE           00811                 CALL    RR_Reg5f1
+                      00812 ; 52
+01D8   3070           00813                 MOVLW   B'01110000'
+01D9   00A0           00814                 MOVWF   WrkR4
+01DA   30FF           00815                 MOVLW   B'11111111'
+01DB   00A1           00816                 MOVWF   WrkR5
+01DC   22CE           00817                 CALL    Proc1
+                      00818 
+                      00819 ; 53
+01DD   30B0           00820                 MOVLW   B'10110000'
+01DE   22A5           00821                 CALL    R4Proc1
+                      00822 ; 54
+01DF   30D0           00823                 MOVLW   B'11010000'
+01E0   00A0           00824                 MOVWF   WrkR4
+01E1   22CE           00825                 CALL    Proc1
+                      00826 ; 55
+01E2   30EF           00827                 MOVLW   B'11101111'
+01E3   00A1           00828                 MOVWF   WrkR5
+01E4   30E0           00829                 MOVLW   B'11100000'
+01E5   22A5           00830                 CALL    R4Proc1
+                      00831 
+                      00832 ; 56
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE 18
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01E6   22AE           00833                 CALL    RR_Reg5f1
+                      00834 ; 57
+01E7   22AE           00835                 CALL    RR_Reg5f1
+                      00836 ; 58
+01E8   22AE           00837                 CALL    RR_Reg5f1
+                      00838 ; 59
+01E9   22AE           00839                 CALL    RR_Reg5f1
+                      00840 ; 60
+01EA   3060           00841                 MOVLW   B'01100000'
+01EB   00A0           00842                 MOVWF   WrkR4
+01EC   30FF           00843                 MOVLW   B'11111111'
+01ED   00A1           00844                 MOVWF   WrkR5
+01EE   22CE           00845                 CALL    Proc1
+                      00846 ; page 09
+                      00847 ; 01
+01EF   30A0           00848                 MOVLW   B'10100000'
+01F0   22A5           00849                 CALL    R4Proc1
+                      00850 ; 02
+01F1   30EF           00851                 MOVLW   B'11101111'
+01F2   00A1           00852                 MOVWF   WrkR5
+01F3   30C0           00853                 MOVLW   B'11000000'
+01F4   22A5           00854                 CALL    R4Proc1
+                      00855 ; 03
+01F5   22AE           00856                 CALL    RR_Reg5f1
+                      00857 ; 04
+01F6   22AE           00858                 CALL    RR_Reg5f1
+                      00859 ; 05
+01F7   22AE           00860                 CALL    RR_Reg5f1
+                      00861 ; 06
+01F8   22AE           00862                 CALL    RR_Reg5f1
+                      00863 ; 07
+01F9   3040           00864                 MOVLW   B'01000000'
+01FA   00A0           00865                 MOVWF   WrkR4
+01FB   30FF           00866                 MOVLW   B'11111111'
+01FC   00A1           00867                 MOVWF   WrkR5
+01FD   22CE           00868                 CALL    Proc1
+                      00869 
+                      00870 ; 08
+01FE   30EF           00871                 MOVLW   B'11101111'
+01FF   00A1           00872                 MOVWF   WrkR5
+0200   3080           00873                 MOVLW   B'10000000'
+0201   00A0           00874                 MOVWF   WrkR4
+0202   22CE           00875                 CALL    Proc1
+                      00876 ; 09
+0203   22AE           00877                 CALL    RR_Reg5f1
+                      00878 ; 10
+0204   22AE           00879                 CALL    RR_Reg5f1
+                      00880 ; 11
+0205   22AE           00881                 CALL    RR_Reg5f1
+                      00882 ; 12
+0206   22AE           00883                 CALL    RR_Reg5f1
+                      00884 ; 13
+0207   30EF           00885                 MOVLW   B'11101111'
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE 19
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0208   00A1           00886                 MOVWF   WrkR5
+0209   3000           00887                 MOVLW   B'00000000'
+020A   00A0           00888                 MOVWF   WrkR4
+020B   22CE           00889                 CALL    Proc1
+                      00890 ; 14
+020C   22AE           00891                 CALL    RR_Reg5f1
+                      00892 ; 15
+020D   22AE           00893                 CALL    RR_Reg5f1
+                      00894 ; 16
+020E   22AE           00895                 CALL    RR_Reg5f1
+                      00896 ; 17
+020F   30EE           00897                 MOVLW   B'11101110'
+0210   00A1           00898                 MOVWF   WrkR5
+0211   22CE           00899                 CALL    Proc1
+                      00900 ; 18
+0212   30F6           00901                 MOVLW   B'11110110'
+0213   00A1           00902                 MOVWF   WrkR5
+0214   22CE           00903                 CALL    Proc1
+                      00904 ; 19
+0215   30FA           00905                 MOVLW   B'11111010'
+0216   00A1           00906                 MOVWF   WrkR5
+0217   22CE           00907                 CALL    Proc1
+                      00908 ; 20
+0218   30EC           00909                 MOVLW   B'11101100'
+0219   00A1           00910                 MOVWF   WrkR5
+021A   22CE           00911                 CALL    Proc1
+                      00912 ; 21
+021B   30F4           00913                 MOVLW   B'11110100'
+021C   00A1           00914                 MOVWF   WrkR5
+021D   22CE           00915                 CALL    Proc1
+                      00916 ; 22
+021E   30E8           00917                 MOVLW   B'11101000'
+021F   00A1           00918                 MOVWF   WrkR5
+0220   22CE           00919                 CALL    Proc1
+                      00920 ; 23
+0221   30F0           00921                 MOVLW   B'11110000'
+0222   00A1           00922                 MOVWF   WrkR5
+0223   22CE           00923                 CALL    Proc1
+                      00924 ; 24
+0224   30E0           00925                 MOVLW   B'11100000'
+0225   00A1           00926                 MOVWF   WrkR5
+0226   22CE           00927                 CALL    Proc1
+                      00928 ; 25
+0227   30C0           00929                 MOVLW   B'11000000'
+0228   00A1           00930                 MOVWF   WrkR5
+0229   3003           00931                 MOVLW   .3
+022A   22CF           00932                 CALL    Proc
+                      00933 ; 28
+022B   3080           00934                 MOVLW   B'10000000'
+022C   00A1           00935                 MOVWF   WrkR5
+022D   3003           00936                 MOVLW   .3
+022E   22CF           00937                 CALL    Proc
+                      00938 ; 31
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE 20
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+022F   3000           00939                 MOVLW   B'00000000'
+0230   00A1           00940                 MOVWF   WrkR5
+0231   301E           00941                 MOVLW   .61-.31
+0232   22CF           00942                 CALL    Proc
+                      00943 ; page 10
+                      00944 ; 01
+0233   307F           00945                 MOVLW   B'01111111'
+0234   009D           00946                 MOVWF   WrkR1
+0235   30FE           00947                 MOVLW   B'11111110'
+0236   009E           00948                 MOVWF   WrkR2
+0237   22CE           00949                 CALL    Proc1
+                      00950 
+                      00951 ;02
+0238   300F           00952                 MOVLW   .17-.02
+0239   0095           00953                 MOVWF   Cycle
+023A                  00954 Fill10_02:
+023A   22A7           00955                 CALL    RLR_Reg0_3f0
+023B   0B95           00956                 DECFSZ  Cycle,f
+023C   2A3A           00957                 GOTO    Fill10_02
+                      00958 
+                      00959 ;17
+023D   3031           00960                 MOVLW   .66-.17
+023E   22CF           00961                 CALL    Proc
+                      00962 
+                      00963 ; page 11
+                      00964 
+                      00965 ;06
+023F   3041           00966                 MOVLW   B'01000001'
+0240   009C           00967                 MOVWF   WrkR0
+0241   3010           00968                 MOVLW   B'00010000'
+0242   009D           00969                 MOVWF   WrkR1
+0243   3004           00970                 MOVLW   B'00000100'
+0244   009E           00971                 MOVWF   WrkR2
+0245   3041           00972                 MOVLW   B'01000001'
+0246   009F           00973                 MOVWF   WrkR3
+0247   22CE           00974                 CALL    Proc1
+                      00975 
+                      00976 ;07
+0248   30C3           00977                 MOVLW   B'11000011'
+0249   009C           00978                 MOVWF   WrkR0
+024A   3030           00979                 MOVLW   B'00110000'
+024B   009D           00980                 MOVWF   WrkR1
+024C   300C           00981                 MOVLW   B'00001100'
+024D   009E           00982                 MOVWF   WrkR2
+024E   30C3           00983                 MOVLW   B'11000011'
+024F   009F           00984                 MOVWF   WrkR3
+0250   22CE           00985                 CALL    Proc1
+                      00986 
+                      00987 ;08
+0251   30C7           00988                 MOVLW   B'11000111'
+0252   009C           00989                 MOVWF   WrkR0
+0253   3071           00990                 MOVLW   B'01110001'
+0254   009D           00991                 MOVWF   WrkR1
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE 21
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0255   301C           00992                 MOVLW   B'00011100'
+0256   009E           00993                 MOVWF   WrkR2
+0257   30C7           00994                 MOVLW   B'11000111'
+0258   009F           00995                 MOVWF   WrkR3
+0259   22CE           00996                 CALL    Proc1
+                      00997 
+                      00998 ;08
+025A   22C8           00999                 CALL    RL03f0
+                      01000 ;09
+025B   22C8           01001                 CALL    RL03f0
+                      01002 ;10
+025C   22C8           01003                 CALL    RL03f0
+                      01004 ;11
+025D   22C8           01005                 CALL    RL03f0
+                      01006 ;12
+025E   22C2           01007                 CALL    RL03f1
+                      01008 ;13
+025F   22C2           01009                 CALL    RL03f1
+                      01010 ;14
+0260   22C2           01011                 CALL    RL03f1
+                      01012 ;15
+0261   22C8           01013                 CALL    RL03f0
+                      01014 ;16
+0262   22C8           01015                 CALL    RL03f0
+                      01016 ;17
+0263   22C8           01017                 CALL    RL03f0
+                      01018 ;18
+0264   22C2           01019                 CALL    RL03f1
+                      01020 ;19
+0265   22C2           01021                 CALL    RL03f1
+                      01022 ;20
+0266   22C2           01023                 CALL    RL03f1
+                      01024 ;21
+0267   22C8           01025                 CALL    RL03f0
+                      01026 ;22
+0268   22C8           01027                 CALL    RL03f0
+                      01028 ;23
+0269   22C8           01029                 CALL    RL03f0
+                      01030 ;24
+026A   22C2           01031                 CALL    RL03f1
+                      01032 ;25
+026B   22C2           01033                 CALL    RL03f1
+                      01034 ;26
+026C   22C2           01035                 CALL    RL03f1
+                      01036 ;27
+026D   22C8           01037                 CALL    RL03f0
+                      01038 ;28
+026E   22C8           01039                 CALL    RL03f0
+                      01040 ;29
+026F   22C8           01041                 CALL    RL03f0
+                      01042 ;30
+0270   22C2           01043                 CALL    RL03f1
+                      01044 ;31
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE 22
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0271   22C2           01045                 CALL    RL03f1
+                      01046 ;32
+0272   22C2           01047                 CALL    RL03f1
+                      01048 ;33
+0273   22C8           01049                 CALL    RL03f0
+                      01050 ;34
+0274   22C8           01051                 CALL    RL03f0
+                      01052 ;35
+0275   22C8           01053                 CALL    RL03f0
+                      01054 ;36
+0276   22C2           01055                 CALL    RL03f1
+                      01056 ;37
+0277   22C2           01057                 CALL    RL03f1
+                      01058 ;38
+0278   22C2           01059                 CALL    RL03f1
+                      01060 ;39
+0279   22C8           01061                 CALL    RL03f0
+                      01062 ;40
+027A   22C8           01063                 CALL    RL03f0
+                      01064 ;41
+027B   3018           01065                 MOVLW   B'00011000'
+027C   009C           01066                 MOVWF   WrkR0
+027D   3086           01067                 MOVLW   B'10000110'
+027E   009D           01068                 MOVWF   WrkR1
+027F   3061           01069                 MOVLW   B'01100001'
+0280   009E           01070                 MOVWF   WrkR2
+0281   3018           01071                 MOVLW   B'00011000'
+0282   009F           01072                 MOVWF   WrkR3
+0283   22CE           01073                 CALL    Proc1
+                      01074 
+                      01075 ;42
+0284   3010           01076                 MOVLW   B'00010000'
+0285   009C           01077                 MOVWF   WrkR0
+0286   3004           01078                 MOVLW   B'00000100'
+0287   009D           01079                 MOVWF   WrkR1
+0288   3041           01080                 MOVLW   B'01000001'
+0289   009E           01081                 MOVWF   WrkR2
+028A   3010           01082                 MOVLW   B'00010000'
+028B   009F           01083                 MOVWF   WrkR3
+028C   22CE           01084                 CALL    Proc1
+                      01085 
+                      01086 ;43
+028D   3000           01087                 MOVLW   B'00000000'
+028E   009C           01088                 MOVWF   WrkR0
+028F   009D           01089                 MOVWF   WrkR1
+0290   009E           01090                 MOVWF   WrkR2
+0291   009F           01091                 MOVWF   WrkR3
+0292   3003           01092                 MOVLW   .3
+0293   22CF           01093                 CALL    Proc
+                      01094 ;46
+0294   3080           01095                 MOVLW   B'10000000'
+0295   009D           01096                 MOVWF   WrkR1
+0296   009F           01097                 MOVWF   WrkR3
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE 23
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0297   22CE           01098                 CALL    Proc1
+                      01099 ;47
+0298   300E           01100                 MOVLW   .61-.47
+0299   0095           01101                 MOVWF   Cycle
+029A                  01102 Fill10_47:
+029A   229E           01103                 CALL    RR10_32f1
+029B   0B95           01104                 DECFSZ  Cycle,f
+029C   2A9A           01105                 GOTO    Fill10_47
+                      01106 #endif
+029D   2809           01107                 GOTO    Begin0
+                      01108 
+                      01109 ;--------------------------------------------------------------------
+029E                  01110 RR10_32f1:
+029E   1403           01111                 BSF     STATUS,C
+029F   0C9D           01112                 RRF     WrkR1,f
+02A0   0C9C           01113                 RRF     WrkR0,f
+                      01114 
+02A1   1403           01115                 BSF     STATUS,C
+02A2   0C9F           01116                 RRF     WrkR3,f
+02A3   0C9E           01117                 RRF     WrkR2,f
+02A4   2ACE           01118                 GOTO    Proc1
+                      01119 ;--------------------------------------------------------------------
+02A5                  01120 R4Proc1:        
+02A5   00A0           01121                 MOVWF   WrkR4
+02A6   2ACE           01122                 GOTO    Proc1
+                      01123 
+                      01124 ;--------------------------------------------------------------------
+02A7                  01125 RLR_Reg0_3f0:
+02A7   1003           01126                 BCF     STATUS,C
+02A8   0C9D           01127                 RRF     WrkR1,f
+02A9   0C9C           01128                 RRF     WrkR0,f
+                      01129 
+02AA   1003           01130                 BCF     STATUS,C
+02AB   0D9E           01131                 RLF     WrkR2,f
+02AC   0D9F           01132                 RLF     WrkR3,f
+                      01133 
+02AD   2ACE           01134                 GOTO    Proc1
+                      01135 ;--------------------------------------------------------------------
+02AE                  01136 RR_Reg5f1:
+02AE   1403           01137                 BSF     STATUS,C
+02AF   0CA1           01138                 RRF     WrkR5,f
+02B0   2ACE           01139                 GOTO    Proc1
+                      01140 ;--------------------------------------------------------------------
+02B1                  01141 RL_Regs0_3F1:
+02B1   2AC2           01142                 GOTO    RL03
+                      01143                 
+                      01144 ;--------------------------------------------------------------------
+02B2                  01145 RL_Reg0:
+                      01146 ; shift left reg 0 for 2 bits
+02B2   22B3           01147                 CALL    RL00
+02B3   1403           01148 RL00:           BSF     STATUS,C
+02B4   0D9C           01149                 RLF     WrkR0,f
+02B5   2ACE           01150                 GOTO    Proc1
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE 24
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                      01151 
+                      01152 ;--------------------------------------------------------------------
+02B6                  01153 RL_Regs0_1:
+                      01154 ; shift left regs 0..1 for 2 bits
+02B6   22B7           01155                 CALL    RL01
+02B7   1403           01156 RL01:           BSF     STATUS,C
+02B8   0D9C           01157                 RLF     WrkR0,f
+02B9   0D9D           01158                 RLF     WrkR1,f
+02BA   2ACE           01159                 GOTO    Proc1
+                      01160 
+                      01161 ;--------------------------------------------------------------------
+02BB                  01162 RL_Regs0_2:
+                      01163 ; shift left regs 0..2 for 2 bits
+02BB   22BC           01164                 CALL    RL02
+02BC   1403           01165 RL02:           BSF     STATUS,C
+02BD   0D9C           01166                 RLF     WrkR0,f
+02BE   0D9D           01167                 RLF     WrkR1,f
+02BF   0D9E           01168                 RLF     WrkR2,f
+02C0   2ACE           01169                 GOTO    Proc1
+                      01170 
+                      01171 ;--------------------------------------------------------------------
+02C1                  01172 RL_Regs0_3:
+                      01173 ; shift left regs 0..3 for 2 bits
+02C1   22C2           01174                 CALL    RL03
+02C2                  01175 RL03f1:
+02C2   1403           01176 RL03:           BSF     STATUS,C
+02C3   0D9C           01177                 RLF     WrkR0,f
+02C4   0D9D           01178                 RLF     WrkR1,f
+02C5   0D9E           01179                 RLF     WrkR2,f
+02C6   0D9F           01180                 RLF     WrkR3,f
+02C7   2ACE           01181                 GOTO    Proc1
+                      01182 
+                      01183 ;--------------------------------------------------------------------
+02C8   1003           01184 RL03f0:         BCF     STATUS,C
+02C9   0D9C           01185                 RLF     WrkR0,f
+02CA   0D9D           01186                 RLF     WrkR1,f
+02CB   0D9E           01187                 RLF     WrkR2,f
+02CC   0D9F           01188                 RLF     WrkR3,f
+02CD   2ACE           01189                 GOTO    Proc1
+                      01190 
+                      01191 ;--------------------------------------------------------------------
+02CE                  01192 Proc1:
+02CE   3001           01193                 MOVLW   .1
+02CF                  01194 Proc:
+02CF   0090           01195                 MOVWF   DelayValue
+02D0   22D5           01196                 CALL    UpdateOutput
+02D1   2328           01197                 CALL    Delay
+02D2   0008           01198                 RETURN
+                      01199 
+02D3                  01200 Proc2:
+02D3   3002           01201                 MOVLW   .2
+02D4   2ACF           01202                 GOTO    Proc
+                      01203 ;--------------------------------------------------------------------
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE 25
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+02D5                  01204 UpdateOutput:
+                      01205 #if DEBUG
+                      01206                 RETURN
+                      01207 #endif
+                      01208 ; 
+02D5   30F7           01209                 MOVLW   (1<<_EnableSelect)^0xFF
+02D6   0085           01210                 MOVWF   PORTA           ; deselect registers
+                      01211 
+                      01212 ; set data for reg0
+02D7   081C           01213                 MOVF    WrkR0,w
+                      01214 ;               BTFSC   PORTA,_Inversion
+                      01215 ;               XORLW   0xFF
+02D8   0086           01216                 MOVWF   PORTB
+                      01217 ; enable register0
+02D9   3000           01218                 MOVLW   0x00
+02DA   008E           01219                 MOVWF   RAMportA
+02DB   0085           01220                 MOVWF   PORTA
+                      01221 ; select register0
+02DC   3008           01222                 MOVLW   1<<_EnableSelect
+02DD   040E           01223                 IORWF   RAMportA,w
+02DE   0085           01224                 MOVWF   PORTA
+                      01225                 
+                      01226 ; deselect registers
+02DF   30F7           01227                 MOVLW   (1<<_EnableSelect)^0xFF
+02E0   050E           01228                 ANDWF   RAMportA,w
+02E1   0085           01229                 MOVWF   PORTA
+                      01230 
+                      01231 ; set data for reg1
+02E2   081D           01232                 MOVF    WrkR1,w
+                      01233 ;               BTFSC   PORTA,_Inversion
+                      01234 ;               XORLW   0xFF
+02E3   0086           01235                 MOVWF   PORTB
+                      01236 ; enable register1
+02E4   3001           01237                 MOVLW   0x01
+02E5   008E           01238                 MOVWF   RAMportA
+02E6   0085           01239                 MOVWF   PORTA
+                      01240 ; select register1
+02E7   3008           01241                 MOVLW   1<<_EnableSelect
+02E8   040E           01242                 IORWF   RAMportA,w
+02E9   0085           01243                 MOVWF   PORTA
+                      01244 ; deselect registers
+02EA   30F7           01245                 MOVLW   (1<<_EnableSelect)^0xFF
+02EB   050E           01246                 ANDWF   RAMportA,w
+02EC   0085           01247                 MOVWF   PORTA
+                      01248 
+                      01249 ; set data for reg2
+02ED   081E           01250                 MOVF    WrkR2,w
+                      01251 ;               BTFSC   PORTA,_Inversion
+                      01252 ;               XORLW   0xFF
+02EE   0086           01253                 MOVWF   PORTB
+                      01254 ; enable register2
+02EF   3002           01255                 MOVLW   0x02
+02F0   008E           01256                 MOVWF   RAMportA
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE 26
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+02F1   0085           01257                 MOVWF   PORTA
+                      01258 ; select register2
+02F2   3008           01259                 MOVLW   1<<_EnableSelect
+02F3   040E           01260                 IORWF   RAMportA,w
+02F4   0085           01261                 MOVWF   PORTA
+                      01262 ; deselect registers
+02F5   30F7           01263                 MOVLW   (1<<_EnableSelect)^0xFF
+02F6   050E           01264                 ANDWF   RAMportA,w
+02F7   0085           01265                 MOVWF   PORTA
+                      01266 
+                      01267 ; set data for reg3
+02F8   081F           01268                 MOVF    WrkR3,w
+                      01269 ;               BTFSC   PORTA,_Inversion
+                      01270 ;               XORLW   0xFF
+02F9   0086           01271                 MOVWF   PORTB
+                      01272 ; enable register3
+02FA   3003           01273                 MOVLW   0x03
+02FB   008E           01274                 MOVWF   RAMportA
+02FC   0085           01275                 MOVWF   PORTA
+                      01276 ; select register3
+02FD   3008           01277                 MOVLW   1<<_EnableSelect
+02FE   040E           01278                 IORWF   RAMportA,w
+02FF   0085           01279                 MOVWF   PORTA
+                      01280 ; deselect registers
+0300   30F7           01281                 MOVLW   (1<<_EnableSelect)^0xFF
+0301   050E           01282                 ANDWF   RAMportA,w
+0302   0085           01283                 MOVWF   PORTA
+                      01284 
+                      01285 ; set data for reg4
+0303   0820           01286                 MOVF    WrkR4,w
+                      01287 ;               BTFSC   PORTA,_Inversion
+                      01288 ;               XORLW   0xFF
+0304   0086           01289                 MOVWF   PORTB
+                      01290 ; enable register4
+0305   3004           01291                 MOVLW   0x04
+0306   008E           01292                 MOVWF   RAMportA
+0307   0085           01293                 MOVWF   PORTA
+                      01294 ; select register4
+0308   3008           01295                 MOVLW   1<<_EnableSelect
+0309   040E           01296                 IORWF   RAMportA,w
+030A   0085           01297                 MOVWF   PORTA
+                      01298 ; deselect registers
+030B   30F7           01299                 MOVLW   (1<<_EnableSelect)^0xFF
+030C   050E           01300                 ANDWF   RAMportA,w
+030D   0085           01301                 MOVWF   PORTA
+                      01302 
+                      01303 ; set data for reg5
+030E   0821           01304                 MOVF    WrkR5,w
+                      01305 ;               BTFSC   PORTA,_Inversion
+                      01306 ;               XORLW   0xFF
+030F   0086           01307                 MOVWF   PORTB
+                      01308 ; enable register5
+0310   3005           01309                 MOVLW   0x05
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE 27
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0311   008E           01310                 MOVWF   RAMportA
+0312   0085           01311                 MOVWF   PORTA
+                      01312 ; select register5
+0313   3008           01313                 MOVLW   1<<_EnableSelect
+0314   040E           01314                 IORWF   RAMportA,w
+0315   0085           01315                 MOVWF   PORTA
+                      01316 ; deselect registers
+0316   30F7           01317                 MOVLW   (1<<_EnableSelect)^0xFF
+0317   050E           01318                 ANDWF   RAMportA,w
+0318   0085           01319                 MOVWF   PORTA
+                      01320 
+0319   0008           01321                 RETURN
+                      01322                 
+                      01323 ;--------------------------------------------------------------------
+031A                  01324 Init:
+                      01325 ; Initialize variables
+031A   0008           01326                 RETURN
+                      01327 
+                      01328 ;--------------------------------------------------------------------
+031B                  01329 PowerOnInit:
+                      01330 ; Set Page 0
+                      01331 ;               BCF     STATUS,RP0      ; this seems to be unnecessary
+                      01332 
+                      01333 ; Set Bank 1 (80h -ffh)
+031B   1683           01334                 BSF     STATUS,RP0
+031C   3000           01335                 MOVLW   _Init_A
+031D   0085           01336                 MOVWF   PORTA           ; Set data direction for PORTA
+031E   3000           01337                 MOVLW   _Init_B
+031F   0086           01338                 MOVWF   PORTB           ; Set data direction for PORTB
+0320   1283           01339                 BCF     STATUS,RP0
+                      01340 
+                      01341 ; set prescaler to WDT, set 1:128 prescaler rate
+                      01342 ; 
+0321   0064           01343                 CLRWDT
+0322   0181           01344                 CLRF    TMR0
+0323   304F           01345                 MOVLW   B'1000000'|(1<<PSA)+(1<<PS0)+(1<<PS1)+(1<<PS2)
+0324   3081           01346                 MOVLW   OPTION_REG
+0325   0185           01347                 CLRF    PORTA           ; 
+0326   0186           01348                 CLRF    PORTB           ; turn off everything
+0327   0008           01349                 RETURN
+                      01350 
+                      01351 ;--------------------------------------------------------------------
+0328                  01352 Delay:
+                      01353 #if !DEBUG
+                      01354 ; Delay nn*100ms
+0328   0810           01355                 MOVF    DelayValue,w
+0329   0091           01356                 MOVWF   DelayVal
+032A                  01357 DelayS1:
+                      01358 ; Delay100ms
+032A   3064           01359                 MOVLW   .100
+032B   0092           01360                 MOVWF   DelayInt
+032C                  01361 DelayS2:
+032C   3064           01362                 MOVLW   .100
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE 28
+Project
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+032D   0093           01363                 MOVWF   Delay1
+032E                  01364 Delay100ms01:
+032E   2B2F           01365                 GOTO    $+1
+032F   2B30           01366                 GOTO    $+1
+0330   2B31           01367                 GOTO    $+1
+0331   0064           01368                 CLRWDT
+0332   0B93           01369                 DECFSZ  Delay1,f
+0333   2B2E           01370                 GOTO    Delay100ms01    ; 10mks for one cycle
+                      01371 
+0334   0B92           01372                 DECFSZ  DelayInt,f
+0335   2B2C           01373                 GOTO    DelayS2
+                      01374 
+0336   0B91           01375                 DECFSZ  DelayVal,f
+0337   2B2A           01376                 GOTO    DelayS1
+                      01377 #else
+                      01378                 CLRWDT
+                      01379 #endif
+0338   0008           01380                 RETURN
+                      01381 
+                      01382 ;--------------------------------------------------------------------
+                      01383                 END
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE 29
+Project
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+Begin                             00000008
+Begin0                            00000009
+C                                 00000000
+Cycle                             00000015
+DC                                00000001
+DEBUG                             FALSE
+Delay                             00000328
+Delay1                            00000013
+Delay100ms01                      0000032E
+DelayInt                          00000012
+DelayS1                           0000032A
+DelayS2                           0000032C
+DelayVal                          00000011
+DelayValue                        00000010
+EEADR                             00000009
+EECON1                            00000088
+EECON2                            00000089
+EEDATA                            00000008
+EEIE                              00000006
+EEIF                              00000004
+F                                 00000001
+FALSE                             00000000
+FSR                               00000004
+Fill0_44                          00000058
+Fill0_60                          00000060
+Fill10_02                         0000023A
+Fill10_47                         0000029A
+Fill1_15                          00000073
+Fill1_29                          00000083
+Fill1_42                          00000090
+Fill1_54                          000000A6
+Fill4_05                          000000B9
+Fill4_14                          000000C8
+Fill4_23                          000000D5
+Fill4_30                          000000DF
+Fill7_05                          00000171
+GIE                               00000007
+INDF                              00000000
+INTCON                            0000000B
+INTE                              00000004
+INTEDG                            00000006
+INTF                              00000001
+IRP                               00000007
+Init                              0000031A
+Interrupt                         00000005
+NOT_PD                            00000003
+NOT_RBPU                          00000007
+NOT_TO                            00000004
+OPTION_REG                        00000081
+PCL                               00000002
+PCLATH                            0000000A
+PORTA                             00000005
+PORTB                             00000006
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE 30
+Project
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+PS0                               00000000
+PS1                               00000001
+PS2                               00000002
+PSA                               00000003
+PowerOnInit                       0000031B
+Proc                              000002CF
+Proc1                             000002CE
+Proc2                             000002D3
+R4Proc1                           000002A5
+RAMportA                          0000000E
+RAMportB                          0000000F
+RBIE                              00000003
+RBIF                              00000000
+RD                                00000000
+RL00                              000002B3
+RL01                              000002B7
+RL02                              000002BC
+RL03                              000002C2
+RL03f0                            000002C8
+RL03f1                            000002C2
+RLR_Reg0_3f0                      000002A7
+RL_Reg0                           000002B2
+RL_Regs0_1                        000002B6
+RL_Regs0_2                        000002BB
+RL_Regs0_3                        000002C1
+RL_Regs0_3F1                      000002B1
+RP0                               00000005
+RP1                               00000006
+RR10_32f1                         0000029E
+RR_Reg5f1                         000002AE
+STATUS                            00000003
+Start                             00000007
+T0CS                              00000005
+T0IE                              00000005
+T0IF                              00000002
+T0SE                              00000004
+TEST                              FALSE
+TMR0                              00000001
+TRISA                             00000085
+TRISB                             00000086
+TRUE                              00000001
+UpdateOutput                      000002D5
+W                                 00000000
+WR                                00000001
+WREN                              00000002
+WRERR                             00000003
+WrkR0                             0000001C
+WrkR1                             0000001D
+WrkR2                             0000001E
+WrkR3                             0000001F
+WrkR4                             00000020
+WrkR5                             00000021
+Z                                 00000002
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE 31
+Project
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+_CP_OFF                           00003FFF
+_CP_ON                            0000000F
+_CountValueG_01                   00000000
+_CountValueG_02                   00000000
+_CountValueH_01                   00000000
+_CountValueH_02                   00000000
+_CountValueL_01                   00000009
+_CountValueL_02                   00000009
+_EnableSelect                     00000003
+_HS_OSC                           00003FFE
+_Init_A                           00000000
+_Init_B                           00000000
+_Init_B1                          00000003
+_LP_OSC                           00003FFC
+_MinusButton                      00000001
+_PWRTE_OFF                        00003FFF
+_PWRTE_ON                         00003FF7
+_PlusButton                       00000000
+_PreloadA_01                      00000001
+_PreloadA_02                      00000000
+_PreloadB_01                      00000000
+_PreloadB_02                      00000080
+_RC_OSC                           00003FFF
+_WDT_OFF                          00003FFB
+_WDT_ON                           00003FFF
+_XT_OSC                           00003FFD
+__16F84                           00000001
+temp                              00000014
+
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+0000 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0040 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0080 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+00C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0100 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0140 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0180 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+01C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0200 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0240 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0280 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+02C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0300 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXX-------
+2000 : -------X-------- ---------------- ---------------- ----------------
+
+All other memory blocks unused.
+
+Program Memory Words Used:   825
+Program Memory Words Free:   199
+
+MPASM 02.40 Released            LED48.ASM   6-27-2000  20:19:29         PAGE 32
+Project
+
+
+
+
+
+Errors   :     0
+Warnings :     0 reported,     0 suppressed
+Messages :     0 reported,     0 suppressed
+
+

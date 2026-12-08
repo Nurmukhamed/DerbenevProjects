@@ -1,0 +1,1404 @@
+MPASM 02.30 Released            CLOCK.ASM   9-4-1999  23:47:42         PAGE  1
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00001 ; Date: 04-Sep-1999 20:00 Rev. A
+                    00002 ;------------------- Project 'REAL TIME CLOCK' --------------------
+                    00003 ; F=4MHz
+                    00004 #define CLOCK_Freq      .1000000
+                    00005 #include <p16F84.inc>        ; processor specific variable definitions
+                    00001         LIST
+                    00002 ; P16F84.INC  Standard Header File, Version 2.00    Microchip Technology, Inc.
+                    00136         LIST
+2007 3FF1           00006          __CONFIG   _CP_OFF & _WDT_OFF & _PWRTE_ON & _XT_OSC
+                    00007 
+                    00008                 TITLE   "Project 'REAL TIME CLOCK'"
+                    00009                 LIST P=16F84
+                    00010 
+                    00011                 INCLUDE "PicReg.equ"
+                    00085                 list
+                    00012                 INCLUDE "Ram.asm"
+                    00001 ;PIC 16F84
+                    00002 ;0C..4F - register file
+                    00003 
+  00000012          00004 Offset                  EQU     12h
+                    00005 
+                    00006 ; used by interrupt routine to count once per second
+                    00007 
+  00000016          00008 ElapsedTimeL            EQU     16h     ; Low byte of Timeout value
+  00000017          00009 ElapsedTimeH            EQU     17h     ; High byte of timeout value
+  00000018          00010 ElapsedTimeG            EQU     18h     ; Third byte of timeout value
+                    00011 
+  00000019          00012 BitMask                 EQU     19h     ;used by LED_OutDigit
+  0000001A          00013 LED_Digit               EQU     1Ah     ;used by LED_OutDigit
+  0000001B          00014 LED_Byte                EQU     1Bh     ;
+                    00015 ;LED_DigitsCounter      EQU     1Ch     ;current digit number (Used by LED_OutDigit)
+  0000001D          00016 LED_Data                EQU     1Dh     ;7-segment code
+  0000001E          00017 int_temp                EQU     1Eh     ; used by IntHandle
+                    00018 
+  0000001F          00019 State                   EQU     1Fh     ;State of the program
+                    00020 
+  00000020          00021 CurrentDigit            EQU     20h
+  00000021          00022 DelayValue              EQU     21h
+  00000022          00023 DelayTemp               EQU     22h
+                    00024 
+  00000023          00025 KeepW                   EQU     23h
+  00000024          00026 KeepSTATUS              EQU     24h
+                    00027 
+  00000025          00028 TimeoutG                EQU     25h
+  00000026          00029 TimeoutH                EQU     26h
+  00000027          00030 TimeoutL                EQU     27h
+                    00031 
+  00000028          00032 Mode                    EQU     28h
+                    00033 
+  00000029          00034 Flag                    EQU     29h
+  00000000          00035 _Button0_Pressed        EQU     0
+  00000001          00036 _Button1_Pressed        EQU     1
+  00000002          00037 _Timeout                EQU     2
+MPASM 02.30 Released            CLOCK.ASM   9-4-1999  23:47:42         PAGE  2
+Project 'REAL TIME CLOCK'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+  00000003          00038 _TimeUpdated            EQU     3
+                    00039 
+  0000002A          00040 select_temp             EQU     2Ah
+  0000002B          00041 RT_Counter0             EQU     2bh
+  0000002C          00042 RT_Counter1             EQU     2ch
+  0000002D          00043 RT_Second               EQU     2dh
+  0000002E          00044 RT_Minute               EQU     2eh
+  0000002F          00045 RT_Hour                 EQU     2fh
+  00000030          00046 RT_Day                  EQU     30h
+  00000031          00047 RT_Month                EQU     31h
+                    00048 
+  00000032          00049 DisplayDigit0           EQU     32h
+  00000033          00050 DisplayDigit1           EQU     33h
+  00000034          00051 DisplayDigit2           EQU     34h
+  00000035          00052 DisplayDigit3           EQU     35h
+                    00053 
+                    00054 ; used by Bin2BCD
+  00000036          00055 BCD_temp                EQU     36h
+  00000037          00056 BCD_Result              EQU     37h
+  00000038          00057 temp                    EQU     38h
+                    00058 
+                    00059 ; Variables for interrupt handle procedures
+  00000039          00060 RAMportA                EQU     39h     ; Memory register for PortA
+  0000003A          00061 RAMportAtemp            EQU     3Ah     ; temp for WREG
+  0000003B          00062 RAMportB                EQU     3Bh     ; Memory register for PortB
+  0000003C          00063 RAMportBtemp            EQU     3Ch     ; temp for WREG
+                    00064 
+  0000003D          00065 Button0_CounterL        EQU     3Dh
+  0000003E          00066 Button0_CounterH        EQU     3Eh
+  0000003F          00067 Button1_CounterL        EQU     3Fh
+  00000040          00068 Button1_CounterH        EQU     40h
+                    00069 
+  00000041          00070 TMP0                    EQU     41h
+  00000042          00071 TMP1                    EQU     42h
+  00000043          00072 TMP2                    EQU     43h
+  00000044          00073 DSSIGN                  EQU     44h
+  00000045          00074 DSMAG                   EQU     45h
+  00000046          00075 int_temp1               EQU     46h
+  00000047          00076 CurrentTemperature      EQU     47h
+                    00077 
+                    00013                 INCLUDE "Pins.asm"
+                    00001 ;----------------- Pins descriptions --------------
+                    00002 
+                    00003 ;Port_A
+                    00004 
+  00000000          00005 _Init_A1                EQU     B'00000000'
+  00000003          00006 _Init_A2                EQU     B'00000011'
+                    00007 
+  00000000          00008 _Button0                EQU     .0      ; set hour
+  00000001          00009 _Button1                EQU     .1      ; set minute
+                    00010 
+                    00011 ;Port_B
+  00000006          00012 _LED_Data       EQU     Port_B  ; out (0..7=A..H)
+MPASM 02.30 Released            CLOCK.ASM   9-4-1999  23:47:42         PAGE  3
+Project 'REAL TIME CLOCK'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00013 
+  00000000          00014 _Init_B1                EQU     B'00000000'
+  00000080          00015 _Init_B2                EQU     B'10000000'
+                    00016 
+  00000007          00017 DSBIT                   EQU     .7              ; DS1820
+                    00018 
+                    00019 
+                    00014                 INCLUDE "Const.asm"
+                    00001 ;PIC 16F84
+                    00002 ;--------- Constants -------------------
+  00000000          00003 _Nothing        EQU     0
+                    00004 
+                    00005 ; one unit is 0.125 sec
+                    00006 
+                    00015 
+0000                00016                 ORG     0000h
+                    00017 
+0000 2805           00018                 GOTO    Start           ; 0000
+0001 0000           00019                 NOP                     ; 0001
+0002 0000           00020                 NOP                     ; 0002
+0003 0000           00021                 NOP                     ; 0003
+0004 28C5           00022                 GOTO    IntHandle       ; 0004
+                    00023 
+0005                00024 Start:
+0005 2110           00025                 CALL    PowerOnInit
+                    00026 ;       CALL    Test
+0006 3000           00027                 MOVLW   _Init
+0007 202A           00028                 CALL    SetState
+0008                00029 Begin:
+0008 2017           00030                 CALL    Branch
+0009 2808           00031                 GOTO    Begin
+                    00032 
+                    00033 ;--------------------------------------------------------------------
+000A                00034 Test:
+000A 30FF           00035                 MOVLW   0ffh
+000B 0086           00036                 MOVWF   Port_B
+000C 3000           00037                 MOVLW   000h
+000D 0085           00038                 MOVWF   Port_A
+000E                00039 Test1:
+000E 280E           00040                 GOTO    Test1
+                    00041                 
+                    00042 ;--------------------------------------------------------------------
+000F                00043 Delay:
+000F 00A2           00044                 MOVWF   DelayTemp
+0010 30DC           00045                 MOVLW   .220
+0011 00A1           00046                 MoVWF   DelayValue
+0012 03A1           00047 Dly:            DECF    DelayValue,f
+0013 1D03           00048                 BTFSS   STATUS,Z
+0014 2812           00049                 GOTO    Dly
+0015 0822           00050                 MOVF    DelayTemp,w
+0016 0008           00051                 RETURN
+                    00052 
+                    00053 ;-------------- Branch - go to specified state ---------------------
+MPASM 02.30 Released            CLOCK.ASM   9-4-1999  23:47:42         PAGE  4
+Project 'REAL TIME CLOCK'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0017                00054 Branch:
+0017 3003           00055                 MOVLW   _MaxNumberOfStates+1    ;number of states
+0018 021F           00056                 SUBWF   State,w                 ;W:=State-nn
+0019 1803           00057                 BTFSC   STATUS,C
+001A 2825           00058                 GOTO    BranchError             ;C=0 if (-)
+001B 081F           00059                 MOVF    State,w
+001C 0092           00060                 MOVWF   Offset
+                    00061 
+001D 3027           00062                 MOVLW   LOW Branch_Table1       ;
+001E 0792           00063                 ADDWF   Offset,1                ; Offset is [00..10h]
+001F 3000           00064                 MOVLW   HIGH Branch_Table1
+0020 1803           00065                 BTFSC   STATUS,C
+0021 3E01           00066                 ADDLW   1
+0022 008A           00067                 MOVWF   PCLATH
+0023 0812           00068                 MOVF    Offset,w                
+0024 0082           00069                 MOVWF   PCL                     ; load computed offset in PCL
+0025                00070 BranchError:
+                    00071 ;               MOVLW   _StateError
+0025                00072 CriticalError:
+0025 0A86           00073                 INCF    Port_B,f
+0026 2825           00074                 GOTO    CriticalError
+0027                00075 Branch_Table1:
+                    00076 
+  00000000          00077 _Init                   EQU     0
+0027 282C           00078                         GOTO    Init                    ;0
+  00000001          00079 _IdleState              EQU     1
+0028 2831           00080                         GOTO    IdleState
+  00000002          00081 _ShowTemperature        EQU     2
+0029 286F           00082                         GOTO    ShowTemperature
+  00000002          00083 _MaxNumberOfStates      EQU     .2
+                    00084 
+                    00085 ;Set the state specified in W register
+002A                00086 SetState:
+002A 009F           00087                 MOVWF   State
+002B 0008           00088                 RETURN
+                    00089 
+                    00090 ;--------------------------------------------------------------------
+002C                00091 Init:
+002C 2103           00092                 CALL    SetInterruptValues
+002D 210B           00093                 CALL    EnableInterrupts
+                    00094 ;               CALL    ClearElapsedTime
+002E 3001           00095                 MOVLW   _IdleState
+002F 202A           00096                 CALL    SetState
+0030 0008           00097                 RETURN
+                    00098 
+                    00099 ;--------------------------------------------------------------------
+0031                00100 IdleState:
+0031 1DA9           00101                 BTFSS   Flag,_TimeUpdated
+0032 2852           00102                 GOTO    IdleState1
+                    00103 ;Convert Result (Low byte) to BCD [00.99]
+                    00104 
+0033 082E           00105                 MOVF    RT_Minute,w
+                    00106 
+MPASM 02.30 Released            CLOCK.ASM   9-4-1999  23:47:42         PAGE  5
+Project 'REAL TIME CLOCK'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00107 ;----------------
+                    00108 ;       CALL    DisableInterrupts
+0034 2199           00109         CALL    NEWTEMP
+                    00110 ;       CALL    EnableInterrupts
+0035 3E00           00111         ADDLW   0
+0036 1903           00112         BTFSC   STATUS,Z
+0037 283D           00113         GOTO    NotReady
+0038 0C45           00114         RRF     DSMAG,w
+0039 397F           00115         ANDLW   7fh     
+003A 283C           00116         GOTO    Ready
+003B 283D           00117         GOTO    NotReady
+003C                00118 Ready:
+003C 00C7           00119         MOVWF   CurrentTemperature
+003D                00120 NotReady:
+                    00121 ;----------------
+003D 0847           00122         MOVF    CurrentTemperature,w
+003E 214F           00123                 CALL    Bin2BCD
+                    00124 
+003F 0E37           00125                 SWAPF   BCD_Result,w
+0040 390F           00126                 ANDLW   0Fh
+0041 2173           00127                 CALL    LED_DisplayDigit
+0042 00B2           00128                 MOVWF   DisplayDigit0
+0043 0837           00129                 MOVF    BCD_Result,w
+0044 390F           00130                 ANDLW   0Fh
+0045 2173           00131                 CALL    LED_DisplayDigit
+0046 00B3           00132                 MOVWF   DisplayDigit1
+                    00133 
+0047 082D           00134                 MOVF    RT_Second,w
+0048 214F           00135                 CALL    Bin2BCD
+                    00136 
+0049 0E37           00137                 SWAPF   BCD_Result,w
+004A 390F           00138                 ANDLW   0Fh
+004B 2173           00139                 CALL    LED_DisplayDigit
+004C 00B4           00140                 MOVWF   DisplayDigit2
+004D 0837           00141                 MOVF    BCD_Result,w
+004E 390F           00142                 ANDLW   0Fh
+                    00143 
+004F 2173           00144                 CALL    LED_DisplayDigit
+0050 00B5           00145                 MOVWF   DisplayDigit3
+                    00146 
+                    00147 ; clear flag
+0051 11A9           00148                 BCF     Flag,_TimeUpdated
+0052                00149 IdleState1:
+                    00150 ; test1:
+0052 2137           00151                 CALL    SelectNone
+0053 3000           00152         MOVLW   0
+0054 182D           00153         BTFSC   RT_Second,0
+0055 3840           00154         IORLW B'01000000'
+0056 0086           00155                 MOVWF   _LED_Data
+0057 214B           00156                 CALL    Select4
+                    00157 
+                    00158 ;--------------------------------------------
+0058 2137           00159                 CALL    SelectNone
+MPASM 02.30 Released            CLOCK.ASM   9-4-1999  23:47:42         PAGE  6
+Project 'REAL TIME CLOCK'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0059 0832           00160                 MOVF    DisplayDigit0,w
+                    00161 ;       movlw 0ffh
+005A 0086           00162                 MOVWF   _LED_Data
+005B 2147           00163                 CALL    Select3
+005C 2137           00164                 CALL    SelectNone
+005D 0833           00165                 MOVF    DisplayDigit1,w
+                    00166 ;       movlw 5bh
+005E 0086           00167                 MOVWF   _LED_Data
+005F 2143           00168                 CALL    Select2
+0060 2137           00169                 CALL    SelectNone
+0061 0834           00170                 MOVF    DisplayDigit2,w
+                    00171 ;       movlw 0ffh
+0062 0086           00172                 MOVWF   _LED_Data
+0063 213F           00173                 CALL    Select1
+0064 2137           00174                 CALL    SelectNone
+0065 0835           00175                 MOVF    DisplayDigit3,w
+                    00176 ;       movlw 0ffh
+0066 0086           00177                 MOVWF   _LED_Data
+0067 213B           00178                 CALL    Select0
+0068 2137           00179                 CALL    SelectNone
+                    00180 
+0069 2094           00181         CALL    CheckButtons
+006A 1C29           00182         BTFSS   Flag,_Button0_Pressed
+006B 2070           00183         CALL    IncMinute
+006C 1CA9           00184         BTFSS   Flag,_Button1_Pressed
+006D 2082           00185         CALL    IncHour
+                    00186         
+                    00187 ;goto test1
+006E 0008           00188                 RETURN
+                    00189                 
+                    00190 ;--------------------------------------------------------------------
+006F                00191 ShowTemperature:
+                    00192 
+006F 0008           00193                 RETURN
+                    00194 
+                    00195 ;--------------------------------------------------------------------
+0070                00196 IncMinute:
+0070 0ABD           00197                 INCF    Button0_CounterL,f
+0071 08BD           00198                 MOVF    Button0_CounterL,f
+0072 1D03           00199                 BTFSS   STATUS,Z
+0073 2881           00200                 GOTO    IncMinuteRet
+0074 0ABE           00201                 INCF    Button0_CounterH,f
+0075 083E           00202                 MOVF    Button0_CounterH,w
+0076 3C0A           00203                 SUBLW   .10             ; max value
+0077 1803           00204                 BTFSC   STATUS,C
+0078 2881           00205                 GOTO    IncMinuteRet
+0079 01BD           00206                 CLRF    Button0_CounterL
+007A 01BE           00207                 CLRF    Button0_CounterH
+007B 0AAE           00208                 INCF    RT_Minute,f
+007C 303C           00209                 MOVLW   .60
+007D 022E           00210                 SUBWF   RT_Minute,w
+007E 1C03           00211                 BTFSS   STATUS,C
+007F 2881           00212                 GOTO    IncMinuteRet
+MPASM 02.30 Released            CLOCK.ASM   9-4-1999  23:47:42         PAGE  7
+Project 'REAL TIME CLOCK'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0080 01AE           00213                 CLRF    RT_Minute
+                    00214 ; Minutes overflow
+0081                00215 IncMinuteRet:
+0081 0008           00216                 RETURN
+                    00217 
+                    00218 ;--------------------------------------------------------------------
+0082                00219 IncHour:
+0082 0ABF           00220                 INCF    Button1_CounterL,f
+0083 08BF           00221                 MOVF    Button1_CounterL,f
+0084 1D03           00222                 BTFSS   STATUS,Z
+0085 2893           00223                 GOTO    IncHourRet
+0086 0AC0           00224                 INCF    Button1_CounterH,f
+0087 0840           00225                 MOVF    Button1_CounterH,w
+0088 3C0A           00226                 SUBLW   .10             ; max value
+0089 1803           00227                 BTFSC   STATUS,C
+008A 2893           00228                 GOTO    IncHourRet
+008B 01BF           00229                 CLRF    Button1_CounterL
+008C 01C0           00230                 CLRF    Button1_CounterH
+008D 0AAD           00231                 INCF    RT_Second,f     ;xxx
+008E 303C           00232                 MOVLW   .60
+008F 022D           00233                 SUBWF   RT_Second,w     ;xxx
+0090 1C03           00234                 BTFSS   STATUS,C
+0091 2893           00235                 GOTO    IncHourRet
+0092 01AD           00236                 CLRF    RT_Second
+                    00237 ; Minutes overflow
+0093                00238 IncHourRet:
+0093 0008           00239                 RETURN
+                    00240 
+                    00241 ;--------------------------------------------------------------------
+0094                00242 CheckButtons:
+0094 0186           00243                 CLRF    Port_B
+                    00244 
+                    00245 ; Reprogram port A for Input
+0095 1683           00246                 BSF     STATUS,RP0
+0096 3003           00247                 MOVLW   _Init_A2
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0097 0085           00248                 MOVWF   TRISA           ;Set data direction for Port_A
+0098 1283           00249                 BCF     STATUS,RP0
+                    00250 
+0099 1029           00251                 BCF     Flag,_Button0_Pressed
+009A 1805           00252                 BTFSC   Port_A,_Button0
+009B 1429           00253                 BSF     Flag,_Button0_Pressed
+                    00254 
+009C 10A9           00255                 BCF     Flag,_Button1_Pressed
+009D 1885           00256                 BTFSC   Port_A,_Button1
+009E 14A9           00257                 BSF     Flag,_Button1_Pressed
+                    00258                 
+                    00259 ; Reprogram port A for Output
+009F 1683           00260                 BSF     STATUS,RP0
+00A0 3000           00261                 MOVLW   _Init_A1
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+00A1 0085           00262                 MOVWF   TRISA           ;Set data direction for Port_A
+00A2 1283           00263                 BCF     STATUS,RP0
+MPASM 02.30 Released            CLOCK.ASM   9-4-1999  23:47:42         PAGE  8
+Project 'REAL TIME CLOCK'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00264 ;       MOVF    RAMportB,w
+                    00265 ;       MOVWF   Port_B
+00A3 0839           00266         MOVF    RAMportA,w
+00A4 0085           00267         MOVWF   Port_A
+                    00268 
+00A5 0008           00269                 RETURN
+                    00270                 
+                    00271 ;--------------------------------------------------------------------
+                    00272 ;------- Update PortA based on memory mirror cell ------------
+00A6                00273 UpdatePortA:
+00A6 00BA           00274                 MOVWF   RAMportAtemp
+00A7 0839           00275                 MOVF    RAMportA,w
+00A8 0085           00276                 MOVWF   Port_A
+00A9 083A           00277                 MOVF    RAMportAtemp,w
+00AA 0008           00278                 RETURN
+                    00279 ;--------------------------------------------------------------------
+                    00280 ;------- Update PortB based on memory mirror cell ------------
+00AB                00281 UpdatePortB:
+00AB 00BC           00282                 MOVWF   RAMportBtemp
+00AC 083B           00283                 MOVF    RAMportB,w
+00AD 0086           00284                 MOVWF   Port_B
+00AE 083C           00285                 MOVF    RAMportBtemp,w
+00AF 0008           00286                 RETURN
+                    00287 
+                    00288 ;------------------ Clear Elapsed Time --------------------------
+00B0                00289 ClearElapsedTime:
+00B0 0196           00290                 CLRF    ElapsedTimeL
+00B1 0197           00291                 CLRF    ElapsedTimeH
+00B2 0198           00292                 CLRF    ElapsedTimeG
+00B3 0008           00293                 RETURN
+                    00294 ;--------------------- Timeout Check --------------------------
+00B4                00295 TimeoutCheck:
+                    00296 ;Compare ElapsedTime And specified Time
+                    00297 ;Compare highest bytes
+00B4 0825           00298                 MOVF    TimeoutG,W              ;
+00B5 0218           00299                 SUBWF   ElapsedTimeG,w          ;W:=ElapsedTimeG-nn
+00B6 1D03           00300                 BTFSS   STATUS,Z
+00B7 28BE           00301                 GOTO    Cmpr_notz
+                    00302 ;Compare higher bytes
+00B8 0826           00303                 MOVF    TimeoutH,W              ;
+00B9 0217           00304                 SUBWF   ElapsedTimeH,w          ;W:=ElapsedTimeH-nn
+00BA 1D03           00305                 BTFSS   STATUS,Z
+00BB 28BE           00306                 GOTO    Cmpr_notz
+                    00307 ;Compare lower bytes
+00BC 0827           00308                 MOVF    TimeoutL,W              ;
+00BD 0216           00309                 SUBWF   ElapsedTimeL,w          ;W:=ElapsedTimeL-nn
+00BE                00310 Cmpr_notz:
+00BE 1C03           00311                 BTFSS   STATUS,C                ;C=0 of (-) ElapsedTimeL<SpecifiedTimeL
+00BF 28C2           00312                 GOTO    TE_Exit
+                    00313 ;If ElapsedTime>Timeout Value then we're here
+00C0                00314 Timeout:
+00C0 3900           00315                 ANDLW   0
+00C1 0008           00316                 RETURN                  ; Timeout has been reached
+MPASM 02.30 Released            CLOCK.ASM   9-4-1999  23:47:42         PAGE  9
+Project 'REAL TIME CLOCK'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00C2                00317 TE_Exit:
+00C2 3001           00318                 MOVLW   1
+00C3 3800           00319                 IORLW   0                       ; Timeout hasn't been reached
+00C4 0008           00320                 RETURN
+                    00321 
+                    00322 
+                    00323 ;-------------- Interrupts Handle -------------------
+00C5                00324 IntHandle:
+                    00325 ; Disable Interrupts
+00C5 138B           00326                 BCF     INTCON,GIE      ; Disable all interrupts
+                    00327 
+                    00328 ; Keep WREG and STATUS register
+00C6 00A3           00329                 MOVWF   KeepW
+00C7 0803           00330                 MOVF    STATUS,w
+00C8 00A4           00331                 MOVWF   KeepSTATUS
+                    00332 
+00C9 190B           00333                 BTFSC   INTCON,RTI_Flag ;       1 if timer overflow
+00CA 20D0           00334                 CALL    HandleIntTimerOverflow
+                    00335 
+00CB                00336 IntRet:
+00CB 0824           00337                 MOVF    KeepSTATUS,w
+00CC 0083           00338                 MOVWF   STATUS
+00CD 0EA3           00339                 SWAPF   KeepW,f         ; restore WREG
+00CE 0E23           00340                 SWAPF   KeepW,w
+00CF 0009           00341                 RETFIE
+                    00342 
+00D0                00343 HandleIntTimerOverflow:
+00D0 0AAB           00344                 INCF    RT_Counter0,f
+00D1 08AB           00345                 MOVF    RT_Counter0,f
+00D2 1903           00346                 BTFSC   STATUS,Z
+00D3 0AAC           00347                 INCF    RT_Counter1,f
+                    00348 ; compare for
+                    00349 ; 1000000/256/64
+  0000003D          00350 _RT_Value       EQU     CLOCK_Freq/.256/.64
+                    00351 ; compare higher bytes
+00D4 3000           00352                 MOVLW   HIGH _RT_Value
+00D5 022C           00353                 SUBWF   RT_Counter1,w
+00D6 1D03           00354                 BTFSS   STATUS,Z
+00D7 28F9           00355                 GOTO    HandleIntTimerOverflow0
+                    00356 ; compare lower bytes
+00D8 303D           00357                 MOVLW   LOW _RT_Value
+00D9 022B           00358                 SUBWF   RT_Counter0,w
+00DA 1D03           00359                 BTFSS   STATUS,Z
+00DB 28F9           00360                 GOTO    HandleIntTimerOverflow0
+                    00361 
+00DC 01AB           00362                 CLRF    RT_Counter0
+00DD 01AC           00363                 CLRF    RT_Counter1
+                    00364 
+                    00365 ; 1000000-256*64*61=576
+                    00366 ; skip 576 OSC/4 pulses
+00DE 1683           00367                 BSF     STATUS,RP0      ; Bank 1
+                    00368 
+00DF 3093           00369                 MOVLW   .147            ; appx. 576/4=144
+MPASM 02.30 Released            CLOCK.ASM   9-4-1999  23:47:42         PAGE 10
+Project 'REAL TIME CLOCK'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+00E0 009E           00370                 MOVWF   int_temp
+                    00371 ; halt timer (change input to external pin temporarily)
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+00E1 1681           00372                 BSF     OPTIONREG,5
+00E2                00373 Skip64:
+00E2 0000           00374                 NOP                     ; 1
+00E3 0B9E           00375                 DECFSZ  int_temp,f      ; 1
+00E4 28E2           00376                 GOTO    Skip64          ; 2
+00E5 0000           00377                 NOP
+                    00378 ; additional correction
+                    00379 
+                    00380 ; continue counting
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+00E6 1281           00381                 BCF     OPTIONREG,5
+00E7 1283           00382                 BCF     STATUS,RP0      ; Bank 0
+                    00383 
+00E8 0AAD           00384                 INCF    RT_Second,f
+00E9 303C           00385                 MOVLW   .60
+00EA 022D           00386                 SUBWF   RT_Second,w
+00EB 1C03           00387                 BTFSS   STATUS,C
+00EC 28F9           00388                 GOTO    HandleIntTimerOverflow0
+                    00389 ; seconds overflow
+00ED 01AD           00390                 CLRF    RT_Second
+00EE 0AAE           00391                 INCF    RT_Minute,f
+00EF 303C           00392                 MOVLW   .60
+00F0 022E           00393                 SUBWF   RT_Minute,w
+00F1 1C03           00394                 BTFSS   STATUS,C
+00F2 28F9           00395                 GOTO    HandleIntTimerOverflow0
+                    00396 ; minutes overflow
+00F3 01AE           00397                 CLRF    RT_Minute
+00F4 0AAF           00398                 INCF    RT_Hour,f
+00F5 303C           00399                 MOVLW   .60
+00F6 022F           00400                 SUBWF   RT_Hour,w
+00F7 1C03           00401                 BTFSS   STATUS,C
+00F8 28F9           00402                 GOTO    HandleIntTimerOverflow0
+                    00403 ; minutes overflow
+                    00404 
+00F9                00405 HandleIntTimerOverflow0:
+                    00406 ; Clear timer interrupt flag
+00F9 110B           00407                 BCF     INTCON,RTI_Flag
+00FA 15A9           00408                 BSF     Flag,_TimeUpdated
+00FB 0008           00409                 RETURN
+                    00410                 
+                    00411 ;------------------- Disable Interrupts -----------------------
+00FC                00412 DisableInterrupts:
+00FC 00C6           00413                 MOVWF   int_temp1
+00FD                00414 DisableInterrupts1:
+00FD 018B           00415                 CLRF    INTCON
+00FE 088B           00416                 MOVF    INTCON,f                ; check for zero
+00FF 1D03           00417                 BTFSS   STATUS,Z
+0100 28FD           00418                 GOTO    DisableInterrupts1
+0101 0846           00419                 MOVF    int_temp1,w
+0102 0008           00420                 RETURN
+MPASM 02.30 Released            CLOCK.ASM   9-4-1999  23:47:42         PAGE 11
+Project 'REAL TIME CLOCK'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00421 
+0103                00422 SetInterruptValues:
+0103 138B           00423                 BCF     INTCON,GIE      ;Disable interrupts
+0104 0064           00424                 CLRWDT
+0105 1683           00425                 BSF     STATUS,RP0      ; Bank 1
+                    00426 ; OPTION reg:
+                    00427 ; bit 7 - PORTB Pull-up Enable bit (1 - pull-ups are disabled)
+                    00428 ; bit 6 - INTEDG - Interrrupt Edge Select Bit
+                    00429 ;  1 = Interrupt on rising edge of RB0/INT
+                    00430 ;  0 = Interrupt on falling edge of RB0/INT
+                    00431 ; bit 5 T0CS: TMR0 Clock Source Select bit
+                    00432 ;  1 = Transition on RA4/T0CKI pin
+                    00433 ;  0 = Internal Instruction cycle clock (CLKOUT)
+                    00434 ; bits 0,1,2 - Set prescaler for TMR0
+                    00435 
+                    00436 ; 1000000 Hz/256/64
+0106 30C5           00437                 MOVLW   B'11000101'
+                    00438 ;               IORWF   PrescalerValue,w
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0107 0081           00439                 MOVWF   OPTIONREG
+0108 1283           00440                 BCF     STATUS,RP0      ; Bank 0
+0109 110B           00441                 BCF     INTCON,RTI_Flag ; Clear timer interrupt flag
+010A 0008           00442                 RETURN
+                    00443 
+010B                00444 EnableInterrupts:
+                    00445 ; Set GIE - Global interrupt Enable bit
+                    00446 ; Set T0IE - TMR0 overflow Interrupt Enable bit
+010B 00C6           00447                 MOVWF   int_temp1
+010C 30A0           00448                 MOVLW   B'10100000'
+010D 008B           00449                 MOVWF   INTCON
+010E 0846           00450                 MOVF    int_temp1,w
+010F 0008           00451                 RETURN
+                    00452 
+                    00453 ;----------------- Initialization on power-on -------------------
+0110                00454 PowerOnInit:
+                    00455 ; Set Bank 0 (00h-7fh)
+0110 1303           00456                 BCF     STATUS,RP1
+0111 1283           00457                 BCF     STATUS,RP0
+                    00458 
+                    00459 ; Set Bank 1 (80h -ffh)
+0112 1683           00460                 BSF     STATUS,RP0
+0113 3000           00461                 MOVLW   _Init_A1
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0114 0085           00462                 MOVWF   TRISA           ;Set data direction for Port_A
+0115 3000           00463                 MOVLW   _Init_B1
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0116 0086           00464                 MOVWF   TRISB           ;Set data direction for Port_B
+0117 1283           00465                 BCF     STATUS,RP0
+0118 0185           00466                 CLRF    Port_A          ; turn off everything
+0119 0186           00467                 CLRF    Port_B          ;
+                    00468 
+011A 0196           00469                 CLRF    ElapsedTimeL
+011B 0197           00470                 CLRF    ElapsedTimeH
+MPASM 02.30 Released            CLOCK.ASM   9-4-1999  23:47:42         PAGE 12
+Project 'REAL TIME CLOCK'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+011C 0198           00471                 CLRF    ElapsedTimeG
+                    00472 
+011D 1129           00473                 BCF     Flag,_Timeout
+011E 01AB           00474                 CLRF    RT_Counter0
+011F 01AC           00475                 CLRF    RT_Counter1
+0120 01AD           00476                 CLRF    RT_Second
+0121 01AE           00477                 CLRF    RT_Minute
+0122 01AF           00478                 CLRF    RT_Hour
+0123 01B0           00479                 CLRF    RT_Day
+0124 01B1           00480                 CLRF    RT_Month
+0125 15A9           00481                 BSF     Flag,_TimeUpdated
+0126 0008           00482                 RETURN
+                    00483 
+                    00484 ;--------------------------------------------------------------------
+0127                00485 SelectDigit:
+0127 00AA           00486                 MOVWF   select_temp
+0128 3C04           00487                 SUBLW   .4
+0129 1C03           00488                 BTFSS   STATUS,C
+012A 2937           00489                 GOTO    SelectNone
+012B 3033           00490                 MOVLW   LOW Select_Table1               ;
+012C 0792           00491                 ADDWF   Offset,f                ; Offset is [00..10h]
+012D 3001           00492                 MOVLW   HIGH Select_Table1
+012E 1803           00493                 BTFSC   STATUS,C
+012F 3E01           00494                 ADDLW   1
+0130 008A           00495                 MOVWF   PCLATH
+0131 0812           00496                 MOVF    Offset,w                
+0132 0082           00497                 MOVWF   PCL                     ; load computed offset in PCL
+0133                00498 Select_Table1:
+0133 293B           00499                 GOTO    Select0
+0134 293F           00500                 GOTO    Select1
+0135 2943           00501                 GOTO    Select2
+0136 2947           00502                 GOTO    Select3
+0137                00503 SelectNone:
+0137 30FF           00504                 MOVLW   0FFh
+0138 00B9           00505                 MOVWF   RAMportA
+0139 20A6           00506                 CALL    UpdatePortA
+013A 0008           00507                 RETURN
+013B                00508 Select0:
+013B 30FE           00509                 MOVLW   0FEh
+013C 00B9           00510                 MOVWF   RAMportA
+013D 20A6           00511                 CALL    UpdatePortA
+013E 0008           00512                 RETURN
+013F                00513 Select1:
+013F 30FD           00514                 MOVLW   0FDh
+0140 00B9           00515                 MOVWF   RAMportA
+0141 20A6           00516                 CALL    UpdatePortA
+0142 0008           00517                 RETURN
+0143                00518 Select2:
+0143 30FB           00519                 MOVLW   0FBh
+0144 00B9           00520                 MOVWF   RAMportA
+0145 20A6           00521                 CALL    UpdatePortA
+0146 0008           00522                 RETURN
+0147                00523 Select3:
+MPASM 02.30 Released            CLOCK.ASM   9-4-1999  23:47:42         PAGE 13
+Project 'REAL TIME CLOCK'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0147 30F7           00524                 MOVLW   0F7h
+0148 00B9           00525                 MOVWF   RAMportA
+0149 20A6           00526                 CALL    UpdatePortA
+014A 0008           00527                 RETURN
+                    00528 
+014B                00529 Select4:
+014B 30EF           00530                 MOVLW   0EFh
+014C 00B9           00531                 MOVWF   RAMportA
+014D 20A6           00532                 CALL    UpdatePortA
+014E 0008           00533                 RETURN
+                    00534 
+                    00535 ;----------------- Bin to BCD Conversion ------------------
+014F                00536 Bin2BCD:
+014F 01B6           00537                 clrf    BCD_temp        ;
+0150 2152           00538                 call    Display_100
+0151 0008           00539                 return
+0152                00540 Display_100
+0152 0AB6           00541                 incf    BCD_temp,f
+0153 3E9C           00542                 addlw   .156            ; == -100
+0154 1803           00543                 BTFSC   STATUS,C
+0155 2952           00544                 GOTO    Display_100     
+0156 03B6           00545                 decf    BCD_temp,f
+0157 3E64           00546                 addlw   .100
+                    00547 ; error if WREG is not zero (overflow condition)
+                    00548 
+0158 01B6           00549                 clrf    BCD_temp
+0159                00550 Display_10
+0159 0AB6           00551                 incf    BCD_temp,f
+015A 3EF6           00552                 addlw   .246            ; == -10
+015B 1803           00553                 BTFSC   STATUS,C
+015C 2959           00554                 GOTO    Display_10
+015D 03B6           00555                 decf    BCD_temp,f
+015E 3E0A           00556                 addlw   .10
+015F 2164           00557                 call    OutHighNibble           
+0160 00B6           00558                 MOVWF   BCD_temp
+0161 216E           00559                 call    OutLowNibble            
+0162 0837           00560                 MOVF    BCD_Result,w
+0163 0008           00561                 return
+0164                00562 OutHighNibble:  
+0164 00B8           00563                 MOVWF   temp
+0165 0836           00564                 MOVF    BCD_temp,w
+0166 00B7           00565                 MOVWF   BCD_Result
+0167 3E00           00566                 ADDLW   0       ; clear carry
+0168 0DB7           00567                 RLF     BCD_Result,f
+0169 0DB7           00568                 RLF     BCD_Result,f
+016A 0DB7           00569                 RLF     BCD_Result,f
+016B 0DB7           00570                 RLF     BCD_Result,f
+016C 0838           00571                 MOVF    temp,w
+016D 0008           00572                 RETURN
+016E                00573 OutLowNibble:   
+016E 00B8           00574                 MOVWF   temp
+016F 0836           00575                 MOVF    BCD_temp,w
+0170 04B7           00576                 IORWF   BCD_Result,f
+MPASM 02.30 Released            CLOCK.ASM   9-4-1999  23:47:42         PAGE 14
+Project 'REAL TIME CLOCK'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0171 0838           00577                 MOVF    temp,w
+0172 0008           00578                 RETURN
+                    00579 
+                    00580 ;--------------------------------------------------------------------
+0173                00581 LED_DisplayDigit:
+0173 009A           00582                 MOVWF   LED_Digit
+                    00583 ;               MOVF    LED_Digit,w             ; check for range
+0174 3C13           00584                 SUBLW   LED_Table1_end-LED_Table1-1
+0175 1C03           00585                 BTFSS   STATUS,C
+0176 297B           00586                 GOTO    LEDerror                ;C=0 if (-)
+0177 081A           00587                 MOVF    LED_Digit,w
+0178                00588 LEDok1:
+0178 0092           00589                 MOVWF   Offset
+0179 217D           00590                 CALL    LED1
+                    00591 ;               BTFSS   ElapsedTimeL,0
+                    00592 ;               IORLW   80h             ; Set segment H
+                    00593 ;               MOVWF   _LED_Data
+017A 0008           00594                 RETURN  
+                    00595 
+017B 3013           00596 LEDerror:       MOVLW   LED_Table1_end-LED_Table1-1 ;last value from table
+017C 2978           00597                 GOTO    LEDok1
+                    00598 
+017D                00599 LED1:
+017D 3085           00600                 MOVLW   LOW LED_Table1          ;
+017E 0792           00601                 ADDWF   Offset,f                ; Offset is [00..10h]
+017F 3001           00602                 MOVLW   HIGH LED_Table1
+0180 1803           00603                 BTFSC   STATUS,C
+0181 3E01           00604                 ADDLW   1
+0182 008A           00605                 MOVWF   PCLATH
+0183 0812           00606                 MOVF    Offset,w                
+0184 0082           00607                 MOVWF   PCL                     ; load computed offset in PCL
+0185                00608 LED_Table1:
+0185 343F           00609                 RETLW   B'00111111'             ; 0     00
+0186 3406           00610                 RETLW   B'00000110'             ; 1     01
+0187 345B           00611                 RETLW   B'01011011'             ; 2     02
+0188 344F           00612                 RETLW   B'01001111'             ; 3     03
+0189 3466           00613                 RETLW   B'01100110'             ; 4     04
+018A 346D           00614                 RETLW   B'01101101'             ; 5     05
+018B 347D           00615                 RETLW   B'01111101'             ; 6     06
+018C 3427           00616                 RETLW   B'00100111'             ; 7     07
+018D 347F           00617                 RETLW   B'01111111'             ; 8     08
+018E 346F           00618                 RETLW   B'01101111'             ; 9     09
+018F 3477           00619                 RETLW   B'01110111'             ; A     0A
+0190 347C           00620                 RETLW   B'01111100'             ; b     0B
+0191 3439           00621                 RETLW   B'00111001'             ; c     0C
+0192 345E           00622                 RETLW   B'01011110'             ; d     0D
+0193 3479           00623                 RETLW   B'01111001'             ; e     0E
+0194 3471           00624                 RETLW   B'01110001'             ; f     0F
+0195 3400           00625                 RETLW   B'00000000'             ; ' '   10
+0196 3440           00626                 RETLW   B'01000000'             ; '-'   11
+0197 345C           00627                 RETLW   B'01011100'             ; 'o'   12
+0198 343E           00628                 RETLW   B'00111110'             ; 'U'   13 Out of Range
+0199                00629 LED_Table1_end:
+MPASM 02.30 Released            CLOCK.ASM   9-4-1999  23:47:42         PAGE 15
+Project 'REAL TIME CLOCK'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+  00000010          00630 _SpaceSign      EQU     10h                     ; ' '
+  00000011          00631 _MinusSign      EQU     11h                     ; '-'
+  00000012          00632 _O_Sign         EQU     12h                     ; 'o'
+  00000013          00633 _U_Sign         EQU     13h                     ; 'U'
+                    00634 
+                    00635 
+                    00636 ;++++++++++++++++++++++++++++++++++++++++++++++++++++++
+                    00637 ; The following code was modified a little from the original
+                    00638 ; (see below)
+                    00639 
+                    00640 ;http://www.thepicarchive.cwc.net/ds1820.asm
+                    00641 ; --------------------------------------------------------
+                    00642 ;
+                    00643 ; The Dallas Semi DS1820 digital Thermometer
+                    00644 ;
+                    00645 ; This part is *the* answer for 90% of all temperature
+                    00646 ; measurement problems.  It comes in a 3 pin transistor
+                    00647 ; style package (that's Vcc, Gnd & DataI/O), it's very low
+                    00648 ; power, accurate, has half a degree C resolution, is easy
+                    00649 ; to use, reads out directly in 9 bit binary degrees C
+                    00650 ; and is extendable to any number of sensors on a
+                    00651 ; 2 or 3-wire bus.  Its not a cheap part but then it isn't
+                    00652 ; expensive either and if you talk nicely to Dallas they'll
+                    00653 ; give you a sample.
+                    00654 ;
+                    00655 ; The interface is half-duplex serial and uses only *one*
+                    00656 ; of your PIC's valuable IO pins.  The code that follows
+                    00657 ; is a minimal implementation for just reading the temp-
+                    00658 ; erature from a single DS1820 device.  More complex code
+                    00659 ; would be required to read from multiple devices on a
+                    00660 ; 2/3 wire bus, but this will get you started.
+                    00661 ;
+                    00662 ; BTW the chip also includes a little dollup of EEPROM.
+                    00663 ;
+                    00664 ; The part's data sheet is available from the Dallas web
+                    00665 ; page: http://www.dalsemi.com
+                    00666 ;
+                    00667 ; Enjoy.  (As they say)
+                    00668 ;
+                    00669 ; Steve.Marchant@Nottingham.ac.uk
+                    00670 ;
+                    00671 ; --------------------------------------------------------
+                    00672 
+                    00673         ;       DS1820 support for PIC16C84
+                    00674 
+                    00675         ;       Requires DS1820 DQ pin connected to PORTB
+                    00676         ;       on pin DSBIT (DSBIT may be in the range 0..4)
+                    00677         ;       My hardware runs with DSBIT EQU 3
+                    00678         ;       Requires TMP0,1 & 2 temporary working files.
+                    00679         ;       Results are stored in DSSIGN and DSMAG files.
+                    00680         ;       DSSIGN is 0 if temp is +ve, FF if temp -ve.
+                    00681         ;       DSMAG contains the 8 bit temperature reading
+                    00682         ;       LSB = .5 degrees C, see Dallas Data Sheet.
+MPASM 02.30 Released            CLOCK.ASM   9-4-1999  23:47:42         PAGE 16
+Project 'REAL TIME CLOCK'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00683         ;       Just call NEWTEMP every time round in your
+                    00684         ;       main loop and test the W reg to see if
+                    00685         ;       new data is available.
+                    00686         ;       NOTE parts of this code are timing critical
+                    00687         ;       and must be run with INTERRUPTS turned OFF!
+                    00688         ;       see the INTSON and INTSOFF macros below.
+                    00689 
+0199                00690 NEWTEMP:
+                    00691 
+                    00692         ;       Returns W<>0 if no new data ready yet
+                    00693         ;       or W=0 if a new measurement has been made
+                    00694         ;       Data will be saved to DSSIGN & DSMAG
+                    00695         ;       TMP0..2 will be destroyed
+                    00696         ;       Return W=0 if reading is OK
+                    00697         ;       or W=1 if an error is encountered.
+                    00698         ;       NOTE in this case DSMAG and DSSIGN will
+                    00699         ;            be in an undefined state
+                    00700         ;
+0199 21EA           00701         CALL    DSRX8           ; CHECK DS1820 STATUS
+019A 3E01           00702         ADDLW   .1              ; 255=READY => 0=READY
+019B 1D03           00703         BTFSS   STATUS,Z        ; Z set = READY
+019C 0008           00704         RETURN                  ; W non zero = not ready
+                    00705 
+                    00706         ;       Get current temperature reading
+                    00707         ;       and start the next conversion
+                    00708 
+019D 21BC           00709 GETEMP: CALL    DSRESET
+019E 1D03           00710         BTFSS   STATUS,Z        ; Z BIT SET MEANS RESP. OK
+019F 29B5           00711         GOTO    BADTMP
+01A0 30CC           00712         MOVLW   H'CC'           ; SKIP PROM
+01A1 21D3           00713         CALL    DSTX8
+01A2 30BE           00714         MOVLW   H'BE'           ; READ SCRATCH PAD
+01A3 21D3           00715         CALL    DSTX8
+01A4 21EA           00716         CALL    DSRX8           ; MAGNITUDE
+01A5 00C5           00717         MOVWF   DSMAG
+01A6 21EA           00718         CALL    DSRX8           ; SIGN (FF=-VE, 00=+VE)
+01A7 00C4           00719         MOVWF   DSSIGN
+01A8 21BC           00720         CALL    DSRESET         ; SEEN ENOUGH, RESTART
+01A9 30CC           00721         MOVLW   H'CC'           ; SKIP PROM
+01AA 21D3           00722         CALL    DSTX8
+01AB 3044           00723         MOVLW   H'44'           ; START CONVERT
+01AC 21D3           00724         CALL    DSTX8
+                    00725 
+                    00726         ;
+                    00727         ;       IF DSSIGN NOT 255 OR 0 THEN ERROR
+                    00728         ;
+                    00729 
+01AD 0844           00730         MOVF    DSSIGN,W
+01AE 1903           00731         BTFSC   STATUS,Z
+01AF 29B3           00732         GOTO    OKTMP
+01B0 3E01           00733         ADDLW   .1
+01B1 1D03           00734         BTFSS   STATUS,Z
+01B2 29B5           00735         GOTO    BADTMP
+MPASM 02.30 Released            CLOCK.ASM   9-4-1999  23:47:42         PAGE 17
+Project 'REAL TIME CLOCK'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01B3                00736 OKTMP:
+01B3 0103           00737         CLRW                    ; W = 0 : DATA READY
+01B4 0008           00738         RETURN
+01B5                00739 BADTMP:
+01B5 3001           00740         MOVLW   .1              ; W <> 0 : ERROR
+01B6 0008           00741         RETURN
+                    00742         
+                    00743 
+                    00744 ; ---------------------------------------------------------
+                    00745 
+                    00746         ;       DS1820 MACROS
+                    00747 
+                    00748 DQLOW:  MACRO
+                    00749         BCF     Port_B,DSBIT    ; DQ BIT READY LO
+                    00750         BSF     STATUS,RP0
+                    00751         BCF     TRISB,DSBIT     ; DQ BIT NOW O/P
+                    00752         BCF     STATUS,RP0
+                    00753         ENDM
+                    00754 
+                    00755 
+                    00756 DQHIZ:  MACRO
+                    00757         BSF     STATUS,RP0
+                    00758         BSF     TRISB,DSBIT     ; DQ BIT NOW I/P
+                    00759         BCF     STATUS,RP0
+                    00760         ENDM
+                    00761 
+                    00762 
+                    00763 PAUSE:  MACRO   DLYF
+                    00764         MOVLW   (DLYF / .5) - .1
+                    00765         MOVWF   TMP0
+                    00766         CALL    DLY5N
+                    00767         ENDM
+                    00768 
+                    00769 
+                    00770 ; ------------------------------------------------------------
+                    00771 
+                    00772         ;       DS1820 SUBROUTINES
+                    00773 
+                    00774 
+01B7 0000           00775 DLY5N:          NOP
+01B8 0000           00776                 NOP
+01B9 0BC1           00777                 DECFSZ  TMP0,f
+01BA 29B7           00778                 GOTO    DLY5N
+01BB 0008           00779                 RETURN
+                    00780 
+                    00781 
+                    00782 
+01BC                00783 DSRESET:
+                    00784 ;       DESTROYS TMP0,1
+                    00785 ;       RETURNS 0 IN W IF VALID RESPONSE
+                    00786 ;
+                    00787                 DQLOW
+01BC 1386               M         BCF     Port_B,DSBIT    ; DQ BIT READY LO
+MPASM 02.30 Released            CLOCK.ASM   9-4-1999  23:47:42         PAGE 18
+Project 'REAL TIME CLOCK'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01BD 1683               M         BSF     STATUS,RP0
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+01BE 1386               M         BCF     TRISB,DSBIT     ; DQ BIT NOW O/P
+01BF 1283               M         BCF     STATUS,RP0
+                    00788                 PAUSE   .600
+01C0 3077               M         MOVLW   (.600 / .5) - .1
+01C1 00C1               M         MOVWF   TMP0
+01C2 21B7               M         CALL    DLY5N
+                    00789 ;               CALL    DisableInterrupts
+                    00790                 DQHIZ
+01C3 1683               M         BSF     STATUS,RP0
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+01C4 1786               M         BSF     TRISB,DSBIT     ; DQ BIT NOW I/P
+01C5 1283               M         BCF     STATUS,RP0
+                    00791                 PAUSE   .65             ; WAIT 67us FOR RESP BIT
+01C6 300C               M         MOVLW   (.65  / .5) - .1
+01C7 00C1               M         MOVWF   TMP0
+01C8 21B7               M         CALL    DLY5N
+01C9 0000           00792                 NOP
+01CA 0000           00793                 NOP
+01CB 0806           00794                 MOVF    Port_B,W
+                    00795 ;               CALL    EnableInterrupts
+01CC 3980           00796                 ANDLW   1 << DSBIT
+01CD 00C2           00797                 MOVWF   TMP1
+                    00798                 PAUSE   .300
+01CE 303B               M         MOVLW   (.300 / .5) - .1
+01CF 00C1               M         MOVWF   TMP0
+01D0 21B7               M         CALL    DLY5N
+01D1 0842           00799                 MOVF    TMP1,W          ; RESPONSE IN W
+01D2 0008           00800                 RETURN
+                    00801 
+                    00802 
+                    00803 
+01D3                00804 DSTX8:
+01D3 00C3           00805                 MOVWF   TMP2            ; DATA TO TX
+01D4 3008           00806                 MOVLW   .8
+01D5 00C2           00807                 MOVWF   TMP1            ; LOOP COUNTER
+01D6                00808 DSTXLP: 
+                    00809                 DQLOW
+01D6 1386               M         BCF     Port_B,DSBIT    ; DQ BIT READY LO
+01D7 1683               M         BSF     STATUS,RP0
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+01D8 1386               M         BCF     TRISB,DSBIT     ; DQ BIT NOW O/P
+01D9 1283               M         BCF     STATUS,RP0
+                    00810                 PAUSE   .10
+01DA 3001               M         MOVLW   (.10  / .5) - .1
+01DB 00C1               M         MOVWF   TMP0
+01DC 21B7               M         CALL    DLY5N
+01DD 0CC3           00811                 RRF     TMP2,f
+01DE 1803           00812                 BTFSC   STATUS,C
+01DF 1786           00813                 BSF     Port_B,DSBIT    ; DQ HI IF BIT WAS 1
+                    00814                 PAUSE   .70
+01E0 300D               M         MOVLW   (.70  / .5) - .1
+MPASM 02.30 Released            CLOCK.ASM   9-4-1999  23:47:42         PAGE 19
+Project 'REAL TIME CLOCK'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01E1 00C1               M         MOVWF   TMP0
+01E2 21B7               M         CALL    DLY5N
+                    00815                 DQHIZ
+01E3 1683               M         BSF     STATUS,RP0
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+01E4 1786               M         BSF     TRISB,DSBIT     ; DQ BIT NOW I/P
+01E5 1283               M         BCF     STATUS,RP0
+01E6 0000           00816                 NOP
+01E7 0BC2           00817                 DECFSZ  TMP1,f
+01E8 29D6           00818                 GOTO    DSTXLP
+01E9 0008           00819                 RETURN
+                    00820 
+                    00821 
+01EA 3008           00822 DSRX8:          MOVLW   .8
+01EB 00C2           00823                 MOVWF   TMP1
+01EC                00824 DSRXLP: 
+                    00825 ;               CALL    DisableInterrupts
+                    00826                 DQLOW
+01EC 1386               M         BCF     Port_B,DSBIT    ; DQ BIT READY LO
+01ED 1683               M         BSF     STATUS,RP0
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+01EE 1386               M         BCF     TRISB,DSBIT     ; DQ BIT NOW O/P
+01EF 1283               M         BCF     STATUS,RP0
+                    00827                 PAUSE   .10
+01F0 3001               M         MOVLW   (.10  / .5) - .1
+01F1 00C1               M         MOVWF   TMP0
+01F2 21B7               M         CALL    DLY5N
+                    00828                 DQHIZ
+01F3 1683               M         BSF     STATUS,RP0
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+01F4 1786               M         BSF     TRISB,DSBIT     ; DQ BIT NOW I/P
+01F5 1283               M         BCF     STATUS,RP0
+01F6 0000           00829                 NOP
+01F7 0000           00830                 NOP
+01F8 0806           00831                 MOVF    Port_B,W
+                    00832 ;               CALL    EnableInterrupts
+01F9 3980           00833                 ANDLW   1 << DSBIT      ; ->0 IF DATA BIT LOW
+01FA 3EFF           00834                 ADDLW   .255            ; C IF W > 0
+01FB 0CC3           00835                 RRF     TMP2,f
+                    00836                 PAUSE   .60
+01FC 300B               M         MOVLW   (.60  / .5) - .1
+01FD 00C1               M         MOVWF   TMP0
+01FE 21B7               M         CALL    DLY5N
+01FF 0BC2           00837                 DECFSZ  TMP1,f
+0200 29EC           00838                 GOTO    DSRXLP
+0201 0843           00839                 MOVF    TMP2,W
+0202 0008           00840                 RETURN
+                    00841 
+                    00842 
+                    00843 ;---------------------------------------------------------
+                    00844 
+                    00845                 END
+MPASM 02.30 Released            CLOCK.ASM   9-4-1999  23:47:42         PAGE 20
+Project 'REAL TIME CLOCK'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+BADTMP                            000001B5
+BCD_Result                        00000037
+BCD_temp                          00000036
+Begin                             00000008
+Bin2BCD                           0000014F
+BitMask                           00000019
+Branch                            00000017
+BranchError                       00000025
+Branch_Table1                     00000027
+Button0_CounterH                  0000003E
+Button0_CounterL                  0000003D
+Button1_CounterH                  00000040
+Button1_CounterL                  0000003F
+C                                 00000000
+CLOCK_Freq                        .1000000
+Carry                             00000000
+CheckButtons                      00000094
+ClearElapsedTime                  000000B0
+Cmpr_notz                         000000BE
+CriticalError                     00000025
+CurrentDigit                      00000020
+CurrentTemperature                00000047
+DC                                00000001
+DCarry                            00000001
+DLY5N                             000001B7
+DQHIZ                             
+DQLOW                             
+DSBIT                             00000007
+DSMAG                             00000045
+DSRESET                           000001BC
+DSRX8                             000001EA
+DSRXLP                            000001EC
+DSSIGN                            00000044
+DSTX8                             000001D3
+DSTXLP                            000001D6
+Delay                             0000000F
+DelayTemp                         00000022
+DelayValue                        00000021
+DisableInterrupts                 000000FC
+DisableInterrupts1                000000FD
+DisplayDigit0                     00000032
+DisplayDigit1                     00000033
+DisplayDigit2                     00000034
+DisplayDigit3                     00000035
+Display_10                        00000159
+Display_100                       00000152
+Dly                               00000012
+EEADR                             00000009
+EECON1                            00000088
+EECON2                            00000089
+EEDATA                            00000008
+EEIE                              00000006
+EEIF                              00000004
+MPASM 02.30 Released            CLOCK.ASM   9-4-1999  23:47:42         PAGE 21
+Project 'REAL TIME CLOCK'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+EEI_En                            00000006
+ElapsedTimeG                      00000018
+ElapsedTimeH                      00000017
+ElapsedTimeL                      00000016
+EnableInterrupts                  0000010B
+F                                 00000001
+FSR                               00000004
+Flag                              00000029
+GETEMP                            0000019D
+GIE                               00000007
+HandleIntTimerOverflow            000000D0
+HandleIntTimerOverflow0           000000F9
+INDF                              00000000
+INDF0                             00000000
+INTCON                            0000000B
+INTE                              00000004
+INTEDG                            00000006
+INTF                              00000001
+INT_En                            00000004
+INT_Flag                          00000001
+IRP                               00000007
+IdleState                         00000031
+IdleState1                        00000052
+IncHour                           00000082
+IncHourRet                        00000093
+IncMinute                         00000070
+IncMinuteRet                      00000081
+Init                              0000002C
+IntEdg                            00000006
+IntHandle                         000000C5
+IntRet                            000000CB
+KeepSTATUS                        00000024
+KeepW                             00000023
+LED1                              0000017D
+LED_Byte                          0000001B
+LED_Data                          0000001D
+LED_Digit                         0000001A
+LED_DisplayDigit                  00000173
+LED_Table1                        00000185
+LED_Table1_end                    00000199
+LEDerror                          0000017B
+LEDok1                            00000178
+LSB                               00000000
+MSB                               00000007
+Mode                              00000028
+NEWTEMP                           00000199
+NO                                00000000
+NOT_PD                            00000003
+NOT_RBPU                          00000007
+NOT_TO                            00000004
+NotReady                          0000003D
+OKTMP                             000001B3
+OPTIONREG                         00000081
+MPASM 02.30 Released            CLOCK.ASM   9-4-1999  23:47:42         PAGE 22
+Project 'REAL TIME CLOCK'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+OPTION_REG                        00000081
+Offset                            00000012
+OutHighNibble                     00000164
+OutLowNibble                      0000016E
+PAUSE                             
+PCL                               00000002
+PCLATH                            0000000A
+PD                                00000003
+PORTA                             00000005
+PORTB                             00000006
+PS0                               00000000
+PS1                               00000001
+PS2                               00000002
+PSA                               00000003
+P_Down                            00000003
+Port_A                            00000005
+Port_B                            00000006
+PowerOnInit                       00000110
+RAMportA                          00000039
+RAMportAtemp                      0000003A
+RAMportB                          0000003B
+RAMportBtemp                      0000003C
+RBIE                              00000003
+RBIF                              00000000
+RBI_En                            00000003
+RBI_Flag                          00000000
+RBPull                            00000007
+RD                                00000000
+RP0                               00000005
+RP1                               00000006
+RTI_En                            00000005
+RTI_Flag                          00000002
+RT_Counter0                       0000002B
+RT_Counter1                       0000002C
+RT_Day                            00000030
+RT_Hour                           0000002F
+RT_Minute                         0000002E
+RT_Month                          00000031
+RT_Second                         0000002D
+Ready                             0000003C
+STATUS                            00000003
+Select0                           0000013B
+Select1                           0000013F
+Select2                           00000143
+Select3                           00000147
+Select4                           0000014B
+SelectDigit                       00000127
+SelectNone                        00000137
+Select_Table1                     00000133
+SetInterruptValues                00000103
+SetState                          0000002A
+ShowTemperature                   0000006F
+Skip64                            000000E2
+MPASM 02.30 Released            CLOCK.ASM   9-4-1999  23:47:42         PAGE 23
+Project 'REAL TIME CLOCK'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+Start                             00000005
+State                             0000001F
+T0CS                              00000005
+T0IE                              00000005
+T0IF                              00000002
+T0SE                              00000004
+TE_Exit                           000000C2
+TMP0                              00000041
+TMP1                              00000042
+TMP2                              00000043
+TMR0                              00000001
+TO                                00000004
+TRISA                             00000085
+TRISB                             00000086
+T_Out                             00000004
+Test                              0000000A
+Test1                             0000000E
+Timeout                           000000C0
+TimeoutCheck                      000000B4
+TimeoutG                          00000025
+TimeoutH                          00000026
+TimeoutL                          00000027
+UpdatePortA                       000000A6
+UpdatePortB                       000000AB
+W                                 00000000
+WR                                00000001
+WREN                              00000002
+WRERR                             00000003
+YES                               00000001
+Z                                 00000002
+Z_bit                             00000002
+_Button0                          00000000
+_Button0_Pressed                  00000000
+_Button1                          00000001
+_Button1_Pressed                  00000001
+_CP_OFF                           00003FFF
+_CP_ON                            0000000F
+_HS_OSC                           00003FFE
+_IdleState                        00000001
+_Init                             00000000
+_Init_A1                          00000000
+_Init_A2                          00000003
+_Init_B1                          00000000
+_Init_B2                          00000080
+_LED_Data                         00000006
+_LP_OSC                           00003FFC
+_MaxNumberOfStates                00000002
+_MinusSign                        00000011
+_Nothing                          00000000
+_O_Sign                           00000012
+_PWRTE_OFF                        00003FFF
+_PWRTE_ON                         00003FF7
+_RC_OSC                           00003FFF
+MPASM 02.30 Released            CLOCK.ASM   9-4-1999  23:47:42         PAGE 24
+Project 'REAL TIME CLOCK'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+_RT_Value                         0000003D
+_ShowTemperature                  00000002
+_SpaceSign                        00000010
+_TimeUpdated                      00000003
+_Timeout                          00000002
+_U_Sign                           00000013
+_WDT_OFF                          00003FFB
+_WDT_ON                           00003FFF
+_XT_OSC                           00003FFD
+__16F84                           00000001
+f                                 00000001
+int_temp                          0000001E
+int_temp1                         00000046
+select_temp                       0000002A
+temp                              00000038
+w                                 00000000
+
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+0000 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0040 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0080 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+00C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0100 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0140 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0180 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+01C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0200 : XXX------------- ---------------- ---------------- ----------------
+2000 : -------X-------- ---------------- ---------------- ----------------
+
+All other memory blocks unused.
+
+Program Memory Words Used:   515
+Program Memory Words Free:   509
+
+
+Errors   :     0
+Warnings :     0 reported,     0 suppressed
+Messages :    13 reported,     0 suppressed
+
+

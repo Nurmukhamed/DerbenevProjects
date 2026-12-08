@@ -1,0 +1,2366 @@
+; Date: 2010-1203
+;----------------------- Project 'SHD Project' --------------------------
+; Status: in progress
+
+#define TEST_MODE	0
+#define TEST_MODE1	0	; for timing
+
+#define CLOCK   D'11059200'      ; 11.0592MHz
+#define PIC18F452   1
+#define	_EEi_Size		0x0100
+
+#define VERSION_STRING01        '2'
+#define VERSION_STRING02        '0'
+#define VERSION_STRING03        '1'
+#define VERSION_STRING04        '0'
+#define VERSION_STRING05        '-'
+#define VERSION_STRING06        '1'
+#define VERSION_STRING07        '2'
+#define VERSION_STRING08        '0'
+#define VERSION_STRING09        '3'
+#define VERSION_STRING10        'a'
+
+
+#if PIC18F452
+#define _NEXT_CMD       4       ; length of GOTO instruction for PIC18
+#define _NEXT_CMD_REL   2       ; length of BRA instruction for PIC18
+#define SIZEOF_WORD     2
+#else
+        ERROR   "Not supported"
+;#define _NEXT_CMD      1       ; length of GOTO instruction for PIC16
+#endif
+;--------------------------------------------------------------------
+
+;******************************************************************************
+;   This file is a basic template for assembly code for a PIC18F452. Copy     *
+;   this file into your project directory and modify or add to it as needed.  *
+;                                                                             *
+;   The PIC18FXXX architecture allows two interrupt configurations. This      *
+;   template code is written for priority interrupt levels and the IPEN bit   *
+;   in the RCON register must be set to enable priority levels. If IPEN is    *
+;   left in its default zero state, only the interrupt vector at 0x008 will   *
+;   be used and the WREG_TEMP, BSR_TEMP and STATUS_TEMP variables will not    *
+;   be needed.                                                                *
+;                                                                             *
+;   Refer to the MPASM User's Guide for additional information on the         *
+;   features of the assembler.                                                *
+;                                                                             *
+;   Refer to the PIC18FXX2 Data Sheet for additional information on the       *
+;   architecture and instruction set.                                         *
+;                                                                             *
+;******************************************************************************
+;                                                                             *
+;    Filename:                                                                *
+;    Date:                                                                    *
+;    File Version:                                                            *
+;                                                                             *
+;    Author:                                                                  *
+;    Company:                                                                 *
+;                                                                             * 
+;******************************************************************************
+;                                                                             *
+;    Files required:         P18F452.INC                                      *
+;                                                                             *
+;******************************************************************************
+
+        LIST P=18F452           ;directive to define processor
+#include <P18F452.INC>  ;processor specific variable definitions
+
+;--------------------------------------------------------------------
+#include    "pins.asm"
+#include    "const.asm"
+#include    "ram.asm"
+
+;******************************************************************************
+;Configuration bits
+;Microchip has changed the format for defining the configuration bits, please 
+;see the .inc file for futher details on notation.  Below are a few examples.
+
+
+
+;   Oscillator Selection:
+        CONFIG  CPB=ON, CPD=ON
+        CONFIG  CP0=ON, CP1=ON, CP2=ON, CP3=ON
+        CONFIG  WRT0=OFF, WRT1=OFF, WRT2=OFF, WRT3=OFF
+        CONFIG  WRTB=OFF, WRTD=OFF,WRTC=OFF
+        CONFIG  EBTR0=OFF, EBTR1=OFF, EBTR2=OFF, EBTR3=OFF
+        CONFIG  OSCS=OFF, OSC = HS
+        CONFIG  PWRT=ON, WDT=ON
+        CONFIG  BOR=ON, BORV=25		;42
+        CONFIG  WDTPS=128
+        CONFIG  CCP2MUX=ON	; enable (RC1)
+        CONFIG  LVP=OFF
+        CONFIG  STVR=ON                         ; enable RESET on stack overflow
+
+;******************************************************************************
+;Variable definitions
+; These variables are only needed if low priority interrupts are used. 
+; More variables may be needed to store other special function registers used
+; in the interrupt routines.
+
+                CBLOCK  0x080
+                WREG_TEMP       ;variable used for context saving 
+                STATUS_TEMP     ;variable used for context saving
+                BSR_TEMP        ;variable used for context saving
+                ENDC
+
+                CBLOCK  0x000
+                EXAMPLE         ;example of a variable in access RAM
+                ENDC
+
+;******************************************************************************
+#if 0
+;EEPROM data
+; Data to be programmed into the Data EEPROM is defined here
+                ORG     0xf00000
+
+                DE      "Test Data",0,1,2,3,4,5
+#endif
+
+;******************************************************************************
+;Reset vector
+; This code will start executing when a reset occurs.
+
+                ORG     0x0000
+
+                GOTO    ResetVector             ;go to start of main code
+
+;******************************************************************************
+;High priority interrupt vector
+; This code will start executing when a high priority interrupt occurs or
+; when any interrupt occurs if interrupt priorities are not enabled.
+
+                ORG     0x0008
+
+                BRA	IntHandle         ;go to high priority interrupt routine
+
+;******************************************************************************
+;Low priority interrupt vector and routine
+; This code will start executing when a low priority interrupt occurs.
+; This code can be removed if low priority interrupts are not used.
+
+                ORG     0x0018
+
+		BRA	IntHandleLow
+
+;******************************************************************************
+;High priority interrupt routine
+; The high priority interrupt code is placed here to avoid conflicting with
+; the low priority interrupt vector.
+
+IntHandle:
+
+; the following three lines needed when used priority interrupts
+                        MOVFF   STATUS,Int_KeepSTATUS   ; save STATUS register
+                        MOVFF   WREG,Int_KeepWREG       ; save working register
+                        MOVFF   BSR,Int_KeepBSR         ; save BSR register
+
+                        MOVFF   PCLATU,Int_KeepPCLATU
+                        MOVFF   PCLATH,Int_KeepPCLATH
+
+                        MOVFF   FSR2H,Int_KeepFSR2H     ; save FSR2
+                        MOVFF   FSR2L,Int_KeepFSR2L     ;
+
+                        MOVFF   LATC,Int_KeepLATC
+                        MOVFF   LATE,Int_KeepLATE
+                        MOVFF   LATB,Int_KeepLATB
+                        MOVFF   TRISB,Int_KeepTRISB
+                        MOVFF   TRISC,Int_KeepTRISC
+                        MOVFF   TRISE,Int_KeepTRISE
+                        MOVFF   TBLPTRH,Int_KeepTBLPTRH
+                        MOVFF   TBLPTRL,Int_KeepTBLPTRL
+                        MOVFF   TABLAT,Int_KeepTABLAT
+
+                        CLRF    PCLATU
+
+; select RAM bank 0 for handling routines
+                        MOVLB   0x00
+
+; check if we have RX interrupts enabled
+                        BTFSC   PIE1,RCIE
+                        GOTO    RX_IntHandle
+IntHandle01C:
+#if 0
+; check if we have TX interrupts enabled
+                        BTFSC   PIE1,TXIE
+                        GOTO    TX_IntHandle
+IntHandle01D:
+#endif
+; Restore registers
+                        MOVFF   Int_KeepTABLAT,TABLAT
+                        MOVFF   Int_KeepTBLPTRL,TBLPTRL
+                        MOVFF   Int_KeepTBLPTRH,TBLPTRH
+
+                        MOVFF   Int_KeepTRISE,TRISE
+                        MOVFF   Int_KeepTRISC,TRISC
+                        MOVFF   Int_KeepTRISB,TRISB
+                        MOVFF   Int_KeepLATB,LATB
+                        MOVFF   Int_KeepLATE,LATE
+                        MOVFF   Int_KeepLATC,LATC
+
+                        MOVFF   Int_KeepFSR2L,FSR2L     ; restore FSR
+                        MOVFF   Int_KeepFSR2H,FSR2H
+
+                        MOVFF   Int_KeepPCLATH,PCLATH
+                        MOVFF   Int_KeepPCLATU,PCLATU
+
+                        MOVFF   Int_KeepBSR,BSR         ; restore BSR register
+                        MOVFF   Int_KeepWREG,WREG       ; restore working register
+                        MOVFF   Int_KeepSTATUS,STATUS   ; restore STATUS register
+                        RETFIE
+
+;       *** high priority interrupt code goes here ***
+
+
+	                retfie  FAST
+
+;--------------------------------------------------------------------
+IntHandleLow:
+                        MOVLW   _UnexpectedInt0x18
+                        GOTO    CriticalErrorHalt
+
+
+;--------------------------------------------------------------------
+#include        "serial.asm"
+#include        "status_led.asm"
+#include	"led7seg.asm"
+#include	"eei452.asm"
+#include	"eei_map.asm"
+#include	"refresh.asm"
+#include	"but1p18.asm"
+#include        "cmd_rdr.asm"
+#include        "cmd_parser.asm"
+#include        "cmd_pout.asm"
+#include	"timeout.asm"
+#include	"bcd_msc.asm"
+#include	"bin2bcd1.asm"
+#include	"bcd2bin.asm"
+                  
+;--------------------------------------------------------------------
+ResetVector:
+		                CLRF    INTCON
+		                CALL    PoweronInit
+	                        CALL    IntEE_Init
+				CALL 	PowerupDelay
+
+			        CALL    VerifyIntEE_Checksum
+			        BZ      PFC01
+			        CALL    SetDefaultsHard
+PFC01:
+
+;MainMenu:
+				CALL	AlarmSoundOff
+		                CALL    ProcessStatusLED_Init
+		                CALL    SetStatusLED_To_Ready
+				CALL	ControlProcessInit
+		                CALL    MainProcessInit
+
+				CALL	LED_RefreshInit
+				CALL	SetPowerupScreen
+				CALL	DisplayPowerupScreen
+
+				CALL	ADC_ProcessInit
+
+		                CALL    InitSerial_9600
+				CALL	TerminalProcessInit
+
+				CALL	EnableInterrupts
+
+; test
+#if 0
+                        MOVLW   _UnexpectedInt0x18
+                        GOTO    CriticalErrorHalt
+#endif
+
+;--------------------------------------------------------------------
+MainLoop:
+	                	CLRWDT
+
+				CALL	ADC_Process
+	        	        CALL    ProcessStatusLED
+				CALL	LED_Refresh
+				CALL	TerminalProcess
+	    		        CALL    MainProcess
+;				CALL	ControlProcess
+	                	GOTO    MainLoop
+
+;--------------------------------------------------------------------
+MainProcessInit:
+				MOVLW	_MainInitState
+				GOTO	SetMainProcessState
+
+;--------------------------------------------------------------------
+MainProcess:
+                                MOVLW   _NumberOfMainProcessStates
+                                SUBWF   MainProcessState,w                       ; W:=State-nn
+                                BTFSC   STATUS,C
+                                GOTO    MainProcessBranchError          ; C=0 if (-)
+                                MOVF    MainProcessState,w
+                                MOVWF   MainProcessOffsetL
+                                CLRF    MainProcessOffsetH
+#if _NEXT_CMD==4
+; multiply by 4
+                                BCF     STATUS,C
+                                RLCF    MainProcessOffsetL,f
+                                RLCF    MainProcessOffsetH,f
+                                RLCF    MainProcessOffsetL,f
+                                RLCF    MainProcessOffsetH,f
+#else
+                ERROR
+#endif
+                                MOVLW   LOW MainProcessBranchTable		;
+                                ADDWF   MainProcessOffsetL,f       		;
+                                MOVLW   HIGH MainProcessBranchTable
+                                ADDWFC  MainProcessOffsetH,w
+                                MOVWF   PCLATH
+                                MOVF    MainProcessOffsetL,w             
+                                MOVWF   PCL                     ; load computed offset in PCL
+MainProcessBranchTable:
+_MainInitState                  EQU     ($-MainProcessBranchTable)/_NEXT_CMD	; 0
+                                GOTO    MainInitState                            
+_MainCheckPhaseA_StateInit      EQU     ($-MainProcessBranchTable)/_NEXT_CMD	; 1
+                                GOTO    MainCheckPhaseA_StateInit
+_MainCheckPhaseA_State          EQU     ($-MainProcessBranchTable)/_NEXT_CMD	; 1
+                                GOTO    MainCheckPhaseA_State
+_MainCheckPhaseB_StateInit      EQU     ($-MainProcessBranchTable)/_NEXT_CMD	; 1
+                                GOTO    MainCheckPhaseB_StateInit
+_MainCheckPhaseB_State          EQU     ($-MainProcessBranchTable)/_NEXT_CMD	; 1
+                                GOTO    MainCheckPhaseB_State
+_MainManualState		EQU	($-MainProcessBranchTable)/_NEXT_CMD	; 
+				GOTO	MainManualState
+_MainAlarmState			EQU	($-MainProcessBranchTable)/_NEXT_CMD	;
+				GOTO	MainAlarmState
+_MainOFF_State			EQU	($-MainProcessBranchTable)/_NEXT_CMD	;
+				GOTO	MainOFF_State
+MainProcessBranchTableEnd       EQU     $
+_NumberOfMainProcessStates      EQU     (MainProcessBranchTableEnd-MainProcessBranchTable)/_NEXT_CMD
+MainProcessBranchError:         
+; System error
+	                        MOVLW   _MainProcessBranchError ; error code
+	                        GOTO    CriticalErrorReboot
+;--------------------------------------------------------------------
+SetMainProcessState:
+	                        MOVWF   MainProcessState
+	                        RETURN
+
+;--------------------------------------------------------------------
+MainInitState:
+				BCF	PowerFlags,_ManualMode
+				BCF	PowerFlags,_PhaseA_Selected
+				BCF	PowerFlags,_PhaseB_Selected
+				BCF	PowerFlags,_PhaseC_Selected
+				BCF	PowerFlags,_DieselActive
+
+	                        CALL    InitManualButton
+				CLRF	ButtonFlag
+
+				CALL	K1_Off
+				CALL	K2_Off
+				CALL	K3_Off
+				CALL	K4_Off
+				CALL	K5_Off
+
+				CALL	D2_Off
+				CALL	D3_Off
+
+				BCF	Flag,_FirstEntry
+
+				MOVLW	_MainCheckPhaseA_StateInit
+				CALL	SetMainProcessState
+;MainInitStateRet:
+				RETURN
+
+;--------------------------------------------------------------------
+MainCheckPhaseA_StateInit:
+				CALL	GenLED_Off
+				CALL	InverterLED_Off
+
+				CALL	LineA_LED_On
+				CALL	LineB_LED_Off
+				CALL	LineC_LED_Off
+
+				BSF	PowerFlags,_PhaseA_Selected
+				BCF	PowerFlags,_PhaseB_Selected
+				BCF	PowerFlags,_PhaseC_Selected
+
+				CALL	CopyVoltageA_ToLED
+				MOVLW	_MainCheckPhaseA_State
+				CALL	SetMainProcessState
+				CALL	SetDisplayVoltageTimeTimeout
+				CALL	ClearElapsedTime
+;MainCheckPhaseA_StateInitRet:
+				RETURN
+;--------------------------------------------------------------------
+MainCheckPhaseA_State:
+				CALL	CheckManualButton
+; check Manual button
+
+				CALL	IncElapsedTime
+				CALL	TimeoutCheck
+				BNZ	MainCheckPhaseA_StateRet
+; timeout
+				MOVLW	_MainCheckPhaseB_StateInit	;_MainCheckPhaseA_StateInit
+				CALL	SetMainProcessState
+				BRA	MainCheckPhaseA_StateRet
+MainCheckPhaseA_StateRet:
+				RETURN
+
+;--------------------------------------------------------------------
+MainCheckPhaseB_StateInit:
+				CALL	GenLED_Off
+				CALL	InverterLED_Off
+
+				CALL	LineA_LED_Off
+				CALL	LineB_LED_On
+				CALL	LineC_LED_Off
+
+				BCF	PowerFlags,_PhaseA_Selected
+				BSF	PowerFlags,_PhaseB_Selected
+				BCF	PowerFlags,_PhaseC_Selected
+
+				CALL	CopyVoltageB_ToLED
+				MOVLW	_MainCheckPhaseB_State
+				CALL	SetMainProcessState
+				CALL	SetDisplayVoltageTimeTimeout
+				CALL	ClearElapsedTime
+;MainCheckPhaseB_StateInitRet:
+				RETURN
+;--------------------------------------------------------------------
+MainCheckPhaseB_State:
+				CALL	CheckManualButton
+; check Manual button
+				CALL	IncElapsedTime
+				CALL	TimeoutCheck
+				BNZ	MainCheckPhaseB_StateRet
+; timeout
+				MOVLW	_MainCheckPhaseA_StateInit
+				CALL	SetMainProcessState
+				BRA	MainCheckPhaseB_StateRet
+MainCheckPhaseB_StateRet:
+				RETURN
+
+;--------------------------------------------------------------------
+MainManualStateInit:
+				CALL	SetStatusLED_To_Alarm
+
+				MOVLW	0x00
+				MOVWF	LED_EnableFlashFlags
+
+                                MOVLW   _MainManualState
+                                CALL    SetMainProcessState
+
+;				CALL	SetScreenStateNumber
+				CALL	SetScreenManualMode
+				CALL	ManualModeLED_On
+				RETURN
+;--------------------------------------------------------------------
+MainManualState:						; #11==0x0B
+				CALL	SetScreenManualMode
+MainManualStateRet:
+				RETURN
+
+;--------------------------------------------------------------------
+MainAlarmStateInit:
+
+				MOVLW	(1<<5)|(1<<4)|(1<<3)
+				MOVWF	LED_EnableFlashFlags
+
+				CALL	ManualModeLED_Off
+
+				MOVLW	_MainAlarmState
+                                CALL    SetMainProcessState
+
+				CALL	SetAlarmScreenStateNumber
+				RETURN
+;--------------------------------------------------------------------
+MainAlarmState:
+				CALL	CheckManualButton
+; check Manual button
+				BTFSS	ManualButtonFlags,_ButtonCurrentlyPressed
+				BRA	MainAlarmState00
+; check flag (first entry)
+				BTFSC	ButtonFlag,_NotManualButton
+				BRA	MainAlarmState00c
+				BSF	ButtonFlag,_NotManualButton
+; $$$
+				BRA	MainAlarmState00c
+;				BRA	MainAlarmStateRet
+MainAlarmState00:
+;				BCF	ButtonFlag,_NotStartButton
+				BRA	MainAlarmState00c
+MainAlarmState00c:
+;--------------------------------------------------------------------
+;				CALL	MainCheck_0x0D_CMD
+;				BZ	MainAlarmStateRet
+;--------------------------------------------------------------------
+
+MainAlarmStateRet:
+				RETURN
+
+;--------------------------------------------------------------------
+MainOFF_StateInit:
+; enable flash for all screen
+				MOVLW	(1<<0)|(1<<1)|(1<<2)|(1<<3)|(1<<4)|(1<<5)|(1<<6)
+				MOVWF	LED_EnableFlashFlags
+
+				CALL	SetScreenToOFF
+				CALL	ManualModeLED_Off
+
+		                CALL    SetStatusLED_To_Off
+
+                                MOVLW   _MainOFF_State
+                                CALL    SetMainProcessState
+				RETURN
+
+;--------------------------------------------------------------------
+MainOFF_State:
+MainOFF_StateRet:
+				RETURN
+
+;--------------------------------------------------------------------
+ControlProcessInit:
+				MOVLW	_ControlInitState
+				GOTO	SetControlProcessState
+
+;--------------------------------------------------------------------
+ControlProcess:
+                                MOVLW   _NumberOfControlProcessStates
+                                SUBWF   ControlProcessState,w                       ; W:=State-nn
+                                BTFSC   STATUS,C
+                                GOTO    ControlProcessBranchError          ; C=0 if (-)
+                                MOVF    ControlProcessState,w
+                                MOVWF   ControlProcessOffsetL
+                                CLRF    ControlProcessOffsetH
+#if _NEXT_CMD==4
+; multiply by 4
+                                BCF     STATUS,C
+                                RLCF    ControlProcessOffsetL,f
+                                RLCF    ControlProcessOffsetH,f
+                                RLCF    ControlProcessOffsetL,f
+                                RLCF    ControlProcessOffsetH,f
+#else
+                ERROR
+#endif
+                                MOVLW   LOW ControlProcessBranchTable		;
+                                ADDWF   ControlProcessOffsetL,f       		;
+                                MOVLW   HIGH ControlProcessBranchTable
+                                ADDWFC  ControlProcessOffsetH,w
+                                MOVWF   PCLATH
+                                MOVF    ControlProcessOffsetL,w             
+                                MOVWF   PCL                     ; load computed offset in PCL
+ControlProcessBranchTable:
+_ControlInitState               EQU     ($-ControlProcessBranchTable)/_NEXT_CMD	; 0
+                                GOTO    ControlInitState                            
+_ControlShowA_SignState         EQU     ($-ControlProcessBranchTable)/_NEXT_CMD	; 1
+                                GOTO    ControlShowA_SignState
+_ControlShowA_VoltageState      EQU     ($-ControlProcessBranchTable)/_NEXT_CMD	; 1
+                                GOTO    ControlShowA_VoltageState
+_ControlShowB_SignState         EQU     ($-ControlProcessBranchTable)/_NEXT_CMD	; 1
+                                GOTO    ControlShowB_SignState
+_ControlShowB_VoltageState      EQU     ($-ControlProcessBranchTable)/_NEXT_CMD	; 1
+                                GOTO    ControlShowB_VoltageState
+_ControlShowC_SignState         EQU     ($-ControlProcessBranchTable)/_NEXT_CMD	; 1
+                                GOTO    ControlShowC_SignState
+_ControlShowC_VoltageState      EQU     ($-ControlProcessBranchTable)/_NEXT_CMD	; 1
+                                GOTO    ControlShowC_VoltageState
+ControlProcessBranchTableEnd    EQU     $
+_NumberOfControlProcessStates   EQU     (ControlProcessBranchTableEnd-ControlProcessBranchTable)/_NEXT_CMD
+ControlProcessBranchError:         
+; System error
+	                        MOVLW   _ControlProcessBranchError ; error code
+	                        GOTO    CriticalErrorReboot
+;--------------------------------------------------------------------
+SetControlProcessState:
+	                        MOVWF   ControlProcessState
+	                        RETURN
+
+;--------------------------------------------------------------------
+ControlInitState:
+	                        CALL    InitManualButton
+				CLRF	ButtonFlag
+
+				CALL	LineA_LED_On
+				CALL	LineB_LED_Off
+				CALL	LineC_LED_Off
+
+				CALL	K1_Off
+				CALL	K2_Off
+				CALL	K3_Off
+				CALL	K4_Off
+				CALL	K5_Off
+
+				CALL	D2_Off
+				CALL	D3_Off
+
+;;				CALL	SetScreenA
+				CALL	CopyVoltageA_ToLED
+				MOVLW	_ControlShowA_VoltageState	;_ControlShowA_SignState
+				CALL	SetControlProcessState
+;;				CALL	SetDisplayPhaseTimeTimeout
+				CALL	SetDisplayVoltageTimeTimeout
+				CALL	ClearElapsedTime
+				RETURN
+;--------------------------------------------------------------------
+ControlShowA_SignState:
+				CALL	IncElapsedTime
+				CALL	TimeoutCheck
+				BNZ	ControlShowA_SignStateRet
+; timeout
+				CALL	CopyVoltageA_ToLED
+				MOVLW	_ControlShowA_VoltageState
+				CALL	SetControlProcessState
+
+				CALL	SetDisplayVoltageTimeTimeout
+				CALL	ClearElapsedTime
+				BRA	ControlShowA_SignStateRet
+ControlShowA_SignStateRet:
+				RETURN
+;--------------------------------------------------------------------
+ControlShowA_VoltageState:
+				CALL	IncElapsedTime
+				CALL	TimeoutCheck
+				BNZ	ControlShowA_VoltageStateRet
+; timeout
+;;				CALL	SetScreenB
+				CALL	LineA_LED_Off
+				CALL	LineB_LED_On
+				CALL	LineC_LED_Off
+				CALL	CopyVoltageB_ToLED
+				MOVLW	_ControlShowB_VoltageState		;_ControlShowB_SignState
+				CALL	SetControlProcessState
+
+;;				CALL	SetDisplayPhaseTimeTimeout
+				CALL	SetDisplayVoltageTimeTimeout
+				CALL	ClearElapsedTime
+				BRA	ControlShowA_VoltageStateRet
+ControlShowA_VoltageStateRet:
+				RETURN
+;--------------------------------------------------------------------
+ControlShowB_SignState:
+				CALL	IncElapsedTime
+				CALL	TimeoutCheck
+				BNZ	ControlShowB_SignStateRet
+; timeout
+				CALL	CopyVoltageB_ToLED
+				MOVLW	_ControlShowB_VoltageState
+				CALL	SetControlProcessState
+
+				CALL	SetDisplayVoltageTimeTimeout
+				CALL	ClearElapsedTime
+				BRA	ControlShowB_SignStateRet
+ControlShowB_SignStateRet:
+				RETURN
+;--------------------------------------------------------------------
+ControlShowB_VoltageState:
+				CALL	IncElapsedTime
+				CALL	TimeoutCheck
+				BNZ	ControlShowB_SignStateRet
+; timeout
+;;				CALL	SetScreenC
+				CALL	LineA_LED_Off
+				CALL	LineB_LED_Off
+				CALL	LineC_LED_On
+				CALL	CopyVoltageC_ToLED
+				MOVLW	_ControlShowC_VoltageState		;_ControlShowC_SignState
+				CALL	SetControlProcessState
+
+;;				CALL	SetDisplayPhaseTimeTimeout
+				CALL	SetDisplayVoltageTimeTimeout
+				CALL	ClearElapsedTime
+				BRA	ControlShowB_VoltageStateRet
+ControlShowB_VoltageStateRet:
+				RETURN
+;--------------------------------------------------------------------
+ControlShowC_SignState:
+				CALL	IncElapsedTime
+				CALL	TimeoutCheck
+				BNZ	ControlShowC_SignStateRet
+; timeout
+				CALL	CopyVoltageC_ToLED
+				MOVLW	_ControlShowC_VoltageState
+				CALL	SetControlProcessState
+
+				CALL	SetDisplayVoltageTimeTimeout
+				CALL	ClearElapsedTime
+				BRA	ControlShowC_SignStateRet
+ControlShowC_SignStateRet:
+				RETURN
+;--------------------------------------------------------------------
+ControlShowC_VoltageState:
+				CALL	IncElapsedTime
+				CALL	TimeoutCheck
+				BNZ	ControlShowC_SignStateRet
+; timeout
+;;				CALL	SetScreenA
+				CALL	LineA_LED_On
+				CALL	LineB_LED_Off
+				CALL	LineC_LED_Off
+				CALL	CopyVoltageA_ToLED
+				MOVLW	_ControlShowA_VoltageState		;_ControlShowA_SignState
+				CALL	SetControlProcessState
+
+;;				CALL	SetDisplayPhaseTimeTimeout
+				CALL	SetDisplayVoltageTimeTimeout
+				CALL	ClearElapsedTime
+				BRA	ControlShowC_VoltageStateRet
+ControlShowC_VoltageStateRet:
+				RETURN
+;--------------------------------------------------------------------
+TerminalProcessInit:
+				CALL	FlushSerial
+
+				MOVLW	_TerminalInitState
+				GOTO	SetTerminalProcessState
+
+;--------------------------------------------------------------------
+TerminalProcess:
+	                        MOVF    TerminalProcessState,w
+
+                                MOVLW   _NumberOfTerminalProcessStates
+                                SUBWF   TerminalProcessState,w                     ; W:=State-nn
+                                BTFSC   STATUS,C
+                                GOTO    TerminalBranchError                ; C=0 if (-)
+                                MOVF    TerminalProcessState,w
+                                MOVWF   TerminalProcessOffsetL
+                                CLRF    TerminalProcessOffsetH
+#if _NEXT_CMD==4
+; multiply by 4
+                                BCF     STATUS,C
+                                RLCF    TerminalProcessOffsetL,f
+                                RLCF    TerminalProcessOffsetH,f
+                                RLCF    TerminalProcessOffsetL,f
+                                RLCF    TerminalProcessOffsetH,f
+#else
+                ERROR
+#endif
+                                MOVLW   LOW TerminalBranchTable            ;
+                                ADDWF   TerminalProcessOffsetL,f             ;
+                                MOVLW   HIGH TerminalBranchTable
+                                ADDWFC  TerminalProcessOffsetH,w
+                                MOVWF   PCLATH
+                                MOVF    TerminalProcessOffsetL,w             
+                                MOVWF   PCL                     ; load computed offset in PCL
+TerminalBranchTable:
+_TerminalInitState              EQU     ($-TerminalBranchTable)/_NEXT_CMD  ; 00
+                                GOTO    TerminalInitState
+_TerminalGetCommandState        EQU     ($-TerminalBranchTable)/_NEXT_CMD  ; 01
+                                GOTO    TerminalGetCommandState
+TerminalBranchTableEnd         	EQU     $
+_NumberOfTerminalProcessStates  EQU     (TerminalBranchTableEnd-TerminalBranchTable)/_NEXT_CMD
+TerminalBranchError:               
+; System error
+                                MOVLW   _TerminalBranchError       ; error code
+                                GOTO    CriticalErrorHalt
+
+;--------------------------------------------------------------------
+SetTerminalProcessState:
+                                MOVWF   TerminalProcessState
+                                RETURN
+
+;--------------------------------------------------------------------
+TerminalInitState:
+				CALL	CMD_ReaderInit
+		   		MOVLW	_TerminalGetCommandState
+				GOTO	SetTerminalProcessState
+				
+;--------------------------------------------------------------------
+TerminalGetCommandState:
+                		CALL    RX_TX
+
+                        	CALL    RX_QueueStatusEmpty
+                        	BZ      TerminalGetCommandState01t       ; empty queue
+; we have data received
+                        	CALL    GetByteFromRX_Queue
+;		CALL	SetScreenToHex
+                		CALL    CMD_ReaderProc
+                		BZ      TerminalGetCommandState01n
+                        	BRA     TerminalGetCommandState_Ret
+; <CR> detected, new prompt
+TerminalGetCommandState01n:
+				CALL	SendTerminalPromptToSerial
+                        	BRA     TerminalGetCommandState_Ret
+TerminalGetCommandState01t:
+                        	BRA     TerminalGetCommandState_Ret
+
+TerminalGetCommandState_Ret:
+				RETURN
+
+;--------------------------------------------------------------------
+SendTerminalPromptToSerial:
+                        	MOVLW   HIGH    LocalPromptMessage
+                        	MOVWF   TBLPTRH
+                        	MOVLW   LOW     LocalPromptMessage
+                        	MOVWF   TBLPTRL
+                        	GOTO    CMD_DisplayMessage
+
+;--------------------------------------------------------------------
+; Set screen to "    "
+ClearScreen:
+                                CALL    GetSym_Space
+                                MOVWF   LED_Digit2
+                                MOVWF   LED_Digit1
+                                MOVWF   LED_Digit0
+                                RETURN
+
+;--------------------------------------------------------------------
+SetPowerupScreen:
+                                CALL    GetSym_Minus
+                                MOVWF   LED_Digit2
+                                MOVWF   LED_Digit1
+                                MOVWF   LED_Digit0
+                                RETURN
+
+;--------------------------------------------------------------------
+; Set screen to " P“"
+SetScreenManualMode:
+                                CALL    GetSym_Space
+                                MOVWF   LED_Digit2
+				CALL	GetSym_P
+                                MOVWF   LED_Digit1
+				CALL	GetSym_y
+                                MOVWF   LED_Digit0
+                                RETURN
+;--------------------------------------------------------------------
+; Set screen to "  A"
+SetScreenA:
+                                CALL    GetSym_Space
+                                MOVWF   LED_Digit2
+                                MOVWF   LED_Digit1
+				MOVLW	0x0A
+				CALL	GetLED_Digit
+                                MOVWF   LED_Digit0
+                                RETURN
+;--------------------------------------------------------------------
+; Set screen to "  B"
+SetScreenB:
+                                CALL    GetSym_Space
+                                MOVWF   LED_Digit2
+                                MOVWF   LED_Digit1
+				MOVLW	0x0B
+				CALL	GetLED_Digit
+                                MOVWF   LED_Digit0
+                                RETURN
+;--------------------------------------------------------------------
+; Set screen to "  C"
+SetScreenC:
+                                CALL    GetSym_Space
+                                MOVWF   LED_Digit2
+                                MOVWF   LED_Digit1
+				MOVLW	0x0C
+				CALL	GetLED_Digit
+                                MOVWF   LED_Digit0
+                                RETURN
+;--------------------------------------------------------------------
+; Set screen to "OFF"
+SetScreenToOFF:
+				MOVLW	0x00
+				CALL	GetLED_Digit
+                                MOVWF   LED_Digit2
+				MOVLW	0x0F
+				CALL	GetLED_Digit
+                                MOVWF   LED_Digit1
+                                MOVWF   LED_Digit0
+                                RETURN
+
+;--------------------------------------------------------------------
+; Set screen to "Emm", whre nn=MainProcessState, mm=ErrorCode
+SetAlarmScreenStateNumber:
+				MOVLW	0x0E
+				CALL	GetLED_Digit
+                                MOVWF   LED_Digit2
+; show ErrorCode
+				SWAPF	ErrorCode,w
+				ANDLW	0x0F
+				CALL	GetLED_Digit
+                                MOVWF   LED_Digit1
+
+				MOVF	ErrorCode,w
+				ANDLW	0x0F
+				CALL	GetLED_Digit
+                                MOVWF   LED_Digit0
+                                RETURN
+
+;--------------------------------------------------------------------
+CriticalErrorReboot:
+CriticalErrorHalt:
+				MOVWF	ErrorCode
+;				MOVF	ErrorCode,w
+				CALL	DisplayErrorCode
+
+				CALL	SetStatusLED_To_Alarm
+				CALL	EmergencyOff
+
+; read current error code
+;	                        CALL    IntEE_Init
+	                        MOVLW   HIGH    _EEi_LAST_ERROR
+	                        MOVWF   iEE_AddressH
+	                        MOVLW   LOW     _EEi_LAST_ERROR
+	                        MOVWF   iEE_AddressL
+	                        CALL    IntEE_Read
+	                        SUBWF   ErrorCode,w
+	                        BZ      CriticalErrorHalt01     ; do not write if that error code is already written
+; write ErrorCode to EEPROM
+;	                        CALL    IntEE_Init
+	                        MOVLW   HIGH    _EEi_LAST_ERROR
+	                        MOVWF   iEE_AddressH
+	                        MOVLW   LOW     _EEi_LAST_ERROR
+	                        MOVWF   iEE_AddressL
+	
+        	                MOVF    ErrorCode,w
+	                        CALL    IntEE_Write
+CriticalErrorHalt01:
+
+
+; enable flash for all screen
+				MOVLW	(1<<0)|(1<<1)|(1<<2)|(1<<3)|(1<<4)|(1<<5)|(1<<6)
+				MOVWF	LED_EnableFlashFlags
+
+				CALL	InitManualButton
+
+_AlarmTiming			EQU	0x03FF
+				MOVLW	HIGH _AlarmTiming
+				MOVWF	ADC_CounterH
+				MOVLW	LOW _AlarmTiming
+				MOVWF	ADC_CounterL
+
+				CLRF	TempCounter
+				BCF	ClockFlag,_Alarm
+CriticalErrorHaltLoop:
+				CLRWDT
+				CALL	LED_Refresh
+				CALL	ProcessStatusLED
+
+				CALL	CheckManualButton
+; check Stop button
+				BTFSC	ManualButtonFlags,_ButtonCurrentlyPressed
+				BRA	CriticalErrorHaltLoopStop
+; check flag (first entry)
+
+
+				DECF	ADC_CounterL,f
+				MOVLW	0xFF
+				SUBWF	ADC_CounterL,w
+				BTFSC	STATUS,Z
+				DECF	ADC_CounterH,f
+				MOVF	ADC_CounterL,w
+				IORWF	ADC_CounterH,w
+				BNZ	CriticalErrorHaltLoop01
+
+				MOVLW	HIGH _AlarmTiming
+				MOVWF	ADC_CounterH
+				MOVLW	LOW _AlarmTiming
+				MOVWF	ADC_CounterL
+
+				BTG	ClockFlag,_Alarm
+				BTFSS	ClockFlag,_Alarm
+				CALL	AlarmSoundOn
+				BTFSC	ClockFlag,_Alarm
+				CALL	AlarmSoundOff
+CriticalErrorHaltLoop01:
+				GOTO	CriticalErrorHaltLoop
+; STOP button pressed, waiting for its release
+CriticalErrorHaltLoopStop:
+				CALL	AlarmSoundOff
+; disable LED flashing
+				MOVLW	0x00
+				MOVWF	LED_EnableFlashFlags
+CriticalErrorHaltLoopStop01:
+				CALL	LED_Refresh
+				CALL	ProcessStatusLED
+				CALL	CheckManualButton
+; check Manual button
+				BTFSC	ManualButtonFlags,_ButtonCurrentlyPressed
+				BRA	CriticalErrorHaltLoopStop01
+
+				RESET
+
+;--------------------------------------------------------------------
+; in: ErrorCode
+DisplayErrorCode:
+				MOVWF	ErrorCode
+; display error code
+				MOVLW	0x0E
+				CALL	GetLED_Digit
+                                MOVWF   LED_Digit2
+
+				SWAPF	ErrorCode,w
+				ANDLW	0x0F
+				CALL	GetLED_Digit
+                                MOVWF   LED_Digit1
+				MOVF	ErrorCode,w
+				ANDLW	0x0F
+				CALL	GetLED_Digit
+                                MOVWF   LED_Digit0
+				RETURN
+
+;--------------------------------------------------------------------
+_PowerupDelayTiming		EQU	0xFFFF
+DisplayPowerupScreen:
+				MOVLW	HIGH _PowerupDelayTiming
+				MOVWF	ADC_CounterH
+				MOVLW	LOW  _PowerupDelayTiming
+				MOVWF	ADC_CounterL
+
+DisplayPowerupScreenLoop:
+				CALL	LED_Refresh
+
+				DECF	ADC_CounterL,f
+				MOVLW	0xFF
+				SUBWF	ADC_CounterL,w
+				BTFSC	STATUS,Z
+				DECF	ADC_CounterH,f
+				MOVF	ADC_CounterL,w
+				IORWF	ADC_CounterH,w
+				BNZ	DisplayPowerupScreenLoop
+				CALL	ClearScreen
+				RETURN
+
+;--------------------------------------------------------------------
+AlarmSoundOn:
+; initialize HW PWM
+; set duty cycle to 50%
+				MOVLW	(1<<T2CKPS1)
+				MOVWF	T2CON
+
+; set period
+				CLRF	CCP2CON
+				MOVLW	(1<<CCP1M3)|(1<<CCP1M2)
+				MOVWF	CCP2CON
+
+				MOVLW	0x7F
+				MOVWF	PR2
+
+; set period
+				MOVLW	0x3F
+				MOVWF	CCPR2L
+; enable TMR2 for PWM
+				BSF	T2CON,TMR2ON
+				RETURN
+
+;--------------------------------------------------------------------
+AlarmSoundOff:
+				CLRF	CCP2CON
+				BCF	T2CON,TMR2ON
+				RETURN
+
+;--------------------------------------------------------------------
+; change register of English letters to uppercase
+; in: W
+; out:W
+ToUpper:
+                        MOVWF   temp
+                        MOVLW   'a'
+                        SUBWF   temp,w
+                        BNC     ToUpperErr
+                        MOVLW   'z'+1
+                        SUBWF   temp,w
+                        BC      ToUpperErr
+                        MOVLW   'a'-'A'
+                        SUBWF   temp,w
+                        RETURN
+; no change otherwise
+ToUpperErr:
+                        MOVF    temp,w
+                        RETURN
+
+;--------------------------------------------------------------------
+; in: current char ('0'..'9' expected)
+; out: zero flag is set if error
+; in/out: Digit16H, Digit16L
+; mod: H_temp, L_temp
+ParseParamDecimal16:
+                        CALL    ConvertCharToDigit
+                        BZ      ParseParamDecimal16_Err
+                        MOVWF   temp
+; check range
+                        MOVLW   D'9'+1
+                        SUBWF   temp,w
+                        BNC     ParseParamDecimal16_Nxt      ; temp<10 (0..9)
+; range error
+                        BRA     ParseParamDecimal16_Err
+ParseParamDecimal16_Nxt:
+			MOVF	Digit16H,w
+			MOVWF	H_temp
+			MOVF	Digit16L,w
+			MOVWF	L_temp
+; Param*=D'10' (*8+2)
+			BCF	STATUS,C	; *2
+			RLCF	Digit16L,f
+			RLCF	Digit16H,f
+			BC	ParseParamDecimal16_Overflow
+			BCF	STATUS,C	; *2
+			RLCF	Digit16L,f
+			RLCF	Digit16H,f
+			BC	ParseParamDecimal16_Overflow
+			BCF	STATUS,C	; *2
+			RLCF	Digit16L,f
+			RLCF	Digit16H,f
+			BC	ParseParamDecimal16_Overflow
+; +[2]
+                        MOVF    L_temp,w
+			ADDWF	Digit16L,f
+			MOVF	H_temp,w
+                        ADDWFC  Digit16H,f
+
+                        MOVF    L_temp,w
+			ADDWF	Digit16L,f
+			MOVF	H_temp,w
+                        ADDWFC  Digit16H,f
+; + digit
+                        MOVF    temp,w
+			ADDWF	Digit16L,f
+			MOVLW	0x00
+                        ADDWFC  Digit16H,f
+; overflow check
+                        BC      ParseParamDecimal16_Overflow
+; OK
+                        BCF     STATUS,Z
+                        RETLW   0x00
+ParseParamDecimal16_Overflow:
+                        MOVLW   _ParseParamDecimal16_Overflow
+                        GOTO    CriticalErrorReboot
+; clear result on error
+                        CLRF    Digit16H
+			CLRF	Digit16L
+                        BRA     ParseParamDecimal16_Err
+; incorrect parameter value (not decimal digit)
+ParseParamDecimal16_Err:
+                        BSF     STATUS,Z
+                        RETLW   0x00
+
+;--------------------------------------------------------------------
+; in: w='0'..'9' (valid range)
+; out:  w=0x00.. 0x09
+; out: zero flag is set if error
+; used RAM: temp
+; OK
+ConvertCharToDigit:
+                        MOVWF   temp
+                        SUBLW   '0'-1
+                        BTFSS   STATUS,C
+                        SUBLW   ('0'-1-('9'+1))
+; C=0 if W='0'..'9'
+                        BC      ConvertCharToDigitErr
+                        MOVLW   '0'
+                        SUBWF   temp,w
+; result is SUCCESS
+                        BCF     STATUS,Z
+                        RETURN
+ConvertCharToDigitErr:
+; result is FAILURE
+                        BSF     STATUS,Z
+                        RETLW   0x00    ; return 0x00
+
+;--------------------------------------------------------------------
+UnrecognizedCommandMessage:
+                        DB      CR,LF
+                        DB      'U','n'
+                        DB      'r','e'
+                        DB      'c','o'
+                        DB      'g','n'
+                        DB      'i','z'
+                        DB      'e','d'
+                        DB      ' ','c'
+                        DB      'o','m'
+                        DB      'm','a'
+                        DB      'n','d'
+                        DB      CR,LF
+                        DB      0x00,0x00
+
+;--------------------------------------------------------------------
+VersionMessage:
+                        DB      CR,LF
+                        DB      'P','W'
+                        DB      'R','C'
+                        DB      ' ','d'
+                        DB      'e','v'
+                        DB      'i','c'
+                        DB      'e',' '
+                        DB      'V','e'
+                        DB      'r','.'
+                        DB      VERSION_STRING01,VERSION_STRING02
+                        DB      VERSION_STRING03,VERSION_STRING04
+                        DB      VERSION_STRING05,VERSION_STRING06
+                        DB      VERSION_STRING07,VERSION_STRING08
+                        DB      VERSION_STRING09,VERSION_STRING10
+                        DB      CR,LF
+                        DB      0x00,0x00
+
+;--------------------------------------------------------------------
+TerminalOkMessage:
+                        DB      CR,LF
+                        DB      'O','k'
+                        DB      CR,LF
+                        DB      0x00,0x00
+
+;--------------------------------------------------------------------
+;TerminalErrorMessage:
+;                        DB      CR,LF
+;                        DB      'E','r'
+;                        DB      'r','o'
+;                        DB      'r',CR
+;                        DB      LF,0x00
+;
+;--------------------------------------------------------------------
+; "<CR><LF>PWRC> "
+LocalPromptMessage:
+                        DB      CR,LF
+                        DB      'P','W'
+                        DB      'R','C'
+                        DB      '>',' '
+                        DB      0x00,0x00
+
+;--------------------------------------------------------------------
+HelpCommandMessage:
+                        DB      CR,LF
+                        DATA    "CU Device command list: "
+                        DB      CR,LF
+                        DATA    "VER              - version information  "
+                        DB      CR,LF
+                        DATA    "SET {parameter}={value} - assign the value to the specified parameter "
+                        DB      CR,LF
+                        DATA    "SHOW {parameter} - shows value of the specified parameter "
+                        DB      CR,LF
+                        DATA    "SHOW_VOLTAGE     - displays power voltages A, B, C "
+                        DB      CR,LF
+                        DATA    "STATUS           - displays system state  "
+                        DB      CR,LF
+                        DATA    "AUTO             - automatic mode (autoselect A, B, C) "
+                        DB      CR,LF
+                        DATA    "MANUAL_A         - select phase A as a source power "
+                        DB      CR,LF
+                        DATA    "MANUAL_B         - select phase B as a source power "
+                        DB      CR,LF
+                        DATA    "MANUAL_C         - select phase C as a source power "
+                        DB      CR,LF
+                        DATA    "TEST_MODE        - debugging (show all source voltages), press ESC to exit "
+                        DB      CR,LF
+                        DATA    "REBOOT           - restarts the system  "
+                        DB      CR,LF
+                        DATA    "Parameters: "
+                        DB      CR,LF
+                        DATA    "Threshold - parameter to detect voltage fluctuations [normally about 35]"
+                        DB      CR,LF
+                        DB      0x00,0x00
+
+;--------------------------------------------------------------------
+DisableInterrupts:
+                        BCF     INTCON,PEIE     ; disable peripheral interrupts
+                        BCF     INTCON,GIEH
+                        BTFSC   INTCON,GIEH
+                        BRA     DisableInterrupts
+; clear flag
+                        BCF     Flag,_InterruptsEnabled
+                        RETURN
+
+;--------------------------------------------------------------------
+TerminalTestCommand:
+				RETURN
+
+#if 0
+;--------------------------------------------------------------------
+; disable interrupts if Flag,_InterruptsEnabled is cleared
+TDisableInterrupts:
+                        BTFSS   Flag,_InterruptsEnabled
+                        BCF     INTCON,GIEH
+                        RETURN
+#endif
+
+;--------------------------------------------------------------------
+EnableInterrupts:
+                        BSF     INTCON,PEIE     ; enable peripheral interrupts
+                        BSF     INTCON,GIEH
+; set flag
+                        BSF     Flag,_InterruptsEnabled
+                        RETURN
+
+;--------------------------------------------------------------------
+EmergencyOff:
+				RETURN
+
+;--------------------------------------------------------------------
+TerminalShowSensorsCommand:
+				CALL	CMD_DisplayCRLF
+				MOVLW	'0'
+				CALL	CMD_ReaderSendChar
+				MOVLW	'x'
+				CALL	CMD_ReaderSendChar
+;				CALL	ReadREG_DD7
+;				CALL	CMD_DisplayHexValue
+;				CALL	ReadREG_DD8
+;				CALL	CMD_DisplayHexValue
+;				MOVF	REG_DD6,w
+;				CALL	CMD_DisplayHexValue
+				RETURN
+;--------------------------------------------------------------------
+TerminalShowErrCodeCommand:
+				CALL	CMD_DisplayCRLF
+				MOVLW	'0'
+				CALL	CMD_ReaderSendChar
+				MOVLW	'x'
+				CALL	CMD_ReaderSendChar
+				MOVF	ErrorCode,w
+				CALL	CMD_DisplayHexValue
+				RETURN
+;--------------------------------------------------------------------
+TerminalStatusCommand:
+				CALL	CMD_DisplayCRLF
+				MOVLW	'0'
+				CALL	CMD_ReaderSendChar
+				MOVLW	'x'
+				CALL	CMD_ReaderSendChar
+;				MOVF	NewStatus,w
+				MOVF	MainProcessState,w
+				CALL	CMD_DisplayHexValue
+				RETURN
+
+;--------------------------------------------------------------------
+TerminalShowEEPROM_Command:
+				MOVLW	0x00
+	                        MOVWF   iEE_AddressL
+TerminalShowEEPROM_Command00:
+				MOVF	iEE_AddressL,w
+				ANDLW	0x0F
+				BNZ	TerminalShowEEPROM_Command01
+				CALL	CMD_DisplayCRLF
+				MOVF	iEE_AddressL,w
+				CALL	CMD_DisplayHexValue
+				MOVLW	':'
+				CALL	CMD_ReaderSendChar
+				MOVLW	' '
+				CALL	CMD_ReaderSendChar
+				CALL	CMD_FlushOut
+TerminalShowEEPROM_Command01:
+	                        CALL    IntEE_Read
+				MOVF	EE_Data,w
+				CALL	CMD_DisplayHexValue
+				MOVLW	' '
+				CALL	CMD_ReaderSendChar
+				CALL	CMD_FlushOut
+
+	                        CALL    IncIntEE_Address
+				MOVF	iEE_AddressL,w
+				BNZ	TerminalShowEEPROM_Command00
+
+				RETURN
+
+;--------------------------------------------------------------------
+; Flush SERIAL buffers
+FlushSerial:
+	                CALL    RX_TX
+	                CALL    RX_QueueStatusEmpty
+	                BZ      FlushSerial_f ; still no data from SERIAL
+	                CALL    GetByteFromRX_Queue
+			BRA	FlushSerial
+FlushSerial_f:
+	                RETURN
+
+;--------------------------------------------------------------------
+; out: zero flag is set if OK
+VerifyIntEE_Checksum:
+;                        CALL    IntEE_Init
+                        MOVLW   HIGH    _EEi_Checksum
+                        MOVWF   iEE_AddressH
+                        MOVLW   LOW     _EEi_Checksum
+                        MOVWF   iEE_AddressL
+
+                        CALL    IntEE_Read
+                        SUBLW   HIGH    _EEi_ChecksumValue
+                        BNZ     VerifyIntEE_ChecksumErr
+
+                        CALL    IncIntEE_Address
+
+                        CALL    IntEE_Read
+                        SUBLW   LOW     _EEi_ChecksumValue
+                        BNZ     VerifyIntEE_ChecksumErr
+;VerifyEE_ChecksumOk:
+                        BSF     STATUS,Z
+                        RETLW   0x00
+VerifyIntEE_ChecksumErr:
+                        BCF     STATUS,Z
+                        RETLW   0xFF
+
+;--------------------------------------------------------------------
+ManualModeLED_On:
+				BSF	LATB,_PB_ManualLED
+				RETURN
+;--------------------------------------------------------------------
+ManualModeLED_Off:
+				BCF	LATB,_PB_ManualLED
+				RETURN
+
+;--------------------------------------------------------------------
+ActivateSegmentH_at0:
+				MOVF	LED_Digit0,w
+				CALL	ActivateSegmentH
+				MOVWF	LED_Digit0
+				RETURN
+
+;--------------------------------------------------------------------
+SetDefaultsHard:
+;	                        CALL    IntEE_Init
+
+; write valid EEPROM signature
+;	                        CALL    IntEE_Init
+
+; write default EEPROM parameters
+;				CALL	InitWithDefaults
+
+	                        MOVLW   HIGH    _EEi_Checksum
+	                        MOVWF   iEE_AddressH
+	                        MOVLW   LOW     _EEi_Checksum
+	                        MOVWF   iEE_AddressL
+
+	                        MOVLW   HIGH    _EEi_ChecksumValue
+	                        CALL    IntEE_Write
+	                        CALL    IncIntEE_Address
+	                        MOVLW   LOW     _EEi_ChecksumValue
+	                        CALL    IntEE_Write
+
+;	                       CALL    IncIntEE_Address
+				RETURN
+
+;--------------------------------------------------------------------
+ADC_ProcessInit:
+;$$$
+; read max. voltage from EEPROM
+				MOVLW	_ADC_InitState
+				GOTO	SetADC_ProcessState
+
+;--------------------------------------------------------------------
+_ADC_Timeout			EQU	0xFFFF
+;--------------------------------------------------------------------
+
+ADC_Process:
+	                        MOVF    ADC_ProcessState,w
+
+                                MOVLW   _NumberOfADC_ProcessStates
+                                SUBWF   ADC_ProcessState,w                     ; W:=State-nn
+                                BTFSC   STATUS,C
+                                GOTO    ADC_BranchError                ; C=0 if (-)
+                                MOVF    ADC_ProcessState,w
+                                MOVWF   ADC_ProcessOffsetL
+                                CLRF    ADC_ProcessOffsetH
+#if _NEXT_CMD==4
+; multiply by 4
+                                BCF     STATUS,C
+                                RLCF    ADC_ProcessOffsetL,f
+                                RLCF    ADC_ProcessOffsetH,f
+                                RLCF    ADC_ProcessOffsetL,f
+                                RLCF    ADC_ProcessOffsetH,f
+#else
+                ERROR
+#endif
+                                MOVLW   LOW ADC_BranchTable             ;
+                                ADDWF   ADC_ProcessOffsetL,f            ;
+                                MOVLW   HIGH ADC_BranchTable		;
+                                ADDWFC  ADC_ProcessOffsetH,w
+                                MOVWF   PCLATH
+                                MOVF    ADC_ProcessOffsetL,w             
+                                MOVWF   PCL                     ; load computed offset in PCL
+ADC_BranchTable:
+_ADC_InitState                  EQU     ($-ADC_BranchTable)/_NEXT_CMD  ; 00
+                                GOTO    ADC_InitState
+_ADC_ConnectA_State             EQU     ($-ADC_BranchTable)/_NEXT_CMD  ; 01
+                                GOTO    ADC_ConnectA_State
+_ADC_StartA_State               EQU     ($-ADC_BranchTable)/_NEXT_CMD  ; 01
+                                GOTO    ADC_StartA_State
+_ADC_WaitA_State                EQU     ($-ADC_BranchTable)/_NEXT_CMD  ; 01
+                                GOTO    ADC_WaitA_State
+_ADC_DoneA_State                EQU     ($-ADC_BranchTable)/_NEXT_CMD  ; 01
+                                GOTO    ADC_DoneA_State
+_ADC_ConnectB_State             EQU     ($-ADC_BranchTable)/_NEXT_CMD  ; 01
+                                GOTO    ADC_ConnectB_State
+_ADC_StartB_State               EQU     ($-ADC_BranchTable)/_NEXT_CMD  ; 01
+                                GOTO    ADC_StartB_State
+_ADC_WaitB_State                EQU     ($-ADC_BranchTable)/_NEXT_CMD  ; 01
+                                GOTO    ADC_WaitB_State
+_ADC_DoneB_State                EQU     ($-ADC_BranchTable)/_NEXT_CMD  ; 01
+                                GOTO    ADC_DoneB_State
+_ADC_ConnectC_State             EQU     ($-ADC_BranchTable)/_NEXT_CMD  ; 01
+                                GOTO    ADC_ConnectC_State
+_ADC_StartC_State               EQU     ($-ADC_BranchTable)/_NEXT_CMD  ; 01
+                                GOTO    ADC_StartC_State
+_ADC_WaitC_State                EQU     ($-ADC_BranchTable)/_NEXT_CMD  ; 01
+                                GOTO    ADC_WaitC_State
+_ADC_DoneC_State                EQU     ($-ADC_BranchTable)/_NEXT_CMD  ; 01
+                                GOTO    ADC_DoneC_State
+ADC_BranchTableEnd             	EQU     $
+_NumberOfADC_ProcessStates      EQU     (ADC_BranchTableEnd-ADC_BranchTable)/_NEXT_CMD
+ADC_BranchError:               
+; System error
+                                MOVLW   _ADC_BranchError       ; error code
+                                GOTO    CriticalErrorHalt
+
+;--------------------------------------------------------------------
+SetADC_ProcessState:
+                                MOVWF   ADC_ProcessState
+                                RETURN
+
+;--------------------------------------------------------------------
+ADC_InitState:
+			BCF	Flag,_HighVoltageShutoff
+
+			CLRF	LATA
+			MOVLW	_Init_A
+			MOVWF	TRISA
+
+; AN7=D,AN6=D,AN5=D,AN4=A,AN3=VR+,AN2=VR-,AN1=A,AN0=A == PCFG3:0=1100
+; select acquisition time and conversion clock
+; used VREF- on AN2, VREF+ on AN3
+			MOVLW	(1<<ADCS2)|(1<<ADFM)|(1<<PCFG3)|(1<<PCFG2)
+			MOVWF	ADCON1
+
+; select acquisition time and conversion clock
+; set A/D oscillator to Fosc/16, channel 0 (AN0)
+; ADCS2:0 == 101
+			MOVLW	(1<<ADCS0)
+			MOVWF	ADCON0			; CHS2:0 == 000 (AN0)
+
+; turn ADC on
+			BSF	ADCON0,ADON
+			BCF	ADCON0,GO	; stop (for a while)
+
+; clear result
+	            	MOVLW   0x00
+	            	MOVWF   ADC_MaxH_A
+	            	MOVWF   ADC_MaxL_A
+	            	MOVWF   ADC_MaxH_B
+	            	MOVWF   ADC_MaxL_B
+	            	MOVWF   ADC_MaxH_C
+	            	MOVWF   ADC_MaxL_C
+
+			CLRF	VoltageH_A
+			CLRF	VoltageL_A
+			CLRF	VoltageH_B
+			CLRF	VoltageL_B
+			CLRF	VoltageH_C
+			CLRF	VoltageL_C
+;ADC_Restart:
+;
+			MOVLW	_ADC_ConnectA_State
+			CALL	SetADC_ProcessState
+#if 0
+; Read MaxVoltage from EEPROM
+			MOVLW	EE_MaxVoltageH
+			MOVWF	EE_Address
+			CALL	EE_Read
+			MOVWF	MaxVoltageH
+			MOVLW	EE_MaxVoltageL
+			MOVWF	EE_Address
+			CALL	EE_Read
+			MOVWF	MaxVoltageL
+#endif
+				RETURN
+
+;--------------------------------------------------------------------
+ADC_ConnectA_State:
+			BCF	Flag,_HighVoltageShutoff
+
+;	CALL	SetScreenTo_d00
+			MOVLW	(1<<ADCS0)|(1<<ADON)		; Select AN0 channel
+			MOVWF	ADCON0
+
+	            	MOVLW   0x00
+	            	MOVWF   ADC_MaxH_A
+	            	MOVWF   ADC_MaxL_A
+
+_ADC_Interval		EQU	D'350'
+			MOVLW	HIGH	_ADC_Interval
+			MOVWF	ADC_IntervalCounterH
+			MOVLW	LOW	_ADC_Interval
+			MOVWF	ADC_IntervalCounterL
+
+			MOVLW	_ADC_StartA_State
+			CALL	SetADC_ProcessState
+
+			RETURN
+
+;--------------------------------------------------------------------
+ADC_StartA_State:
+; start ADC
+			BSF	ADCON0,GO
+
+			MOVLW	HIGH	_ADC_Timeout
+			MOVWF	ADC_CounterH
+			MOVLW	LOW	_ADC_Timeout
+			MOVWF	ADC_CounterL
+
+			MOVLW	_ADC_WaitA_State
+			CALL	SetADC_ProcessState
+				RETURN
+
+;--------------------------------------------------------------------
+ADC_WaitA_State:
+;	CALL	SetScreenTo_d01
+			BTFSS	ADCON0,NOT_DONE
+			GOTO	ADC_WaitA_Fin
+;	can do something here while waiting
+			DECF	ADC_CounterL,f
+			MOVLW	0xFF
+			SUBWF	ADC_CounterL,w
+			BTFSC	STATUS,Z
+			DECF	ADC_CounterH,f
+			MOVF	ADC_CounterL,w
+			IORWF	ADC_CounterH,w
+			BTFSC	STATUS,Z
+			GOTO	ADC_TimeoutErrorA
+			GOTO	ADC_WaitA_Ret
+ADC_WaitA_Fin:
+; get result
+			MOVF	ADRESH,w
+			MOVWF	ADC_DataH
+			MOVF	ADRESL,w
+			MOVWF	ADC_DataL
+; special check if higher than maximum
+#if 1
+			MOVF	ADC_DataH,w
+			MOVWF	TempH
+			MOVF	ADC_DataL,w
+			MOVWF	TempL
+; divide by 2
+			BCF	STATUS,C
+			RRCF	TempH,f
+			RRCF	TempL,f
+; check if > max. voltage
+			MOVF	TempH,w
+			SUBWF	MaxVoltageH,w
+			BTFSS	STATUS,Z
+			GOTO	ADC_WaitA_001
+			MOVF	TempL,w
+			SUBWF	MaxVoltageL,w
+ADC_WaitA_001:
+			BTFSC	STATUS,C
+			GOTO	ADC_WaitA_002
+; no further processing, need urgent shutoff
+			BSF	Flag,_HighVoltageShutoff
+;			MOVLW	_ADC_Start
+;			MOVWF	ADC_State
+; prepare result
+;;			MOVF	TempH,w
+;;			MOVWF	VoltageH
+;;			MOVF	TempL,w
+;;			MOVWF	VoltageL
+;			BSF	LED_Flags,_ADC_ResultUpdated
+;			GOTO	ADC_WaitFin1
+;			GOTO	ADC_WaitRet
+ADC_WaitA_002:
+#endif
+; find maximun
+			MOVF	ADC_MaxH_A,w
+			SUBWF	ADC_DataH,w
+			BTFSS	STATUS,Z
+			GOTO	ADC_WaitA_Fin_NZ
+			MOVF	ADC_MaxL_A,w
+			SUBWF	ADC_DataL,w
+ADC_WaitA_Fin_NZ:
+			BTFSS	STATUS,C
+			GOTO	ADC_WaitA_Fin1
+; keep maximum value
+			MOVF	ADC_DataH,w
+			MOVWF	ADC_MaxH_A
+			MOVF	ADC_DataL,w
+			MOVWF	ADC_MaxL_A
+ADC_WaitA_Fin1:
+
+			MOVLW	_ADC_DoneA_State
+			CALL	SetADC_ProcessState
+ADC_WaitA_Ret:
+			RETURN
+
+ADC_TimeoutErrorA:
+;  
+	            MOVLW   _ADC_TimeoutError
+	    	    GOTO	CriticalErrorReboot
+
+				RETURN
+;--------------------------------------------------------------------
+ADC_DoneA_State:
+;	CALL	SetScreenTo_d02
+			DECF	ADC_IntervalCounterL,f
+			MOVLW	0xFF
+			SUBWF	ADC_IntervalCounterL,w
+			BTFSC	STATUS,Z
+			DECF	ADC_IntervalCounterH,f
+			MOVF	ADC_IntervalCounterL,w
+			IORWF	ADC_IntervalCounterH,w
+			BTFSS	STATUS,Z
+			GOTO	ADC_DoneA_Fin
+; interval completed - start new measuring interval
+; result is in ADC_MaxH, ADC_MaxL
+;;			BSF	LED_Flags,_ADC_ResultUpdated
+			MOVF	ADC_MaxH_A,w
+			MOVWF	VoltageH_A
+			MOVF	ADC_MaxL_A,w
+			MOVWF	VoltageL_A
+; divide by 2 (result is D'0'..D'511'
+			BCF	STATUS,C
+			RRCF	VoltageH_A,f
+			RRCF	VoltageL_A,f
+; got result
+			MOVLW	_ADC_ConnectB_State
+			CALL	SetADC_ProcessState
+			BRA	ADC_DoneA_StateRet
+ADC_DoneA_Fin:
+; continue measuring
+			MOVLW	_ADC_StartA_State
+			CALL	SetADC_ProcessState
+			BRA	ADC_DoneA_StateRet
+;ResultRangeError:
+;			MOVLW	_BCD_ResultRangeError
+;			GOTO	CriticalError
+ADC_DoneA_StateRet:
+			RETURN
+
+;--------------------------------------------------------------------
+ADC_ConnectB_State:
+;	CALL	SetScreenTo_d00
+			MOVLW	(1<<ADCS0)|(1<<ADON)|(1<<CHS0)		; Select AN1 channel
+			MOVWF	ADCON0
+
+	            	MOVLW   0x00
+	            	MOVWF   ADC_MaxH_B
+	            	MOVWF   ADC_MaxL_B
+
+;_ADC_Interval		EQU	D'350'
+			MOVLW	HIGH	_ADC_Interval
+			MOVWF	ADC_IntervalCounterH
+			MOVLW	LOW	_ADC_Interval
+			MOVWF	ADC_IntervalCounterL
+
+			MOVLW	_ADC_StartB_State
+			CALL	SetADC_ProcessState
+
+			RETURN
+
+;--------------------------------------------------------------------
+ADC_StartB_State:
+; start ADC
+			BSF	ADCON0,GO
+
+			MOVLW	HIGH	_ADC_Timeout
+			MOVWF	ADC_CounterH
+			MOVLW	LOW	_ADC_Timeout
+			MOVWF	ADC_CounterL
+
+			MOVLW	_ADC_WaitB_State
+			CALL	SetADC_ProcessState
+				RETURN
+
+;--------------------------------------------------------------------
+ADC_WaitB_State:
+;	CALL	SetScreenTo_d01
+			BTFSS	ADCON0,NOT_DONE
+			GOTO	ADC_WaitB_Fin
+;	can do something here while waiting
+			DECF	ADC_CounterL,f
+			MOVLW	0xFF
+			SUBWF	ADC_CounterL,w
+			BTFSC	STATUS,Z
+			DECF	ADC_CounterH,f
+			MOVF	ADC_CounterL,w
+			IORWF	ADC_CounterH,w
+			BTFSC	STATUS,Z
+			GOTO	ADC_TimeoutErrorB
+			GOTO	ADC_WaitB_Ret
+ADC_WaitB_Fin:
+; get result
+			MOVF	ADRESH,w
+			MOVWF	ADC_DataH
+			MOVF	ADRESL,w
+			MOVWF	ADC_DataL
+; special check if higher than maximum
+#if 1
+			MOVF	ADC_DataH,w
+			MOVWF	TempH
+			MOVF	ADC_DataL,w
+			MOVWF	TempL
+; divide by 2
+			BCF	STATUS,C
+			RRCF	TempH,f
+			RRCF	TempL,f
+; check if > max. voltage
+			MOVF	TempH,w
+			SUBWF	MaxVoltageH,w
+			BTFSS	STATUS,Z
+			GOTO	ADC_WaitB_001
+			MOVF	TempL,w
+			SUBWF	MaxVoltageL,w
+ADC_WaitB_001:
+			BTFSC	STATUS,C
+			GOTO	ADC_WaitB_002
+; no further processing, need urgent shutoff
+			BSF	Flag,_HighVoltageShutoff
+;			MOVLW	_ADC_Start
+;			MOVWF	ADC_State
+; prepare result
+;;			MOVF	TempH,w
+;;			MOVWF	VoltageH
+;;			MOVF	TempL,w
+;;			MOVWF	VoltageL
+;			BSF	LED_Flags,_ADC_ResultUpdated
+;			GOTO	ADC_WaitB_Fin1
+;			GOTO	ADC_WaitB_Ret
+ADC_WaitB_002:
+#endif
+; find maximun
+			MOVF	ADC_MaxH_B,w
+			SUBWF	ADC_DataH,w
+			BTFSS	STATUS,Z
+			GOTO	ADC_WaitB_Fin_NZ
+			MOVF	ADC_MaxL_B,w
+			SUBWF	ADC_DataL,w
+ADC_WaitB_Fin_NZ:
+			BTFSS	STATUS,C
+			GOTO	ADC_WaitB_Fin1
+; keep maximum value
+			MOVF	ADC_DataH,w
+			MOVWF	ADC_MaxH_B
+			MOVF	ADC_DataL,w
+			MOVWF	ADC_MaxL_B
+ADC_WaitB_Fin1:
+
+			MOVLW	_ADC_DoneB_State
+			CALL	SetADC_ProcessState
+ADC_WaitB_Ret:
+			RETURN
+
+ADC_TimeoutErrorB:
+;  
+	            MOVLW   _ADC_TimeoutError
+	    	    GOTO	CriticalErrorReboot
+
+				RETURN
+;--------------------------------------------------------------------
+ADC_DoneB_State:
+;	CALL	SetScreenTo_d02
+			DECF	ADC_IntervalCounterL,f
+			MOVLW	0xFF
+			SUBWF	ADC_IntervalCounterL,w
+			BTFSC	STATUS,Z
+			DECF	ADC_IntervalCounterH,f
+			MOVF	ADC_IntervalCounterL,w
+			IORWF	ADC_IntervalCounterH,w
+			BTFSS	STATUS,Z
+			GOTO	ADC_DoneB_Fin
+; interval completed - start new measuring interval
+; result is in ADC_MaxH, ADC_MaxL
+;;			BSF	LED_Flags,_ADC_ResultUpdated
+			MOVF	ADC_MaxH_B,w
+			MOVWF	VoltageH_B
+			MOVF	ADC_MaxL_B,w
+			MOVWF	VoltageL_B
+; divide by 2 (result is D'0'..D'511'
+			BCF	STATUS,C
+			RRCF	VoltageH_B,f
+			RRCF	VoltageL_B,f
+; got result, switch to next channel
+			MOVLW	_ADC_ConnectC_State
+			CALL	SetADC_ProcessState
+			BRA	ADC_DoneB_StateRet
+ADC_DoneB_Fin:
+; continue measuring channel B
+			MOVLW	_ADC_StartB_State
+			CALL	SetADC_ProcessState
+			RETURN
+;ResultRangeError:
+;			MOVLW	_BCD_ResultRangeError
+;			GOTO	CriticalError
+ADC_DoneB_StateRet:
+			RETURN
+
+;--------------------------------------------------------------------
+ADC_ConnectC_State:
+;	CALL	SetScreenTo_d00
+			MOVLW	(1<<ADCS0)|(1<<ADON)|(1<<CHS2)		; Select PA5/AN4 channel
+			MOVWF	ADCON0
+
+	            	MOVLW   0x00
+	            	MOVWF   ADC_MaxH_C
+	            	MOVWF   ADC_MaxL_C
+
+;_ADC_Interval		EQU	D'350'
+			MOVLW	HIGH	_ADC_Interval
+			MOVWF	ADC_IntervalCounterH
+			MOVLW	LOW	_ADC_Interval
+			MOVWF	ADC_IntervalCounterL
+
+			MOVLW	_ADC_StartC_State
+			CALL	SetADC_ProcessState
+
+			RETURN
+
+;--------------------------------------------------------------------
+ADC_StartC_State:
+; start ADC
+			BSF	ADCON0,GO
+
+			MOVLW	HIGH	_ADC_Timeout
+			MOVWF	ADC_CounterH
+			MOVLW	LOW	_ADC_Timeout
+			MOVWF	ADC_CounterL
+
+			MOVLW	_ADC_WaitC_State
+			CALL	SetADC_ProcessState
+				RETURN
+
+;--------------------------------------------------------------------
+ADC_WaitC_State:
+;	CALL	SetScreenTo_d01
+			BTFSS	ADCON0,NOT_DONE
+			GOTO	ADC_WaitC_Fin
+;	can do something here while waiting
+			DECF	ADC_CounterL,f
+			MOVLW	0xFF
+			SUBWF	ADC_CounterL,w
+			BTFSC	STATUS,Z
+			DECF	ADC_CounterH,f
+			MOVF	ADC_CounterL,w
+			IORWF	ADC_CounterH,w
+			BTFSC	STATUS,Z
+			GOTO	ADC_TimeoutErrorC
+			GOTO	ADC_WaitC_Ret
+ADC_WaitC_Fin:
+; get result
+			MOVF	ADRESH,w
+			MOVWF	ADC_DataH
+			MOVF	ADRESL,w
+			MOVWF	ADC_DataL
+; special check if higher than maximum
+#if 1
+			MOVF	ADC_DataH,w
+			MOVWF	TempH
+			MOVF	ADC_DataL,w
+			MOVWF	TempL
+; divide by 2
+			BCF	STATUS,C
+			RRCF	TempH,f
+			RRCF	TempL,f
+; check if > max. voltage
+			MOVF	TempH,w
+			SUBWF	MaxVoltageH,w
+			BTFSS	STATUS,Z
+			GOTO	ADC_WaitC_001
+			MOVF	TempL,w
+			SUBWF	MaxVoltageL,w
+ADC_WaitC_001:
+			BTFSC	STATUS,C
+			GOTO	ADC_WaitC_002
+; no further processing, need urgent shutoff
+			BSF	Flag,_HighVoltageShutoff
+;			MOVLW	_ADC_Start
+;			MOVWF	ADC_State
+; prepare result
+;;			MOVF	TempH,w
+;;			MOVWF	VoltageH
+;;			MOVF	TempL,w
+;;			MOVWF	VoltageL
+;			BSF	LED_Flags,_ADC_ResultUpdated
+;			GOTO	ADC_WaitC_Fin1
+;			GOTO	ADC_WaitC_Ret
+ADC_WaitC_002:
+#endif
+; find maximun
+			MOVF	ADC_MaxH_C,w
+			SUBWF	ADC_DataH,w
+			BTFSS	STATUS,Z
+			GOTO	ADC_WaitC_Fin_NZ
+			MOVF	ADC_MaxL_C,w
+			SUBWF	ADC_DataL,w
+ADC_WaitC_Fin_NZ:
+			BTFSS	STATUS,C
+			GOTO	ADC_WaitC_Fin1
+; keep maximum value
+			MOVF	ADC_DataH,w
+			MOVWF	ADC_MaxH_C
+			MOVF	ADC_DataL,w
+			MOVWF	ADC_MaxL_C
+ADC_WaitC_Fin1:
+
+			MOVLW	_ADC_DoneC_State
+			CALL	SetADC_ProcessState
+ADC_WaitC_Ret:
+			RETURN
+
+ADC_TimeoutErrorC:
+;  
+	            MOVLW   _ADC_TimeoutError
+	    	    GOTO	CriticalErrorReboot
+
+				RETURN
+;--------------------------------------------------------------------
+ADC_DoneC_State:
+;	CALL	SetScreenTo_d02
+			DECF	ADC_IntervalCounterL,f
+			MOVLW	0xFF
+			SUBWF	ADC_IntervalCounterL,w
+			BTFSC	STATUS,Z
+			DECF	ADC_IntervalCounterH,f
+			MOVF	ADC_IntervalCounterL,w
+			IORWF	ADC_IntervalCounterH,w
+			BTFSS	STATUS,Z
+			GOTO	ADC_DoneC_Fin
+; interval completed - start new measuring interval
+; result is in ADC_MaxH, ADC_MaxL
+;;			BSF	LED_Flags,_ADC_ResultUpdated
+			MOVF	ADC_MaxH_C,w
+			MOVWF	VoltageH_C
+			MOVF	ADC_MaxL_C,w
+			MOVWF	VoltageL_C
+; divide by 2 (result is D'0'..D'511'
+			BCF	STATUS,C
+			RRCF	VoltageH_C,f
+			RRCF	VoltageL_C,f
+; got result, switch to next channel
+			MOVLW	_ADC_ConnectA_State
+			CALL	SetADC_ProcessState
+			BRA	ADC_DoneC_StateRet
+ADC_DoneC_Fin:
+; continue measuring channel C
+			MOVLW	_ADC_StartC_State
+			CALL	SetADC_ProcessState
+			RETURN
+;ResultRangeError:
+;			MOVLW	_BCD_ResultRangeError
+;			GOTO	CriticalError
+ADC_DoneC_StateRet:
+			RETURN
+
+;--------------------------------------------------------------------
+TerminalShowVoltageCommand:
+			CALL	CMD_DisplayCRLF
+; channel A
+			MOVLW	'A'
+			CALL	CMD_ReaderSendChar
+			MOVLW	':'
+			CALL	CMD_ReaderSendChar
+
+				MOVF	VoltageH_A,w
+				MOVWF	BinH
+				MOVF	VoltageL_A,w
+				MOVWF	BinL
+
+				CALL	BIN2BCD
+
+                                MOVF    bcd1,f
+                                BTFSS   STATUS,Z
+                                GOTO    TerminalShowEventsRangeError
+                                SWAPF   bcd2,w
+                                ANDLW   0x0F
+                                BTFSS   STATUS,Z
+                                GOTO    TerminalShowEventsRangeError
+
+
+				MOVF	bcd2,w
+				CALL	CMD_DisplayHex01T	; first digit
+				MOVF	bcd3,w
+				CALL	CMD_DisplayHexValue	; second and third digit
+			MOVLW	'V'
+			CALL	CMD_ReaderSendChar
+			MOVLW	' '
+			CALL	CMD_ReaderSendChar
+; channel B
+			MOVLW	'B'
+			CALL	CMD_ReaderSendChar
+			MOVLW	':'
+			CALL	CMD_ReaderSendChar
+
+				MOVF	VoltageH_B,w
+				MOVWF	BinH
+				MOVF	VoltageL_B,w
+				MOVWF	BinL
+
+				CALL	BIN2BCD
+
+                                MOVF    bcd1,f
+                                BTFSS   STATUS,Z
+                                GOTO    TerminalShowEventsRangeError
+                                SWAPF   bcd2,w
+                                ANDLW   0x0F
+                                BTFSS   STATUS,Z
+                                GOTO    TerminalShowEventsRangeError
+
+
+				MOVF	bcd2,w
+				CALL	CMD_DisplayHex01T	; first digit
+				MOVF	bcd3,w
+				CALL	CMD_DisplayHexValue	; second and third digit
+			MOVLW	'V'
+			CALL	CMD_ReaderSendChar
+			MOVLW	' '
+			CALL	CMD_ReaderSendChar
+; channel C
+			MOVLW	'C'
+			CALL	CMD_ReaderSendChar
+			MOVLW	':'
+			CALL	CMD_ReaderSendChar
+
+				MOVF	VoltageH_C,w
+				MOVWF	BinH
+				MOVF	VoltageL_C,w
+				MOVWF	BinL
+
+				CALL	BIN2BCD
+
+                                MOVF    bcd1,f
+                                BTFSS   STATUS,Z
+                                GOTO    TerminalShowEventsRangeError
+                                SWAPF   bcd2,w
+                                ANDLW   0x0F
+                                BTFSS   STATUS,Z
+                                GOTO    TerminalShowEventsRangeError
+
+
+				MOVF	bcd2,w
+				CALL	CMD_DisplayHex01T	; first digit
+				MOVF	bcd3,w
+				CALL	CMD_DisplayHexValue	; second and third digit
+			MOVLW	'V'
+			CALL	CMD_ReaderSendChar
+
+			CALL	CMD_DisplayCRLF
+			
+				RETURN
+
+TerminalShowEventsRangeError:
+			MOVLW	_BCD_RangeError
+			GOTO	CriticalErrorReboot
+
+
+;--------------------------------------------------------------------
+K1_Off:
+				BCF	LATE,_PE_K1
+				RETURN
+;--------------------------------------------------------------------
+K1_On:
+				BSF	LATE,_PE_K1
+				RETURN
+;--------------------------------------------------------------------
+ToggleK1:
+				BTG	LATE,_PE_K1
+				RETURN
+;--------------------------------------------------------------------
+K2_Off:
+				BCF	LATC,_PC_K2
+				RETURN
+;--------------------------------------------------------------------
+K2_On:
+				BSF	LATC,_PC_K2
+				RETURN
+;--------------------------------------------------------------------
+ToggleK2:
+				BTG	LATC,_PC_K2
+				RETURN
+;--------------------------------------------------------------------
+K3_Off:
+				BCF	LATC,_PC_K3
+				RETURN
+;--------------------------------------------------------------------
+K3_On:
+				BSF	LATC,_PC_K3
+				RETURN
+;--------------------------------------------------------------------
+ToggleK3:
+				BTG	LATC,_PC_K3
+				RETURN
+;--------------------------------------------------------------------
+K4_Off:
+				BCF	LATC,_PC_K4
+				RETURN
+;--------------------------------------------------------------------
+K4_On:
+				BSF	LATC,_PC_K4
+				RETURN
+;--------------------------------------------------------------------
+ToggleK4:
+				BTG	LATC,_PC_K4
+				RETURN
+;--------------------------------------------------------------------
+K5_Off:
+				BCF	LATE,_PE_K5
+				RETURN
+;--------------------------------------------------------------------
+K5_On:
+				BSF	LATE,_PE_K5
+				RETURN
+;--------------------------------------------------------------------
+ToggleK5:
+				BTG	LATE,_PE_K5
+				RETURN
+
+;--------------------------------------------------------------------
+D2_On:
+				BSF	LATE,_PB_D2
+				RETURN
+;--------------------------------------------------------------------
+D2_Off:
+				BCF	LATE,_PB_D2
+				RETURN
+;--------------------------------------------------------------------
+D3_On:
+				BSF	LATE,_PB_D3
+				RETURN
+;--------------------------------------------------------------------
+D3_Off:
+				BCF	LATE,_PB_D3
+				RETURN
+
+;--------------------------------------------------------------------
+; write ActualVoltage value (ActualVoltageH, ActualVoltageL to LED area in decimal)
+CopyVoltageA_ToLED:
+                                MOVF    VoltageH_A,w
+                                MOVWF   BinH
+                                MOVF    VoltageL_A,w
+                                MOVWF   BinL
+                                GOTO    CopyBinToLED
+
+;--------------------------------------------------------------------
+; write ActualVoltage value (ActualVoltageH, ActualVoltageL to LED area in decimal)
+CopyVoltageB_ToLED:
+                                MOVF    VoltageH_B,w
+                                MOVWF   BinH
+                                MOVF    VoltageL_B,w
+                                MOVWF   BinL
+                                GOTO    CopyBinToLED
+
+;--------------------------------------------------------------------
+; write ActualVoltage value (ActualVoltageH, ActualVoltageL to LED area in decimal)
+CopyVoltageC_ToLED:
+                                MOVF    VoltageH_C,w
+                                MOVWF   BinH
+                                MOVF    VoltageL_C,w
+                                MOVWF   BinL
+                                GOTO    CopyBinToLED
+
+;--------------------------------------------------------------------
+CopyBinToLED:
+                                CALL    BIN2BCD
+                                MOVF    bcd1,f
+                                BTFSS   STATUS,Z
+                                GOTO    ResultRangeError
+                                SWAPF   bcd2,w
+                                ANDLW   0x0F
+                                BTFSS   STATUS,Z
+                                GOTO    ResultRangeError
+                                MOVF    bcd3,w
+                                ANDLW   0x0F
+                                CALL    GetLED_Digit
+                                MOVWF   LED_Digit0
+                                SWAPF   bcd3,w
+                                ANDLW   0x0F
+                                CALL    GetLED_Digit
+                                MOVWF   LED_Digit1
+                                MOVF    bcd2,w
+                                ANDLW   0x0F
+                                CALL    GetLED_Digit
+                                MOVWF   LED_Digit2
+                                RETURN
+
+;--------------------------------------------------------------------
+ResultRangeError:
+				MOVLW	_BCD_ResultRangeError
+				GOTO	CriticalErrorHalt
+
+;--------------------------------------------------------------------
+LineA_LED_On:
+				BSF	LATC,_PC_LED_LineA
+				RETURN
+;--------------------------------------------------------------------
+LineB_LED_On:
+				BSF	LATC,_PC_LED_LineB
+				RETURN
+;--------------------------------------------------------------------
+LineC_LED_On:
+				BSF	LATC,_PC_LED_LineC
+				RETURN
+
+;--------------------------------------------------------------------
+LineA_LED_Off:
+				BCF	LATC,_PC_LED_LineA
+				RETURN
+;--------------------------------------------------------------------
+LineB_LED_Off:
+				BCF	LATC,_PC_LED_LineB
+				RETURN
+;--------------------------------------------------------------------
+LineC_LED_Off:
+				BCF	LATC,_PC_LED_LineC
+				RETURN
+
+;--------------------------------------------------------------------
+InverterLED_On:
+				BSF	LATB,_PB_InverterLED
+				RETURN
+;--------------------------------------------------------------------
+InverterLED_Off:
+				BCF	LATB,_PB_InverterLED
+				RETURN
+
+;--------------------------------------------------------------------
+GenLED_On:
+				BSF	LATB,_PB_GenLED
+				RETURN
+;--------------------------------------------------------------------
+GenLED_Off:
+				BCF	LATB,_PB_GenLED
+				RETURN
+#if 0
+;--------------------------------------------------------------------
+ManualLED_On:
+				BSF	LATG,_PB_ManualLED
+				RETURN
+;--------------------------------------------------------------------
+ManualLED_Off:
+				BSF	LATG,_PB_ManualLED
+				RETURN
+#else
+; used here as STATUS LED
+#endif
+;--------------------------------------------------------------------
+PowerupDelay:
+				MOVLW	0xFF
+PowerupDelayLoop:
+				NOP
+				NOP
+				NOP
+				NOP
+				NOP
+				DECF	WREG,W
+				BTFSS	STATUS,Z
+				BRA	PowerupDelayLoop
+
+;--------------------------------------------------------------------
+PoweronInit:
+; initialize ports
+; disable PWMs
+				CLRF	CCP1CON
+				CLRF	CCP2CON
+
+; configure PORTA as digital pins
+				MOVLW	(1<<ADCS2)|(1<<ADFM)|(1<<PCFG3)|(1<<PCFG2)
+		                MOVWF   ADCON1
+
+; PORTA
+		                CLRF    LATA
+		                MOVLW   _Init_A
+		                MOVWF   TRISA
+; PORTB                         
+  	                        CLRF    LATB
+		                MOVLW   _Init_B
+		                MOVWF   TRISB
+; PORTC
+		                CLRF    LATC
+		                MOVLW   _Init_C
+		                MOVWF   TRISC
+; PORTD
+		                CLRF    LATD
+		                MOVLW   _Init_D
+		                MOVWF   TRISD
+; PORTE
+		                CLRF    LATE
+		                MOVLW   _Init_E
+		                MOVWF   TRISE
+		                RETURN
+
+;--------------------------------------------------------------------
+		                END

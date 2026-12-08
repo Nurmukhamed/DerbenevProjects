@@ -1,0 +1,2042 @@
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE  1
+
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00001 ;--------------------------------------------------------
+                    00002 ;Date: 11-Oct-1998 19:00 Rev. A
+                    00003 ;----- Project 'Telephone lines state check device' -----
+                    00004 ; F=8MHz
+                    00005 ; Description:
+                    00006 ;  This device is designed to help troubleshoout telephone lines
+                    00007 ;  It detects the following error conditions and sounds alarm when they occur
+                    00008 ; 1) The line is busy too long (more than an hour appx.)
+                    00009 ; 2) 
+                    00010 ;
+                    00011 
+                    00012         TITLE   "Project 'Telephone lines state check device'"
+                    00013         LIST P=16F84
+                    00014 
+                    00015         INCLUDE "PicReg.equ"
+                    00074                 list
+                    00016         INCLUDE "Ram.asm"
+                    00001 ;PIC 16F84
+                    00002 ;0C..4F - register file
+                    00003 
+                    00004 ; Variables
+  0000000C          00005 RAMportA                EQU     0Ch     ; Memory register for PortA
+  0000000D          00006 RAMportB                EQU     0Dh     ; Memory register for PortA
+                    00007 
+  0000000E          00008 RAM_RG1                 EQU     0eh     ; Memory register for RG1
+  0000000F          00009 RAM_RG2                 EQU     0fh     ; Memory register for RG2
+  00000010          00010 RAM_RG3                 EQU     10h     ; Memory register for RG3
+  00000011          00011 RAM_T                   EQU     11h     ; Memory Register for 4-bits trigger latch
+                    00012 
+  00000012          00013 LineStateBuf            EQU     12h     ; for 11 channells
+  0000001D          00014 LineStateCountersBuff   EQU     1Dh     ; for 11 channels
+                    00015 
+  00000029          00016 Channel                 EQU     29h     ; Channel number
+  0000002A          00017 State                   EQU     2Ah
+  0000002B          00018 CurrentLineState        EQU     2Bh
+  0000002C          00019 CurrentLineStateCounter EQU     2Ch
+                    00020 
+  0000002D          00021 RAMportTemp             EQU     2Dh     ; temp register for WREG, used by Delay5ms,
+                    00022 
+  0000002E          00023 Dly_temp                EQU     2Eh
+  0000002F          00024 Offset1:                EQU     2Fh
+                    00025 
+  00000030          00026 temp12                  EQU     30h     ; used by RS232_PutChar1
+                    00027 
+                    00028 
+                    00029                 CBLOCK  0x31
+  00000031          00030                         TxReg                   ; Transmit Data Holding/Shift Reg
+  00000032          00031                         RxReg                   ; Rcv Data Holding Reg
+  00000033          00032                         RxTemp
+  00000034          00033                         SerialStatus            ; Txmt & Rev Status/Control Reg
+  00000035          00034                         BitCount
+  00000036          00035                         ExtraBitCount           ; Parity & Stop Bit Count
+  00000037          00036                         SaveWReg                ; temp hold reg of WREG on INT
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE  2
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+  00000038          00037                         SaveStatus              ; temp hold reg of STATUS Reg on INT
+                    00038                 ENDC
+                    00039 
+  00000039          00040 Flag                    EQU     39h             ;
+  00000001          00041 _GreenLEDon             EQU     1               ; bit 1
+  00000002          00042 _RedLEDon               EQU     2               ; bit 2
+                    00043 
+  0000003A          00044 TimeCounterH            EQU     3Ah                     
+  0000003B          00045 TimeCounterL            EQU     3Bh
+                    00046 
+  0000003C          00047 Mode                    EQU     3Ch
+                    00048 
+  0000003D          00049 DelayValue              EQU     3Dh     ; delay value
+  0000003E          00050 Offset                  EQU     3Eh     ; for Branch
+                    00051 
+  0000003F          00052 BeepTemp1               EQU     3fh
+  00000040          00053 BeepTemp2               EQU     40h
+  00000041          00054 TempFreq                EQU     41h
+  00000042          00055 BeepLengthH             EQU     42h
+  00000043          00056 BeepLengthL             EQU     43h
+  00000044          00057 Freq                    EQU     44h
+  00000045          00058 ErrorCode               EQU     45h
+                    00059 
+  00000046          00060 ResultCode              EQU     46h     ; used by GetLineStatus
+                    00061 
+                    00017         INCLUDE "Pins.asm"
+                    00001 ;----------------- Pins descriptions --------------
+                    00002 
+                    00003 ;Port_A
+                    00004 
+  00000006          00005 _SerialPortTX   EQU     Port_B
+  00000000          00006 _TX             EQU     0       ; serial output transmit signal
+                    00007 
+  00000010          00008 _Init_A         EQU     B'00010000'     ; everything's set to Out except RX
+                    00009 
+                    00010 ;Port_B
+                    00011 
+  00000001          00012 _Speaker        EQU     1       ; out (Speaker)
+  00000002          00013 _ButtonState    EQU     2       ; button
+  00000003          00014 _MX_State       EQU     3       ; multiplexer output
+  00000007          00015 _EnableRelays   EQU     7       ; enable signal for relays (active 0)
+                    00016 
+  0000000C          00017 _Init_B0        EQU     B'00001100'     ; for Out
+                    00018 
+                    00019 ;**************************************************************************************************
+                    00020 ;                       Pin Assignements
+                    00021 ;**************************************************************************************************
+                    00022 #define RX_MASK 0x10            ; RX pin is connected to RA4, ie. bit 4
+                    00023 #define RX_Pin  Port_A,4        ; RX Pin : RA4
+                    00024 #define RX      RxTemp,4
+                    00025 
+                    00026 #define _txmtProgress   SerialStatus,0
+                    00027 #define _txmtEnable     SerialStatus,1
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE  3
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00028 
+                    00029 #define _rcvProgress    SerialStatus,2
+                    00030 #define _rcvOver        SerialStatus,3
+                    00031 #define _ParityErr      SerialStatus,4
+                    00032 #define _FrameErr       SerialStatus,5
+                    00033 
+                    00034 #define _parityBit      SerialStatus,7
+                    00035 
+                    00036 
+                    00018         INCLUDE "Const.asm"
+                    00001 ;PIC 16F84
+                    00002 ;--------- Constants -------------------
+                    00003 
+                    00004 ; Error Codes
+                    00005 
+  00000001          00006 _StateError             EQU     .1
+  00000002          00007 _OutOfRangeError        EQU     .2
+  00000003          00008 _GetLineStatusError     EQU     .3
+                    00009 
+                    00010 ; Line Status values:
+  00000001          00011 _LineDisconnected       EQU     .1      ; Zero voltage
+  00000002          00012 _Talk                   EQU     .2      ; Low Voltage
+  00000003          00013 _Free                   EQU     .3      ; High Voltage
+                    00014 
+                    00019 
+  00000000          00020 _ResetVector    set     00h
+  00000004          00021 _IntVector      set     04h
+  00000001          00022 TRUE    equ     1
+  00000000          00023 FALSE   equ     0
+                    00024 
+  00000000          00025 DEBUG_MODE      set     FALSE
+0000                00026         ORG     _ResetVector
+                    00027 
+0000 2805           00028         GOTO    Start
+                    00029 
+0004                00030         ORG     _IntVector
+0004 2A1F           00031         goto    Interrupt
+                    00032 
+                    00033 
+                    00034 ;--------------------- Main program ---------------------------------
+0005                00035 Start:
+0005 2073           00036         CALL    PowerOnInit
+0006                00037 MainCycle:
+                    00038  if !(DEBUG_MODE)
+0006 21D5           00039         CALL    Delay250mks
+                    00040  endif
+                    00041 
+0007 3000           00042         MOVLW   0
+0008 00A9           00043         MOVWF   Channel
+0009                00044 MainCycle1:
+0009 20BB           00045         CALL    GreenLEDon
+000A 20AA           00046         CALL    TurnRelayOn
+000B 21BF           00047         CALL    Delay200ms
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE  4
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+000C 2203           00048         CALL    Beep
+000D 0AA9           00049         INCF    Channel,f
+000E 0829           00050         MOVF    Channel,w
+000F 3C0A           00051         SUBLW   .11-1
+0010 1803           00052         BTFSC   STATUS,C
+0011 2809           00053         GOTO    MainCycle1
+                    00054 
+0012 3000           00055         MOVLW   0
+0013 00A9           00056         MOVWF   Channel
+0014                00057 MainCycle2:
+0014 20B9           00058         CALL    GreenLEDoff
+0015 20B7           00059         CALL    TurnRelayOff
+0016 21BF           00060         CALL    Delay200ms
+0017 2203           00061         CALL    Beep
+0018 0AA9           00062         INCF    Channel,f
+0019 0829           00063         MOVF    Channel,w
+001A 3C0A           00064         SUBLW   .11-1
+001B 1803           00065         BTFSC   STATUS,C
+001C 2814           00066         GOTO    MainCycle2
+                    00067 
+001D 2806           00068         GOTO    MainCycle
+                    00069 
+001E 3000           00070         MOVLW   0
+001F 00A9           00071         MOVWF   Channel
+0020                00072 MainCycle3:
+0020 20E3           00073         CALL    RedLEDon
+0021 21BF           00074         CALL    Delay200ms
+0022 2203           00075         CALL    Beep
+0023 0AA9           00076         INCF    Channel,f
+0024 0829           00077         MOVF    Channel,w
+0025 3C0A           00078         SUBLW   .11-1
+0026 1803           00079         BTFSC   STATUS,C
+0027 2820           00080         GOTO    MainCycle3
+                    00081 
+0028 3000           00082         MOVLW   0
+0029 00A9           00083         MOVWF   Channel
+002A                00084 MainCycle1a:
+002A 20BB           00085         CALL    GreenLEDon
+002B 21BF           00086         CALL    Delay200ms
+002C 2203           00087         CALL    Beep
+002D 0AA9           00088         INCF    Channel,f
+002E 0829           00089         MOVF    Channel,w
+002F 3C0A           00090         SUBLW   .11-1
+0030 1803           00091         BTFSC   STATUS,C
+0031 282A           00092         GOTO    MainCycle1a
+                    00093 
+0032 3000           00094         MOVLW   0
+0033 00A9           00095         MOVWF   Channel
+0034                00096 MainCycle4:
+0034 20E1           00097         CALL    RedLEDoff
+0035 21BF           00098         CALL    Delay200ms
+0036 2203           00099         CALL    Beep
+0037 0AA9           00100         INCF    Channel,f
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE  5
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0038 0829           00101         MOVF    Channel,w
+0039 3C0A           00102         SUBLW   .11-1
+003A 1803           00103         BTFSC   STATUS,C
+003B 2834           00104         GOTO    MainCycle4
+                    00105 
+003C 3000           00106         MOVLW   0
+003D 00A9           00107         MOVWF   Channel
+003E                00108 MainCycle2a:
+003E 20B9           00109         CALL    GreenLEDoff
+003F 21BF           00110         CALL    Delay200ms
+0040 2203           00111         CALL    Beep
+0041 0AA9           00112         INCF    Channel,f
+0042 0829           00113         MOVF    Channel,w
+0043 3C0A           00114         SUBLW   .11-1
+0044 1803           00115         BTFSC   STATUS,C
+0045 283E           00116         GOTO    MainCycle2a
+                    00117 
+                    00118 ;       CALL    InitSerialPort
+                    00119 ;       CALL    GetCommand              ; get command from PC
+                    00120 ; MOVLW .1
+                    00121 ; GOTO  CriticalError
+0046 2806           00122         GOTO    MainCycle
+                    00123 
+                    00124 
+                    00125 ;               MOVLW   _Init
+                    00126 ;               CALL    SetState
+0047                00127 Begin:
+0047 2049           00128                 CALL    Branch
+                    00129 
+0048 2847           00130         GOTO    Begin
+                    00131 
+                    00132 ;-------------- Branch - go to specified state ---------------------
+0049                00133 Branch:
+0049 3005           00134                 MOVLW   _MaxNumberOfStates+1    ;number of states
+004A 022A           00135                 SUBWF   State,w                 ;W:=State-nn
+004B 1803           00136                 BTFSC   STATUS,C
+004C 2857           00137                 GOTO    BranchError             ;C=0 if (-)
+004D 082A           00138                 MOVF    State,w
+004E 00BE           00139                 MOVWF   Offset
+                    00140 
+004F 3059           00141                 MOVLW   LOW Branch_Table1       ;
+0050 07BE           00142                 ADDWF   Offset,1                ; Offset is [00..10h]
+0051 3000           00143                 MOVLW   HIGH Branch_Table1
+0052 1803           00144                 BTFSC   STATUS,C
+0053 3E01           00145                 ADDLW   1
+0054 008A           00146                 MOVWF   PCLATH
+0055 083E           00147                 MOVF    Offset,w                
+0056 0082           00148                 MOVWF   PCL                     ; load computed offset in PCL
+0057                00149 BranchError:
+0057 3001           00150                 MOVLW   _StateError
+0058 285F           00151                 GOTO    CriticalError
+0059                00152 Branch_Table1:
+                    00153 
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE  6
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+  00000000          00154 _Init                   EQU     0
+0059 286F           00155                         GOTO    InitLine                ;0
+  00000001          00156 _ConnectLine            EQU     1
+005A 2870           00157                         GOTO    ConnectLine             ;1
+  00000002          00158 _AnalyzeLine            EQU     2
+005B 2871           00159                         GOTO    AnalyzeLine             ;2
+  00000003          00160 _DisplayResults         EQU     3
+005C 2872           00161                         GOTO    DisplayResults          ;3
+  00000004          00162 _MaxNumberOfStates      EQU     4
+                    00163 ;Set the state specified in W register
+005D                00164 SetState:
+005D 00AA           00165                 MOVWF   State
+005E 0008           00166                 RETURN
+005F                00167 CriticalError:
+005F 00C5           00168                 MOVWF   ErrorCode
+0060 2073           00169                 CALL    PowerOnInit
+0061 0845           00170                 MOVF    ErrorCode,w
+0062 008E           00171                 MOVWF   RAM_RG1
+0063 018F           00172                 CLRF    RAM_RG2
+0064                00173 CriticalError1:
+0064 212A           00174                 CALL    GetButtonState
+0065 3800           00175                 IORLW   0
+0066 1903           00176                 BTFSC   STATUS,Z
+0067 2203           00177                 CALL    Beep
+                    00178 
+0068 21BF           00179                 CALL    Delay200ms
+0069 30FF           00180                 MOVLW   0ffh
+006A 0690           00181                 XORWF   RAM_RG3,f
+006B 30F0           00182                 MOVLW   0f0h
+006C 068F           00183                 XORWF   RAM_RG2,f
+006D 212E           00184                 CALL    UpdateRegisters
+006E 2864           00185                 GOTO    CriticalError1
+                    00186 
+                    00187 ;-------------Initialize Data For Selected Line-----------------
+006F                00188 InitLine:
+006F 0008           00189                 RETURN
+                    00190 
+                    00191 ;-------------Connect Selected Line-----------------
+0070                00192 ConnectLine:
+0070 0008           00193                 RETURN
+                    00194 
+                    00195 ;-------------Analyze Selected Line State-----------------
+0071                00196 AnalyzeLine:
+0071 0008           00197                 RETURN
+                    00198 
+                    00199 ;------------- Display Results on LED indicators -----------------
+0072                00200 DisplayResults:
+0072 0008           00201                 RETURN
+                    00202 
+                    00203 ;----------------- Initialization on power-on -------------------
+0073                00204 PowerOnInit:
+                    00205 ;Set Bank 0 (00h-7fh)
+0073 1303           00206                 BCF     STATUS,RP1
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE  7
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0074 1283           00207                 BCF     STATUS,RP0
+                    00208 
+                    00209 ;Set Bank 1 (80h -ffh)
+0075 1683           00210                 BSF     STATUS,RP0
+0076 3010           00211                 MOVLW   _Init_A
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0077 0085           00212                 MOVWF   TRISA           ;Set data direction for Port_A
+0078 300C           00213                 MOVLW   _Init_B0
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0079 0086           00214                 MOVWF   TRISB           ;Set data direction for Port_B
+007A 1283           00215                 BCF     STATUS,RP0
+007B 018C           00216                 CLRF    RAMportA
+007C 018D           00217                 CLRF    RAMportB
+007D 018E           00218                 CLRF    RAM_RG1
+007E 018F           00219                 CLRF    RAM_RG2
+007F 0190           00220                 CLRF    RAM_RG3
+0080 140D           00221                 BSF     RAMportB,_TX    ; init TX
+0081 2120           00222                 CALL    UpdatePortA
+0082 2125           00223                 CALL    UpdatePortB
+0083 21BC           00224                 CALL    DisableRelays
+0084 0008           00225                 RETURN
+                    00226 
+                    00227 ;----------------------------------------------------------------------
+0085                00228 GetLineStatus:
+0085 01C6           00229                 CLRF    ResultCode
+0086 080C           00230                 MOVF    RAMportA,w
+0087 39F8           00231                 ANDLW   B'11111000'
+                    00232 ;               IORLW   B'00000000'     ; select '50V+ input' on Mux
+0088 0085           00233                 MOVWF   Port_A
+0089 1986           00234                 BTFSC   Port_B,_MX_State
+008A 1446           00235                 BSF     ResultCode,0                    ;ThisIs50Vplus
+                    00236 
+                    00237 ;               MOVF    RAMportA,w
+                    00238 ;               ANDLW   B'11111000'
+008B 3801           00239                 IORLW   B'00000001'     ; select '10V+ input' on Mux
+008C 0085           00240                 MOVWF   Port_A
+008D 1986           00241                 BTFSC   Port_B,_MX_State
+008E 1446           00242                 BSF     ResultCode,0                    ;ThisIs10Vplus
+                    00243 
+008F 0846           00244                 MOVF    ResultCode,w
+0090 3C00           00245                 SUBLW   00h
+0091 1903           00246                 BTFSC   STATUS,Z
+0092 2896           00247                 GOTO    GetLineStatus1
+                    00248 ; Line is Disconnected - Low voltage ( < 5 Volts)
+0093 3001           00249                 MOVLW   _LineDisconnected
+0094 00C6           00250                 MOVWF   ResultCode
+0095 28A6           00251                 GOTO    GetLineStatusRet
+0096                00252 GetLineStatus1:
+0096 0846           00253                 MOVF    ResultCode,w
+0097 3C01           00254                 SUBLW   B'00000001'
+0098 1D03           00255                 BTFSS   STATUS,Z
+0099 289D           00256                 GOTO    GetLineStatus2
+                    00257 ; Line is busy (talk in process) - Low voltage ( >5 Volts AND < 50 Volts)
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE  8
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+009A 3002           00258                 MOVLW   _Talk
+009B 00C6           00259                 MOVWF   ResultCode
+009C 28A6           00260                 GOTO    GetLineStatusRet
+009D                00261 GetLineStatus2:
+009D 0846           00262                 MOVF    ResultCode,w
+009E 3C03           00263                 SUBLW   B'00000011'
+009F 1D03           00264                 BTFSS   STATUS,Z
+00A0 28A4           00265                 GOTO    GetLineStatus3
+                    00266 ; Line is free ( > 50 Volts)
+00A1 3003           00267                 MOVLW   _Free
+00A2 00C6           00268                 MOVWF   ResultCode
+00A3 28A6           00269                 GOTO    GetLineStatusRet
+00A4                00270 GetLineStatus3:
+00A4 3003           00271                 MOVLW   _GetLineStatusError
+00A5 285F           00272                 GOTO    CriticalError
+                    00273 
+00A6                00274 GetLineStatusRet:
+00A6 080C           00275                 MOVF    RAMportA,w      ; restore Port_A state
+00A7 0085           00276                 MOVWF   Port_A          
+00A8 0846           00277                 MOVF    ResultCode,w
+00A9 0008           00278                 RETURN
+                    00279 
+                    00280 ;----------------------------------------------------------------------
+00AA                00281 TurnRelayOn:
+00AA 0829           00282                 MOVF    Channel,w
+00AB 3C0A           00283                 SUBLW   .11-1
+00AC 1C03           00284                 BTFSS   STATUS,C
+00AD 28B5           00285                 GOTO    ChannelIsOutOfRangeError        ; channel is out of range
+00AE 30F0           00286                 MOVLW   0F0h
+00AF 0591           00287                 ANDWF   RAM_T,f
+00B0 0829           00288                 MOVF    Channel,w
+                    00289 ;               ANDLW   0fh
+00B1 0491           00290                 IORWF   RAM_T,f
+00B2 212E           00291                 CALL    UpdateRegisters
+00B3 21B9           00292                 CALL    EnableRelays
+00B4 0008           00293                 RETURN
+00B5                00294 ChannelIsOutOfRangeError:
+00B5 3002           00295                 MOVLW   _OutOfRangeError
+00B6 285F           00296                 GOTO    CriticalError
+                    00297 
+                    00298 ;----------------------------------------------------------------------
+00B7                00299 TurnRelayOff:
+00B7 21BC           00300                 CALL    DisableRelays
+00B8 0008           00301                 RETURN
+                    00302 
+                    00303 ;----------------------------------------------------------------------
+                    00304 ;GreenLEDtoggle:
+                    00305 ;               BTFSS   RAMportB,_GreenLEDon
+                    00306 ;               GOTO    GreenLEDset
+                    00307 ;               CALL    GreenLEDoff
+                    00308 ;               GOTO    GLT1
+                    00309 ;GreenLEDset:
+                    00310 ;               CALL    GreenLEDon
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE  9
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00311 ;GLT1:
+                    00312 ;               RETURN
+                    00313 
+                    00314 ;------------------- set Green LED to OFF (for specified channel) ---------------
+00B9                00315 GreenLEDoff:
+00B9 10B9           00316                 BCF     Flag,_GreenLEDon
+00BA 28BC           00317                 GOTO    UpdateGreenLED
+                    00318 
+                    00319 ;------------------- set Green LED to ON (for specified channel) ---------------
+00BB                00320 GreenLEDon:
+00BB 14B9           00321                 BSF     Flag,_GreenLEDon
+00BC                00322 UpdateGreenLED:
+00BC 0829           00323                 MOVF    Channel,w
+00BD 39F8           00324                 ANDLW   B'11111000'
+00BE 1903           00325                 BTFSC   STATUS,Z
+00BF 28C4           00326                 GOTO    ThisIsRG1
+00C0 3C08           00327                 SUBLW   B'00001000'
+00C1 1903           00328                 BTFSC   STATUS,Z
+00C2 28D0           00329                 GOTO    ThisIsRG2
+                    00330 
+00C3 28B5           00331                 GOTO    ChannelIsOutOfRangeError
+00C4                00332 ThisIsRG1:
+00C4 0829           00333                 MOVF    Channel,w
+00C5 3907           00334                 ANDLW   B'00000111'
+00C6 00BE           00335                 MOVWF   Offset
+00C7 210A           00336                 CALL    GetBitMask
+00C8 1CB9           00337                 BTFSS   Flag,_GreenLEDon
+00C9 28CD           00338                 GOTO    Label1
+00CA 3AFF           00339                 XORLW   0ffh
+00CB 048E           00340                 IORWF   RAM_RG1,f
+00CC 28CE           00341                 GOTO    Label2
+00CD                00342 Label1:
+00CD 058E           00343                 ANDWF   RAM_RG1,f
+                    00344 ;               GOTO    Label2
+00CE                00345 Label2:
+00CE 212E           00346                 CALL    UpdateRegisters
+00CF 28E0           00347                 GOTO    GreenLEDonRet
+00D0                00348 ThisIsRG2:
+00D0 0829           00349                 MOVF    Channel,w
+00D1 3907           00350                 ANDLW   B'00000111'
+00D2 00BE           00351                 MOVWF   Offset
+00D3 3C04           00352                 SUBLW   .4
+00D4 1C03           00353                 BTFSS   STATUS,C
+00D5 28B5           00354                 GOTO    ChannelIsOutOfRangeError
+00D6 083E           00355                 MOVF    Offset,w
+00D7 210A           00356                 CALL    GetBitMask
+00D8 1CB9           00357                 BTFSS   Flag,_GreenLEDon
+00D9 28DD           00358                 GOTO    Label1a
+00DA 3AFF           00359                 XORLW   0ffh
+00DB 048F           00360                 IORWF   RAM_RG2,f
+00DC 28DE           00361                 GOTO    Label2a
+00DD                00362 Label1a:
+00DD 058F           00363                 ANDWF   RAM_RG2,f
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE 10
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00364 ;               GOTO    Label2a
+00DE                00365 Label2a:
+00DE 212E           00366                 CALL    UpdateRegisters
+00DF 28E0           00367                 GOTO    GreenLEDonRet
+00E0                00368 GreenLEDonRet:
+00E0 0008           00369                 RETURN
+                    00370 
+                    00371 ;------------------- set Red LED to OFF (for specified channel) ---------------
+00E1                00372 RedLEDoff:
+00E1 1139           00373                 BCF     Flag,_RedLEDon
+00E2 28E4           00374                 GOTO    UpdateRedLED
+                    00375 
+                    00376 ;------------------- set Red LED to ON (for specified channel) ---------------
+00E3                00377 RedLEDon:
+00E3 1539           00378                 BSF     Flag,_RedLEDon
+00E4                00379 UpdateRedLED:
+00E4 0829           00380                 MOVF    Channel,w
+00E5 39F8           00381                 ANDLW   B'11111000'
+00E6 1903           00382                 BTFSC   STATUS,Z
+00E7 28EC           00383                 GOTO    ThisIsRG3
+00E8 3C08           00384                 SUBLW   B'00001000'
+00E9 1903           00385                 BTFSC   STATUS,Z
+00EA 28F8           00386                 GOTO    ThisIsRG2a
+                    00387 
+00EB 28B5           00388                 GOTO    ChannelIsOutOfRangeError
+00EC                00389 ThisIsRG3:
+00EC 0829           00390                 MOVF    Channel,w
+00ED 3907           00391                 ANDLW   B'00000111'
+00EE 00BE           00392                 MOVWF   Offset
+00EF 210A           00393                 CALL    GetBitMask
+00F0 1D39           00394                 BTFSS   Flag,_RedLEDon
+00F1 28F5           00395                 GOTO    Label1r
+00F2 3AFF           00396                 XORLW   0ffh
+00F3 0490           00397                 IORWF   RAM_RG3,f
+00F4 28F6           00398                 GOTO    Label2r
+00F5                00399 Label1r:
+00F5 0590           00400                 ANDWF   RAM_RG3,f
+                    00401 ;               GOTO    Label2r
+00F6                00402 Label2r:
+00F6 212E           00403                 CALL    UpdateRegisters
+00F7 2909           00404                 GOTO    RedLEDonRet
+00F8                00405 ThisIsRG2a:
+00F8 0829           00406                 MOVF    Channel,w
+00F9 3907           00407                 ANDLW   B'00000111'
+00FA 3E04           00408                 ADDLW   .4
+00FB 00BE           00409                 MOVWF   Offset
+00FC 3C07           00410                 SUBLW   .11-.4
+00FD 1C03           00411                 BTFSS   STATUS,C
+00FE 28B5           00412                 GOTO    ChannelIsOutOfRangeError
+00FF 083E           00413                 MOVF    Offset,w
+0100 210A           00414                 CALL    GetBitMask
+0101 1D39           00415                 BTFSS   Flag,_RedLEDon
+0102 2906           00416                 GOTO    Label1ar
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE 11
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0103 3AFF           00417                 XORLW   0ffh
+0104 048F           00418                 IORWF   RAM_RG2,f
+0105 2907           00419                 GOTO    Label2ar
+0106                00420 Label1ar:
+0106 058F           00421                 ANDWF   RAM_RG2,f
+                    00422 ;               GOTO    Label2ar
+0107                00423 Label2ar:
+0107 212E           00424                 CALL    UpdateRegisters
+0108 2909           00425                 GOTO    RedLEDonRet
+0109                00426 RedLEDonRet:
+0109 0008           00427                 RETURN
+                    00428 
+                    00429 ;-----------------------------------------------------------------------------
+010A                00430 GetBitMask:     ;Get single bit mask according to bit number
+010A 00BE           00431                 MOVWF   Offset
+                    00432 
+010B 3008           00433                 MOVLW   07h+1
+010C 023E           00434                 SUBWF   Offset,w                        ;W:=State-nn
+010D 1803           00435                 BTFSC   STATUS,C
+010E 291F           00436                 GOTO    BitError                ;C=0 if (-)
+                    00437 
+010F 3017           00438                 MOVLW   LOW Bit_Table1          ;
+0110 07BE           00439                 ADDWF   Offset,f                ; Offset is [00..07h]
+0111 3001           00440                 MOVLW   HIGH Bit_Table1
+0112 1803           00441                 BTFSC   STATUS,C
+0113 3E01           00442                 ADDLW   1
+0114 008A           00443                 MOVWF   PCLATH
+0115 083E           00444                 MOVF    Offset,W
+0116 0082           00445                 MOVWF   PCL             ; load computed offset in PCL
+0117                00446 Bit_Table1:
+                    00447 
+0117 34FE           00448                 RETLW   B'11111110'             ;0
+0118 34FD           00449                 RETLW   B'11111101'             ;1
+0119 34FB           00450                 RETLW   B'11111011'             ;2
+011A 34F7           00451                 RETLW   B'11110111'             ;3
+011B 34EF           00452                 RETLW   B'11101111'             ;4
+011C 34DF           00453                 RETLW   B'11011111'             ;5
+011D 34BF           00454                 RETLW   B'10111111'             ;6
+011E 347F           00455                 RETLW   B'01111111'             ;7
+011F 34FF           00456 BitError:       RETLW   B'11111111'             ;Error
+                    00457 
+                    00458 ;-------------- Update port A using memory mirror copy ------------
+0120                00459 UpdatePortA:
+0120 00AD           00460                 MOVWF   RAMportTemp
+0121 080C           00461                 MOVF    RAMportA,w
+0122 0085           00462                 MOVWF   Port_A
+0123 082D           00463                 MOVF    RAMportTemp,w
+0124 0008           00464                 RETURN
+                    00465 
+                    00466 ;-------------- Update port B using memory mirror copy ------------
+0125                00467 UpdatePortB:
+0125 00AD           00468                 MOVWF   RAMportTemp
+0126 080D           00469                 MOVF    RAMportB,w
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE 12
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0127 0086           00470                 MOVWF   Port_B
+0128 082D           00471                 MOVF    RAMportTemp,w
+0129 0008           00472                 RETURN
+                    00473 
+                    00474 ;--------------- Get Button State -----------------
+012A                00475 GetButtonState:
+                    00476  if (DEBUG_MODE)
+                    00477         RETURN
+                    00478  endif
+012A 1D06           00479                 BTFSS   Port_B,_ButtonState
+012B 292D           00480                 GOTO    IfPressed
+                    00481 ;Not pressed
+012C 3400           00482                 RETLW   0
+012D                00483 IfPressed:
+012D 3401           00484                 RETLW   1
+                    00485 
+                    00486 ;-------------- Update All registers and trigger latch ------------
+012E                00487 UpdateRegisters:
+                    00488 ;----------Update RG1----------
+                    00489 ; D7..D4 for RG1
+012E 30F0           00490                 MOVLW   0F0h
+012F 058C           00491                 ANDWF   RAMportA,f
+                    00492 
+0130 0E0E           00493                 SWAPF   RAM_RG1,w
+0131 390F           00494                 ANDLW   0fh
+0132 048C           00495                 IORWF   RAMportA,f
+0133 080C           00496                 MOVF    RAMportA,w
+0134 0085           00497                 MOVWF   Port_A
+                    00498 
+0135 30F0           00499                 MOVLW   0F0h
+0136 048D           00500                 IORWF   RAMportB,f
+0137 080D           00501                 MOVF    RAMportB,w
+0138 0086           00502                 MOVWF   Port_B
+0139 300F           00503                 MOVLW   0fh
+013A 058D           00504                 ANDWF   RAMportB,f
+013B 178D           00505                 BSF     RAMportB,_EnableRelays  ; deactivate 'Enable Relays' output
+                    00506 ;               MOVLW   B'000000000'    ; select T sync
+                    00507 ;               IORWF   RAMportB,f
+013C 080D           00508                 MOVF    RAMportB,w
+013D 0086           00509                 MOVWF   Port_B
+013E 30F0           00510                 MOVLW   0F0h
+013F 048D           00511                 IORWF   RAMportB,f
+0140 080D           00512                 MOVF    RAMportB,w
+0141 0086           00513                 MOVWF   Port_B
+                    00514                 
+                    00515 ; D3..D0 for RG1
+0142 30F0           00516                 MOVLW   0F0h
+0143 058C           00517                 ANDWF   RAMportA,f
+                    00518 
+0144 080E           00519                 MOVF    RAM_RG1,w
+0145 390F           00520                 ANDLW   0fh
+0146 048C           00521                 IORWF   RAMportA,f
+0147 080C           00522                 MOVF    RAMportA,w
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE 13
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0148 0085           00523                 MOVWF   Port_A
+                    00524 
+0149 30F0           00525                 MOVLW   0F0h
+014A 048D           00526                 IORWF   RAMportB,f
+014B 0086           00527                 MOVWF   Port_B
+014C 300F           00528                 MOVLW   0fh
+014D 058D           00529                 ANDWF   RAMportB,f
+014E 178D           00530                 BSF     RAMportB,_EnableRelays  ; deactivate 'Enable Relays' output
+014F 3010           00531                 MOVLW   B'00010000'     ; select RG1 sync
+0150 048D           00532                 IORWF   RAMportB,f
+0151 080D           00533                 MOVF    RAMportB,w
+0152 0086           00534                 MOVWF   Port_B
+0153 30F0           00535                 MOVLW   0F0h
+0154 048D           00536                 IORWF   RAMportB,f
+0155 080D           00537                 MOVF    RAMportB,w
+0156 0086           00538                 MOVWF   Port_B
+                    00539 
+                    00540 ;----------Update RG2----------
+                    00541 ; D7..D4 for RG2
+0157 30F0           00542                 MOVLW   0F0h
+0158 058C           00543                 ANDWF   RAMportA,f
+                    00544 
+0159 0E0F           00545                 SWAPF   RAM_RG2,w
+015A 390F           00546                 ANDLW   0fh
+015B 048C           00547                 IORWF   RAMportA,f
+015C 080C           00548                 MOVF    RAMportA,w
+015D 0085           00549                 MOVWF   Port_A
+                    00550 
+015E 30F0           00551                 MOVLW   0F0h
+015F 048D           00552                 IORWF   RAMportB,f
+0160 0086           00553                 MOVWF   Port_B
+0161 300F           00554                 MOVLW   0fh
+0162 058D           00555                 ANDWF   RAMportB,f
+0163 178D           00556                 BSF     RAMportB,_EnableRelays  ; deactivate 'Enable Relays' output
+                    00557 ;               MOVLW   B'000000000'    ; select T sync
+                    00558 ;               IORWF   RAMportB,f
+0164 080D           00559                 MOVF    RAMportB,w
+0165 0086           00560                 MOVWF   Port_B
+0166 30F0           00561                 MOVLW   0F0h
+0167 048D           00562                 IORWF   RAMportB,f
+0168 080D           00563                 MOVF    RAMportB,w
+0169 0086           00564                 MOVWF   Port_B
+                    00565                 
+                    00566 ; D3..D0 for RG2
+016A 30F0           00567                 MOVLW   0F0h
+016B 058C           00568                 ANDWF   RAMportA,f
+                    00569 
+016C 080F           00570                 MOVF    RAM_RG2,w
+016D 390F           00571                 ANDLW   0fh
+016E 048C           00572                 IORWF   RAMportA,f
+016F 080C           00573                 MOVF    RAMportA,w
+0170 0085           00574                 MOVWF   Port_A
+                    00575 
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE 14
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0171 30F0           00576                 MOVLW   0F0h
+0172 048D           00577                 IORWF   RAMportB,f
+0173 0086           00578                 MOVWF   Port_B
+0174 300F           00579                 MOVLW   0fh
+0175 058D           00580                 ANDWF   RAMportB,f
+0176 178D           00581                 BSF     RAMportB,_EnableRelays  ; deactivate 'Enable Relays' output
+0177 3020           00582                 MOVLW   b'00100000'     ; select RG2 sync
+0178 048D           00583                 IORWF   RAMportB,f
+0179 080D           00584                 MOVF    RAMportB,w
+017A 0086           00585                 MOVWF   Port_B
+017B 30F0           00586                 MOVLW   0F0h
+017C 048D           00587                 IORWF   RAMportB,f
+017D 080D           00588                 MOVF    RAMportB,w
+017E 0086           00589                 MOVWF   Port_B
+                    00590 
+                    00591 ;----------Update RG3----------
+                    00592 ; D7..D4 for RG3
+017F 30F0           00593                 MOVLW   0F0h
+0180 058C           00594                 ANDWF   RAMportA,f
+                    00595 
+0181 0E10           00596                 SWAPF   RAM_RG3,w
+0182 390F           00597                 ANDLW   0fh
+0183 048C           00598                 IORWF   RAMportA,f
+0184 080C           00599                 MOVF    RAMportA,w
+0185 0085           00600                 MOVWF   Port_A
+                    00601 
+0186 30F0           00602                 MOVLW   0F0h
+0187 048D           00603                 IORWF   RAMportB,f
+0188 0086           00604                 MOVWF   Port_B
+0189 300F           00605                 MOVLW   0fh
+018A 058D           00606                 ANDWF   RAMportB,f
+018B 178D           00607                 BSF     RAMportB,_EnableRelays  ; deactivate 'Enable Relays' output
+                    00608 ;               MOVLW   B'000000000'    ; select T sync
+                    00609 ;               IORWF   RAMportB,f
+018C 080D           00610                 MOVF    RAMportB,w
+018D 0086           00611                 MOVWF   Port_B
+018E 30F0           00612                 MOVLW   0F0h
+018F 048D           00613                 IORWF   RAMportB,f
+0190 080D           00614                 MOVF    RAMportB,w
+0191 0086           00615                 MOVWF   Port_B
+                    00616                 
+                    00617 ; D3..D0 for RG3
+0192 30F0           00618                 MOVLW   0F0h
+0193 058C           00619                 ANDWF   RAMportA,f
+                    00620 
+0194 0810           00621                 MOVF    RAM_RG3,w
+0195 390F           00622                 ANDLW   0fh
+0196 048C           00623                 IORWF   RAMportA,f
+0197 080C           00624                 MOVF    RAMportA,w
+0198 0085           00625                 MOVWF   Port_A
+                    00626 
+0199 30F0           00627                 MOVLW   0F0h
+019A 048D           00628                 IORWF   RAMportB,f
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE 15
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+019B 0086           00629                 MOVWF   Port_B
+019C 300F           00630                 MOVLW   0fh
+019D 058D           00631                 ANDWF   RAMportB,f
+019E 178D           00632                 BSF     RAMportB,_EnableRelays  ; deactivate 'Enable Relays' output
+019F 3030           00633                 MOVLW   b'00110000'     ; select RG3 sync
+01A0 048D           00634                 IORWF   RAMportB,f
+01A1 080D           00635                 MOVF    RAMportB,w
+01A2 0086           00636                 MOVWF   Port_B
+01A3 30F0           00637                 MOVLW   0F0h
+01A4 048D           00638                 IORWF   RAMportB,f
+01A5 080D           00639                 MOVF    RAMportB,w
+01A6 0086           00640                 MOVWF   Port_B
+                    00641 ; update T (trigger latch)
+01A7 0811           00642                 MOVF    RAM_T,w
+                    00643 
+01A8 390F           00644                 ANDLW   0fh
+01A9 048C           00645                 IORWF   RAMportA,f
+01AA 080C           00646                 MOVF    RAMportA,w
+01AB 0085           00647                 MOVWF   Port_A
+                    00648 
+01AC 30F0           00649                 MOVLW   0F0h
+01AD 048D           00650                 IORWF   RAMportB,f
+01AE 0086           00651                 MOVWF   Port_B
+01AF 300F           00652                 MOVLW   0fh
+01B0 058D           00653                 ANDWF   RAMportB,f
+01B1 178D           00654                 BSF     RAMportB,_EnableRelays  ; deactivate 'Enable Relays' output
+                    00655 ;               MOVLW   B'000000000'    ; select T sync
+                    00656 ;               IORWF   RAMportB,f
+01B2 080D           00657                 MOVF    RAMportB,w
+01B3 0086           00658                 MOVWF   Port_B
+01B4 30F0           00659                 MOVLW   0F0h
+01B5 048D           00660                 IORWF   RAMportB,f
+01B6 080D           00661                 MOVF    RAMportB,w
+01B7 0086           00662                 MOVWF   Port_B
+                    00663 
+01B8 0008           00664                 RETURN
+                    00665 
+                    00666 ;------------ Enable Deciphers for relays -------------
+01B9                00667 EnableRelays:
+01B9 138D           00668                 BCF     RAMportB,_EnableRelays
+01BA 2125           00669                 CALL    UpdatePortB
+01BB 0008           00670                 RETURN
+                    00671 
+                    00672 ;------------ Disable Deciphers for relays -------------
+01BC                00673 DisableRelays:
+01BC 178D           00674                 BSF     RAMportB,_EnableRelays
+01BD 2125           00675                 CALL    UpdatePortB
+01BE 0008           00676                 RETURN
+                    00677 
+                    00678 ;-----------------------------------------------------------------------------
+01BF                00679 Delay200ms:
+01BF 30C8           00680         MOVLW   .200
+01C0 00BE           00681         MOVWF   Offset
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE 16
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01C1                00682 Dl200ms:
+01C1 21C5           00683         CALL    Delay1ms
+01C2 0BBE           00684         DECFSZ  Offset,f
+01C3 29C1           00685         GOTO    Dl200ms
+01C4 0008           00686         RETURN
+                    00687 
+                    00688 ;-----------------------------------------------------------------------------
+01C5                00689 Delay1ms:
+01C5 21D5           00690         CALL    Delay250mks
+01C6 21D5           00691         CALL    Delay250mks
+01C7 21D5           00692         CALL    Delay250mks
+01C8 21D5           00693         CALL    Delay250mks
+01C9 0008           00694         RETURN
+                    00695 
+                    00696 ;-----------------------------------------------------------------------------
+01CA                00697 Delay100mks:
+01CA 21EF           00698         CALL    Delay10mks
+01CB 21EF           00699         CALL    Delay10mks
+01CC 21EF           00700         CALL    Delay10mks
+01CD 21EF           00701         CALL    Delay10mks
+01CE 21EF           00702         CALL    Delay10mks
+                    00703 
+01CF 21EF           00704         CALL    Delay10mks
+01D0 21EF           00705         CALL    Delay10mks
+01D1 21EF           00706         CALL    Delay10mks
+01D2 21EF           00707         CALL    Delay10mks
+01D3 21EF           00708         CALL    Delay10mks
+01D4 0008           00709         RETURN
+                    00710 
+                    00711 ;-----------------------------------------------------------------------------
+01D5                00712 Delay250mks:
+01D5 21EF           00713         CALL    Delay10mks
+01D6 21EF           00714         CALL    Delay10mks
+01D7 21EF           00715         CALL    Delay10mks
+01D8 21EF           00716         CALL    Delay10mks
+01D9 21EF           00717         CALL    Delay10mks
+                    00718 
+01DA 21EF           00719         CALL    Delay10mks
+01DB 21EF           00720         CALL    Delay10mks
+01DC 21EF           00721         CALL    Delay10mks
+01DD 21EF           00722         CALL    Delay10mks
+01DE 21EF           00723         CALL    Delay10mks
+                    00724 
+01DF 21EF           00725         CALL    Delay10mks
+01E0 21EF           00726         CALL    Delay10mks
+01E1 21EF           00727         CALL    Delay10mks
+01E2 21EF           00728         CALL    Delay10mks
+01E3 21EF           00729         CALL    Delay10mks
+                    00730 
+01E4 21EF           00731         CALL    Delay10mks
+01E5 21EF           00732         CALL    Delay10mks
+01E6 21EF           00733         CALL    Delay10mks
+01E7 21EF           00734         CALL    Delay10mks
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE 17
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+01E8 21EF           00735         CALL    Delay10mks
+                    00736 
+01E9 21EF           00737         CALL    Delay10mks
+01EA 21EF           00738         CALL    Delay10mks
+01EB 21EF           00739         CALL    Delay10mks
+01EC 21EF           00740         CALL    Delay10mks
+01ED 21EF           00741         CALL    Delay10mks
+01EE 0008           00742         RETURN
+                    00743 
+01EF                00744 Delay10mks:
+01EF 0000           00745         NOP
+01F0 0000           00746         NOP
+01F1 0000           00747         NOP
+01F2 0000           00748         NOP
+                    00749 
+01F3 0000           00750         NOP
+01F4 0000           00751         NOP
+01F5 0000           00752         NOP
+01F6 0000           00753         NOP
+                    00754 
+01F7 0000           00755         NOP
+01F8 0000           00756         NOP
+01F9 0000           00757         NOP
+01FA 0000           00758         NOP
+                    00759 
+01FB 0000           00760         NOP
+01FC 0000           00761         NOP
+01FD 0000           00762         NOP
+01FE 0000           00763         NOP
+                    00764 
+01FF 0000           00765         NOP
+0200 0000           00766         NOP
+0201 0000           00767         NOP
+0202 0008           00768         RETURN
+                    00769 
+                    00770 ;===============================================================================
+                    00771 ;------------ Beep procedure ---------------
+                    00772 ; Input paremeters: Freq, Length(2 bytes)
+0203                00773 Beep:
+                    00774  if (DEBUG_MODE)
+                    00775         RETURN
+                    00776  endif
+0203 00BF           00777                 MOVWF   BeepTemp1
+0204 30C8           00778                 MOVLW   .200
+0205 00C4           00779                 MOVWF   Freq
+0206 3046           00780                 MOVLW   .70
+0207 00C2           00781                 MOVWF   BeepLengthH
+0208 30FF           00782                 MOVLW   .255
+0209 00C3           00783                 MOVWF   BeepLengthL
+                    00784 
+020A 080D           00785                 MOVF    RAMportB,w
+020B 00C0           00786                 MOVWF   BeepTemp2
+                    00787 
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE 18
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+020C                00788 BeepCycleInt0:
+020C 0844           00789                 MOVF    Freq,w
+020D 00C1           00790                 MOVWF   TempFreq
+020E                00791 BeepCycleInt:
+020E 0BC3           00792                 DECFSZ  BeepLengthL,f
+020F 2A13           00793                 GOTO    BC1
+0210 0BC2           00794                 DECFSZ  BeepLengthH,f
+0211 2A13           00795                 GOTO    BC1
+0212 2A1A           00796                 GOTO    BC3
+0213                00797 BC1:
+0213 0FC1           00798                 INCFSZ  TempFreq,f
+0214 2A0E           00799                 GOTO    BeepCycleInt
+0215 080D           00800                 MOVF    RAMportB,w
+0216 3A02           00801                 XORLW   B'00000010'     ; _Speaker
+0217 008D           00802                 MOVWF   RAMportB
+0218 0086           00803                 MOVWF   Port_B
+0219 2A0C           00804                 GOTO    BeepCycleInt0
+021A                00805 BC3:
+021A 0840           00806                 MOVF    BeepTemp2,w
+021B 008D           00807                 MOVWF   RAMportB
+021C 2125           00808                 CALL    UpdatePortB
+021D 083F           00809                 MOVF    BeepTemp1,w
+021E 0008           00810                 RETURN
+                    00811 
+                    00812 ;-----------------------------------------------------------------------------
+                    00813 ; Serial data format:
+                    00814 ;  01234567
+                    00815 ; 0xxxxxxxx1
+                    00816 ; 0-Start bit (log 0=+12V)
+                    00817 ; 1-Stop bit (log 1=-12V)
+                    00818 
+                    00819 ;----------------------------- Serial port routines --------------------------
+                    00820 ;- Derived from AN555 
+                    00821 ;       TITLE           "RS232 Communications : Half Duplex : PIC16C8x"
+                    00822 ;       SUBTITLE        "Software Implementation : Interrupt Driven"
+                    00823 ;  Description :
+                    00824 ;               Half Duplex RS-232 Mode Is implemented in Software.
+                    00825 ;               Both Reception & Transmission are Interrupt driven
+                    00826 ;               Only 1 peripheral (RTCC) used for both transmission & reception
+                    00827 ;               RTCC is used for both timing generation (for bit transmission & bit polling)
+                    00828 ;               and Start Bit Detection in reception mode.
+                    00829 ;               This is explained in more detail in the Interrupt Subroutine.
+                    00830 ;               Programmable Baud Rate (speed depnding on Input Clock Freq.), programmable
+                    00831 ;               #of bits, Parity enable/disable, odd/even parity is implemented.
+                    00832 ;                       Parity & Framing errors are detected on Reception
+                    00833 ;
+                    00834 ;                               RS-232 Parameters
+                    00835 ;
+                    00836 ;The RS-232 Parameters are defined as shown below:
+                    00837 ;
+                    00838 ;               _ClkIn          :       Input Clock Frequency of the processor
+                    00839 ;                                       (NOTE : RC Clock Mode Is Not Suggested due to wide variations)
+                    00840 ;               _BaudRate       :       Desired Baud Rate. Any valid value can be used.
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE 19
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00841 ;                                       The highest Baud Rate achievable depends on Input Clock Freq.
+                    00842 ;                                       300 to 4800 Baud was tested using 4 Mhz Input Clock
+                    00843 ;                                       300 to 19200 Baud was tested using 10 Mhz Input Clock
+                    00844 ;                                       Higher rates can be obtained using higher Input Clock Frequencies.
+                    00845 ;                                       Once the _BaudRate & _ClkIn are specified the program
+                    00846 ;                                       automatically selectes all the appropiate timings
+                    00847 ;               _DataBits       :       Can specify 1 to 8 Bits.
+                    00848 ;               _StopBits       :       Limited to 1 Stop Bit. Must set it to 1.
+                    00849 ;               _PARITY_ENABLE  :       Parity Enable Flag. Set it to TRUE or FALSE. If PARITY
+                    00850 ;                                       is used, then set it to TRUE, else FALSE. See "_ODD_PARITY" flag
+                    00851 ;                                       description below
+                    00852 ;               _ODD_PARITY     :       Set it to TRUE or FALSE. If TRUE, then ODD PARITY is used, else
+                    00853 ;                                       EVEN Parity Scheme is used.
+                    00854 ;                                       This Flag is ignored if _PARITY_ENABLE is set to FALSE.
+                    00855 ;                
+                    00856 ;
+                    00857 ;  Usage :
+                    00858 ;               An example is given in the main program on how to Receive & Transmit Data
+                    00859 ;               In the example, the processor waits until a command is received. The command is interprete
+                          d
+                    00860 ;               as the A/D Channel Number of PIC16C71. Upon reception of a command, the desired A/D channe
+                          l
+                    00861 ;               is selected and after A/D conversion, the 8 Bit A/D data is transmitted back to the Host.
+                    00862 ;
+                    00863 ;                       The RS-232 Control/Status Reg's bits are explained below :
+                    00864 ;
+                    00865 ;       "SerialStatus"          : RS-232 Status/Control Register
+                    00866 ;
+                    00867 ;       Bit 0   :       _txmtProgress   (1 if transmission in progress, 0 if transmission is complete)
+                    00868 ;                                       After a byte is transmitted by calling "PutChar" function, the
+                    00869 ;                                       user's code can poll this bit to check if transmission is complete
+                          .
+                    00870 ;                                       This bit is reset after the STOP bit has been transmitted
+                    00871 ;       Bit 1   :       _txmtEnable     Set this bit to 1 on initialization to enable transmission.
+                    00872 ;                                       This bit can be used to Abort a transmission while the transmitter
+                    00873 ;                                       is in progress (i.e when _txmtProgress = 1)
+                    00874 ;       Bit 2   :       _rcvProgress    Indicates that the receiver is in middle of reception.It is reset 
+                          when
+                    00875 ;                                       a byte is received.
+                    00876 ;       Bit 3   :       _rcvOver        This bit indicates the completion of Reception of a Byte. The user
+                          's
+                    00877 ;                                       code can poll this bit after calling "GetChar" function. Once "Get
+                          Char"
+                    00878 ;                                       function is called, this bit is 1 and is set to 0 after reception 
+                          of
+                    00879 ;                                       a complete byte (parity bit if enabled & stop bit)
+                    00880 ;       Bit 4   :       _ParityErr      A 1 indicates Parity Error on Reception (for both even & odd parit
+                          y) 
+                    00881 ;       Bit 5   :       _FrameErr       A 1 indicates Framing Error On Reception
+                    00882 ;
+                    00883 ;       Bit 6   :       _unused_        Unimplemented Bit
+                    00884 ;
+                    00885 ;       Bit 7   :       _parityBit      The 9 th bit of transmission or reception (status of PARITY bit
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE 20
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00886 ;                                       if parity is enabled)
+                    00887 ;
+                    00888 ;       To Transmit A Byte Of Data :
+                    00889 ;                       1) Make sure _txmtProgress & _rcvOver bits are cleared
+                    00890 ;                       2) Load TxReg with data to be transmitted
+                    00891 ;                       3) CALL  PutChar function                   
+                    00892 ;
+                    00893 ;       To Receive A Byte Of Data :
+                    00894 ;                       1) Make sure _txmtProgress & _rcvOver bits are cleared
+                    00895 ;                       2) CALL GetChar function
+                    00896 ;                       3) The received Byte is in TxReg after _rcvOver bit is cleared
+                    00897 ;
+                    00898 ;
+                    00899 ;
+                    00900 ;       Program:          RS232.ASM 
+                    00901 ;       Revision Date:   
+                    00902 ;                         May 17,1994 Scott Fink    (Rev 2)
+                    00903 ;                                       Corrected 7 bit and parity operation, corrected stop bit generatio
+                          n, corrected
+                    00904 ;                                       receive prescaler settings.  Protected against inadvertant WDT res
+                          et.
+                    00905 ;                         1-16-97      Compatibility with MPASMWIN 1.40
+                    00906 
+                    00907 ;                       July-26-1998    Deleted RTS/CTS functionality
+                    00908 
+                    00909 ;*********************************************************************************************************
+                    00910 ;                               Setup RS-232 Parameters
+                    00911 ;*********************************************************************************************************
+                    00912 
+  007A1200          00913 _ClkIn          equ     .8000000         ; Input Clock Frequency is 4 Mhz
+  00000960          00914 _BaudRate       set     .2400            ; Baud Rate (bits per second) is
+                    00915 ; .2400 is maximum for .3580000Hz resonator
+                    00916 
+  00000008          00917 _DataBits       set     .8               ; 8 bit data, can be 1 to 8
+  00000001          00918 _StopBits       set     .1               ; 1 Stop Bit, 2 Stop Bits is not implemented
+                    00919 
+                    00920 #define _PARITY_ENABLE  FALSE           ; NO Parity
+                    00921 #define _ODD_PARITY     FALSE           ; EVEN Parity, if Parity enabled
+                    00922 
+                    00923 ;*****************************************************************************************
+                    00924 ;                               RS-232 Header File
+                    00925 ;   PIC16C6X/7X/8X
+                    00926 ;*****************************************************************************************
+                    00927 
+  001E8480          00928 _ClkOut         equ     (_ClkIn >> 2)           ; Instruction Cycle Freq = CLKIN/4 
+                    00929 ;
+                    00930 
+  00000341          00931 _CyclesPerBit   set     (_ClkOut/_BaudRate)
+  00000003          00932 _tempCompute    set     (_CyclesPerBit >> 8)
+                    00933 ;
+                    00934 ;*****************************************************************************************
+                    00935 ;               Auto Generation Of Prescaler & Rtcc Values
+                    00936 ;   Computed during Assembly Time
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE 21
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00937 ;*****************************************************************************************
+                    00938 
+                    00939 ;  At first set Default values for RtccPrescale & RtccPreLoad
+                    00940 ;
+  00000000          00941 RtccPrescale    set     0
+  00000341          00942 RtccPreLoad     set     _CyclesPerBit
+  00000000          00943 UsePrescale     set     FALSE
+                    00944 
+                    00945  if (_tempCompute >= 1)
+  00000000          00946 RtccPrescale    set     0
+  000001A0          00947 RtccPreLoad     set     (_CyclesPerBit >> 1)
+                    00948 
+  00000001          00949 UsePrescale     set     TRUE
+                    00950  endif
+                    00951 
+                    00952  if (_tempCompute >= .2)
+  00000001          00953 RtccPrescale    set     1
+  000000D0          00954 RtccPreLoad     set     (_CyclesPerBit >> 2)
+                    00955  endif
+                    00956 
+                    00957  if (_tempCompute >= .4)
+                    00958 RtccPrescale    set     2
+                    00959 RtccPreLoad     set     (_CyclesPerBit >> 3)
+                    00960  endif
+                    00961 
+                    00962  if (_tempCompute >= .8)
+                    00963 RtccPrescale    set     3
+                    00964 RtccPreLoad     set     (_CyclesPerBit >> 4)
+                    00965  endif
+                    00966 
+                    00967 
+                    00968  if (_tempCompute >= .16)
+                    00969 RtccPrescale    set     4
+                    00970 RtccPreLoad     set     (_CyclesPerBit >> 5)
+                    00971  endif
+                    00972 
+                    00973 
+                    00974  if (_tempCompute >= .32)
+                    00975 RtccPrescale    set     5
+                    00976 RtccPreLoad     set     (_CyclesPerBit >> 6)
+                    00977  endif
+                    00978 
+                    00979  
+                    00980  if (_tempCompute >= .64)
+                    00981 RtccPrescale    set     6
+                    00982 RtccPreLoad     set     (_CyclesPerBit >> 7)
+                    00983  endif
+                    00984 
+                    00985 
+                    00986  if   (_tempCompute >= .128)
+                    00987 RtccPrescale    set     7
+                    00988 RtccPreLoad     set     (_CyclesPerBit >> 8)
+                    00989  endif
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE 22
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    00990 
+                    00991 ;
+                    00992      if( (RtccPrescale == 0) && (RtccPreLoad < .60))
+                    00993                 messg   "Warning : Baud Rate May Be Too High For This Input Clock"
+                    00994      endif
+                    00995 ;
+                    00996 ; Compute RTCC & Presclaer Values For 1.5 Times the Baud Rate for Start Bit Detection
+                    00997 ;
+                    00998 
+  000004E1          00999 _SBitCycles     set     (_ClkOut/_BaudRate) + ((_ClkOut/2)/_BaudRate)
+  00000004          01000 _tempCompute    set     (_SBitCycles >> 8)
+                    01001 
+  00000008          01002 _BIT1_INIT      set     08
+  00000000          01003 SBitPrescale    set     0
+  000004E1          01004 SBitRtccLoad    set     _SBitCycles
+                    01005 
+                    01006 
+                    01007  if (_tempCompute >= 1)
+  00000000          01008 SBitPrescale    set     0
+  00000270          01009 SBitRtccLoad    set     (_SBitCycles >> 1)
+  00000000          01010 _BIT1_INIT      set     0
+                    01011  endif
+                    01012 
+                    01013  if (_tempCompute >= 2)
+  00000001          01014 SBitPrescale    set     1
+  00000138          01015 SBitRtccLoad    set     (_SBitCycles >> 2)
+                    01016  endif
+                    01017 
+                    01018  if (_tempCompute >= 4)
+  00000002          01019 SBitPrescale    set     2
+  0000009C          01020 SBitRtccLoad    set     (_SBitCycles >> 3)
+                    01021  endif
+                    01022 
+                    01023  if (_tempCompute >= 8)
+                    01024 SBitPrescale    set     3
+                    01025 SBitRtccLoad    set     (_SBitCycles >> 4)
+                    01026  endif
+                    01027 
+                    01028 
+                    01029  if (_tempCompute >= .16)
+                    01030 SBitPrescale    set     4
+                    01031 SBitRtccLoad    set     (_SBitCycles >> 5)
+                    01032  endif
+                    01033 
+                    01034 
+                    01035  if (_tempCompute >= .32)
+                    01036 SBitPrescale    set     5
+                    01037 SBitRtccLoad    set     (_SBitCycles >> 6)
+                    01038  endif
+                    01039 
+                    01040 
+                    01041  if (_tempCompute >= .64)
+                    01042 SBitPrescale    set     6
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE 23
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    01043 SBitRtccLoad    set     (_SBitCycles >> 7)
+                    01044  endif
+                    01045 
+                    01046 
+                    01047  if   (_tempCompute >= .128)
+                    01048 SBitPrescale    set     7
+                    01049 SBitRtccLoad    set     (_SBitCycles >> 8)
+                    01050  endif
+                    01051 
+                    01052     
+                    01053 
+                    01054 ;
+                    01055 ;*****************************************************************************************
+                    01056 ;
+                    01057 #define _Cycle_Offset1  .24                     ;account for interrupt latency, call time
+                    01058 
+                    01059 LOAD_RTCC       MACRO   Mode, K, Prescale
+                    01060 
+                    01061     if(UsePrescale == 0 && Mode == 0)
+                    01062         movlw   -K + _Cycle_Offset1
+                    01063     else
+                    01064         movlw   -K + (_Cycle_Offset1 >> (Prescale+1))  ; Re Load RTCC init value + INT Latency Offset
+                    01065     endif
+                    01066         movwf   TMR0            ; Note that Prescaler is cleared when RTCC is written
+                    01067 
+                    01068                 ENDM
+                    01069 ;*****************************************************************************************
+                    01070 
+                    01071 ;***************************************************************************************************
+                    01072 
+  00000038          01073 _OPTION_SBIT    set     0x38            ; Increment on Ext Clock (falling edge), for START Bit Detect
+                    01074 
+                    01075   if UsePrescale
+  00000000          01076 _OPTION_INIT    set     0x00            ; Prescaler is used depending on Input Clock & Baud Rate
+                    01077   else
+                    01078 _OPTION_INIT    set     0x0F
+                    01079   endif
+                    01080 
+                    01081 ;*********************************************************************************************************
+                    01082 ;                               RS-232 Routines
+                    01083 ;;********************************************************************************************************
+                          *
+                    01084 ;                               Interrupt Service Routine
+                    01085 ;
+                    01086 ; Only RTCC Inturrupt Is used. RTCC Inturrupt is used as timing for Serial Port Receive & Transmit
+                    01087 ; Since RS-232 is implemented only as a Half Duplex System, The RTCC is shared by both Receive &
+                    01088 ; Transmit Modules.
+                    01089 ;       Transmission :
+                    01090 ;                       RTCC is setup for Internal Clock increments and interrupt is generated when
+                    01091 ;                       RTCC overflows. Prescaler is assigned, depending on The INPUT CLOCK & the
+                    01092 ;                       desired BAUD RATE.
+                    01093 ;       Reception :
+                    01094 ;                       When put in receive mode, RTCC is setup for external clock mode (FALLING EDGE)
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE 24
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    01095 ;                       and preloaded with 0xFF. When a Falling Edge is detected on RTCC Pin, RTCC 
+                    01096 ;                       rolls over and an Interrupt is generated (thus Start Bit Detect). Once the start
+                    01097 ;                       bit is detected, RTCC is changed to INTERNAL CLOCK mode and RTCC is preloaded
+                    01098 ;                       with a certain value for regular timing interrupts to Poll RTCC Pin (i.e RX pin). 
+                    01099 ;
+                    01100 ;*********************************************************************************************************
+                    01101 
+021F                01102 Interrupt:
+021F 1D0B           01103         btfss   INTCON,RTI_Flag
+0220 0009           01104         retfie                          ; other interrupt, simply return & enable GIE
+                    01105 ;
+                    01106 ; Save Status On INT : WREG & STATUS Regs
+                    01107 ;
+0221 00B7           01108         movwf   SaveWReg
+0222 0E03           01109         swapf   STATUS,W               ; affects no STATUS bits : Only way OUT to save STATUS Reg ?????
+0223 00B8           01110         movwf   SaveStatus
+                    01111 ;
+0224 1834           01112         btfsc   _txmtProgress
+0225 2A42           01113         goto    _TxmtNextBit            ; Txmt Next Bit
+0226 1934           01114         btfsc   _rcvProgress
+0227 2AAA           01115         goto    _RcvNextBit             ; Receive Next Bit
+0228 2A92           01116         goto    _SBitDetected           ; Must be start Bit     
+                    01117 ;
+0229                01118 RestoreIntStatus:
+0229 0E38           01119         swapf   SaveStatus,W
+022A 0083           01120         movwf   STATUS                 ; restore STATUS Reg
+022B 0EB7           01121         swapf   SaveWReg, F             ; save WREG
+022C 0E37           01122         swapf   SaveWReg,W              ; restore WREG
+022D 110B           01123         bcf     INTCON,RTI_Flag
+022E 0009           01124         retfie
+                    01125 ;
+                    01126 ;*********************************************************************************************************
+                    01127 ;  
+                    01128 ;  
+                    01129 ;
+                    01130 ; Configure TX Pin as output, make sure TX Pin Comes up in high state on Reset
+                    01131 ; Configure, RX_Pin (RTCC pin) as Input, which is used to poll data on reception
+                    01132 ;
+                    01133 ;  Program Memory :     9 locations
+                    01134 ;  Cycles         :     10
+                    01135 ;*********************************************************************************************************
+                    01136                                                 
+022F                01137 InitSerialPort:
+022F 01B4           01138         clrf    SerialStatus
+0230 0008           01139         return
+                    01140 ;
+                    01141 ;*********************************************************************************************************
+                    01142 
+                    01143 ;*********************************************************************************************************
+                    01144 ;                               PutChar Function
+                    01145 ;
+                    01146 ;       Function to transmit A Byte Of Data
+                    01147 ;       Before calling this routine, load the Byte to be transmitted into TxReg
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE 25
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                    01148 ;       Make sure _txmtProgress & _rcvOver bits (in Status Reg) are cleared before
+                    01149 ;       calling this routine
+                    01150 ;
+                    01151 ;  Program Memory :     6 locations (10 locations if PARITY is Used)
+                    01152 ;  Cycles         :     8 (13 if PARITY is Used)
+                    01153 ;
+                    01154 ;*********************************************************************************************************
+0231                01155 RS232_PutChar:
+0231 14B4           01156         bsf     _txmtEnable                     ; enable transmission
+0232 1434           01157         bsf     _txmtProgress
+                    01158 
+0233 3009           01159         movlw   _DataBits+1
+0234 00B5           01160         movwf   BitCount
+0235 3001           01161         movlw   1
+0236 00B6           01162         movwf   ExtraBitCount   
+                    01163 
+0237 03B5           01164         decf    BitCount,f
+                    01165 
+0238 2261           01166         call    _TxmtStartBit
+0239 168B           01167         bsf     INTCON,RTI_En                           ; Enable RTCC Overflow INT
+023A 0009           01168         retfie                                  ; return with _GIE Bit Set
+                    01169 
+023B                01170 RS232_PutChar1:
+023B 00B0           01171         MOVWF   temp12
+023C 00B1           01172         movwf   TxReg
+023D 2231           01173         call    RS232_PutChar
+023E 1834           01174         btfsc   _txmtProgress
+023F 2A3E           01175         goto    $-1                     ; Loop Until Transmission Over, User Can Perform Other Jobs
+0240 0830           01176         MOVF    temp12,w
+0241 0008           01177         RETURN
+                    01178 ;
+                    01179 ;*********************************************************************************************************
+                    01180 ;                       Internal Subroutine
+                    01181 ; entered from Interrupt Service Routine when Start Bit Is detected.
+                    01182 ;
+                    01183 ;  Program Memory :   30 locations  (38 locations if PARITY is used)
+                    01184 ;  Cycles         :   15 Worst Case
+                    01185 ;
+                    01186 ;*********************************************************************************************************
+                    01187 
+0242                01188 _TxmtNextBit:
+0242 1283           01189         bcf     STATUS,RP0
+                    01190         LOAD_RTCC  0,RtccPreLoad, RtccPrescale  ; Macro to reload RTCC
+                        M 
+                        M     if(UsePrescale == 0 && 0    == 0)
+                        M         movlw   -RtccPreLoad + _Cycle_Offset1
+                        M     else
+0243 3036               M         movlw   -RtccPreLoad + (_Cycle_Offset1 >> (RtccPrescale+1)) ; Re Load RTCC init value + INT Latenc
+                          y Offset
+                        M     endif
+0244 0081               M         movwf   TMR0            ; Note that Prescaler is cleared when RTCC is written
+                        M 
+                    01191 
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE 26
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0245 08B5           01192         movf    BitCount, F                     ;done with data xmission?
+0246 1903           01193         btfsc   STATUS,Z
+0247 2A4A           01194         goto    _ParityOrStop                   ;yes, do parity or stop bit
+                    01195 
+0248 03B5           01196         decf    BitCount, F
+0249 2A51           01197         goto    _NextTxmtBit                    ;no, send another
+                    01198 
+024A                01199 _ParityOrStop:
+024A 08B6           01200         movf    ExtraBitCount,f                 ;check if sending stop bit
+024B 1903           01201         btfsc   STATUS,Z
+024C 2A5C           01202         goto    DoneTxmt
+024D 03B6           01203         decf    ExtraBitCount,f
+                    01204 
+024E                01205 _StopBit:
+024E 140D           01206         bsf     RAMportB,_TX                            ; STOP Bit is High
+024F 2125           01207         CALL    UpdatePortB
+0250 2A29           01208         goto    RestoreIntStatus
+                    01209 ;       goto    DoneTxmt
+                    01210 
+0251                01211 _NextTxmtBit:
+0251 1403           01212         bsf     STATUS,C
+0252 0CB1           01213         rrf     TxReg, F
+0253 1C03           01214         btfss   STATUS,C
+0254 100D           01215         bcf     RAMportB,_TX
+0255 2125           01216         CALL    UpdatePortB
+0256 1803           01217         btfsc   STATUS,C
+0257 140D           01218         bsf     RAMportB,_TX
+0258 2125           01219         CALL    UpdatePortB
+                    01220 
+0259 1CB4           01221         btfss   _txmtEnable
+025A 168B           01222         bsf     INTCON,RTI_En                           ; disable further interrupts, Transmission Aborted
+                    01223 
+025B 2A29           01224         goto    RestoreIntStatus
+                    01225 
+025C                01226 DoneTxmt
+025C 140D           01227         bsf     RAMportB,_TX                            ;STOP Bit is High
+025D 2125           01228         CALL    UpdatePortB
+025E 128B           01229         bcf     INTCON,RTI_En                           ;disable further interrupts
+025F 1034           01230         bcf     _txmtProgress                   ;indicates end of xmission
+0260 2A29           01231         goto    RestoreIntStatus
+                    01232 ;
+                    01233 ;*********************************************************************************************************
+                    01234 ;                       Internal Subroutine
+                    01235 ; entered from Interrupt Service Routine when Start Bit Is detected.
+                    01236 ;
+                    01237 ;  Program Memory :     9 locations
+                    01238 ;  Cycles         :     10
+                    01239 ;
+                    01240 ;*********************************************************************************************************
+0261                01241 _TxmtStartBit:
+0261 1283           01242         bcf     STATUS,RP0
+0262 0181           01243         clrf    TMR0
+0263 0064           01244         clrwdt
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE 27
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0264 1683           01245         bsf     STATUS,RP0
+0265 3007           01246         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0266 0081           01247         movwf   OPTIONREG
+0267 1283           01248         bcf     STATUS,RP0
+0268 0181           01249         clrf    TMR0
+0269 1683           01250         bsf     STATUS,RP0
+026A 300F           01251         movlw   0Fh
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+026B 0081           01252         movwf   OPTIONREG
+026C 0064           01253         clrwdt
+026D 3001           01254         movlw   (_OPTION_INIT | RtccPrescale)
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+026E 0081           01255         movwf   OPTIONREG                               ; Set Option Reg Located In Page 1
+026F 1283           01256         bcf     STATUS,RP0                              ; make sure to select Page 0
+0270 100D           01257         bcf     RAMportB,_TX                            ; Send Start Bit
+0271 2125           01258         CALL    UpdatePortB
+0272 3030           01259         movlw   -RtccPreLoad                    ; Prepare for Timing Interrupt
+0273 0081           01260         movwf   TMR0
+0274 110B           01261         bcf     INTCON,RTI_Flag
+0275 0008           01262         return
+                    01263 
+                    01264 ;*****************************************************************************************
+                    01265 ;                       GetChar Function
+                    01266 ;  Receives a Byte Of Data
+                    01267 ;               When reception is complete, _rcvOver Bit is cleared
+                    01268 ;               The received data is in RxReg
+                    01269 ;
+                    01270 ;  Program Memory :     15 locations (17 locations if PARITY is used)
+                    01271 ;  Cycles         :     16 (18 if PARITY is USED)
+                    01272 ;
+                    01273 ;*****************************************************************************************
+0276                01274 GetChar:
+0276 1283           01275         bcf     STATUS,RP0
+0277 15B4           01276         bsf     _rcvOver                ; Enable Reception, this bit gets reset on Byte Rcv Complete
+                    01277 
+0278 3009           01278         movlw   _DataBits+1
+0279 00B5           01279         movwf   BitCount
+027A 3001           01280         movlw   1
+027B 00B6           01281         movwf   ExtraBitCount   
+                    01282 
+027C 01B2           01283         clrf    RxReg
+027D 12B4           01284         bcf     _FrameErr
+027E 1234           01285         bcf     _ParityErr           ; Init Parity & Framing Errors
+027F 0181           01286         clrf    TMR0
+0280 0064           01287         clrwdt
+0281 1683           01288         bsf     STATUS,RP0
+0282 3007           01289         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0283 0081           01290         movwf   OPTIONREG
+0284 1283           01291         bcf     STATUS,RP0
+0285 0181           01292         clrf    TMR0
+0286 1683           01293         bsf     STATUS,RP0
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE 28
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+0287 300F           01294         movlw   0Fh
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+0288 0081           01295         movwf   OPTIONREG
+0289 0064           01296         clrwdt
+028A 3038           01297         movlw   _OPTION_SBIT         ; Inc On Ext Clk Falling Edge
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+028B 0081           01298         movwf   OPTIONREG                    ; Set Option Reg Located In Page 1
+028C 1283           01299         bcf     STATUS,RP0                   ; make sure to select Page 0
+028D 30FF           01300         movlw   0xFF
+028E 0081           01301         movwf   TMR0                 ; A Start Bit will roll over RTCC & Gen INT
+028F 110B           01302         bcf     INTCON,RTI_Flag
+0290 168B           01303         bsf     INTCON,RTI_En                ; Enable RTCC Interrupt
+0291 0009           01304         retfie                       ; Enable Global Interrupt
+                    01305 
+                    01306 ;*****************************************************************************************
+                    01307 ;                       Internal Subroutine
+                    01308 ; entered from Interrupt Service Routine when Start Bit Is detected.
+                    01309 ;
+                    01310 ;  Program Memory :     14 locations
+                    01311 ;  Cycles         :     12 (worst case)
+                    01312 ;
+                    01313 ;*****************************************************************************************
+0292                01314 _SBitDetected:
+0292 1283           01315         bcf     STATUS,RP0
+0293 1A05           01316         btfsc   RX_Pin                          ; Make sure Start Bit Interrupt is not a Glitch
+0294 2AA7           01317         goto    _FalseStartBit                  ; False Start Bit       
+0295 1534           01318         bsf     _rcvProgress
+0296 0181           01319         clrf    TMR0
+0297 0064           01320         clrwdt
+0298 1683           01321         bsf     STATUS,RP0
+0299 3007           01322         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+029A 0081           01323         movwf   OPTIONREG
+029B 1283           01324         bcf     STATUS,RP0
+029C 0181           01325         clrf    TMR0
+029D 1683           01326         bsf     STATUS,RP0
+029E 300F           01327         movlw   0Fh
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+029F 0081           01328         movwf   OPTIONREG
+02A0 0064           01329         clrwdt
+02A1 3002           01330         movlw   (_BIT1_INIT | SBitPrescale)     ; Switch Back to INT Clock
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+02A2 0081           01331         movwf   OPTIONREG                               ; Set Option Reg Located In Page 1
+02A3 1283           01332         bcf     STATUS,RP0                              ; make sure to select Page 0
+                    01333         LOAD_RTCC  1,(SBitRtccLoad), SBitPrescale
+                        M 
+                        M     if(UsePrescale == 0 && 1    == 0)
+                        M         movlw   -(SBitRtccLoad) + _Cycle_Offset1
+                        M     else
+02A4 3067               M         movlw   -(SBitRtccLoad) + (_Cycle_Offset1 >> (SBitPrescale+1)) ; Re Load RTCC init value + INT Lat
+                          ency Offset
+                        M     endif
+02A5 0081               M         movwf   TMR0            ; Note that Prescaler is cleared when RTCC is written
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE 29
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+                        M 
+02A6 2A29           01334         goto    RestoreIntStatus
+                    01335 
+02A7                01336 _FalseStartBit:
+02A7 30FF           01337         movlw   0xFF
+02A8 0081           01338         movwf   TMR0                            ; reload RTCC with 0xFF for start bit detection
+02A9 2A29           01339         goto    RestoreIntStatus
+                    01340 
+                    01341 ;*****************************************************************************************
+                    01342 ;                       Internal Subroutine
+                    01343 ; entered from Interrupt Service Routine when Start Bit Is detected.
+                    01344 ;
+                    01345 ;  Program Memory :     28 locations ( 43 locations with PARITY enabled)
+                    01346 ;  Cycles         :     24 Worst Case 
+                    01347 ;
+                    01348 ;*****************************************************************************************
+02AA                01349 _RcvNextBit:
+02AA 0064           01350         clrwdt
+02AB 1683           01351         bsf     STATUS,RP0
+02AC 3007           01352         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+02AD 0081           01353         movwf   OPTIONREG
+02AE 1283           01354         bcf     STATUS,RP0
+02AF 0181           01355         clrf    TMR0
+02B0 0064           01356         clrwdt
+02B1 1683           01357         bsf     STATUS,RP0
+02B2 3007           01358         movlw   07h
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+02B3 0081           01359         movwf   OPTIONREG
+02B4 1283           01360         bcf     STATUS,RP0
+02B5 0181           01361         clrf    TMR0
+02B6 1683           01362         bsf     STATUS,RP0
+02B7 300F           01363         movlw   0Fh
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+02B8 0081           01364         movwf   OPTIONREG
+02B9 0064           01365         clrwdt
+02BA 3001           01366         movlw   (_OPTION_INIT | RtccPrescale)   ; Switch Back to INT Clock
+Message[302]: Register in operand not in bank 0.  Ensure that bank bits are correct.
+02BB 0081           01367         movwf   OPTIONREG                               ; Set Option Reg Located In Page 1
+                    01368 
+02BC 1283           01369         bcf     STATUS,RP0
+02BD 0805           01370         movf    Port_A,W        ; read RX pin immediately into WREG
+02BE 00B3           01371         movwf   RxTemp
+                    01372         LOAD_RTCC  0,RtccPreLoad, RtccPrescale  ; Macro to reload RTCC
+                        M 
+                        M     if(UsePrescale == 0 && 0    == 0)
+                        M         movlw   -RtccPreLoad + _Cycle_Offset1
+                        M     else
+02BF 3036               M         movlw   -RtccPreLoad + (_Cycle_Offset1 >> (RtccPrescale+1)) ; Re Load RTCC init value + INT Latenc
+                          y Offset
+                        M     endif
+02C0 0081               M         movwf   TMR0            ; Note that Prescaler is cleared when RTCC is written
+                        M 
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE 30
+Project 'Telephone lines state check device'
+
+LOC  OBJECT CODE     LINE SOURCE TEXT
+  VALUE
+
+02C1 0805           01373         movf    Port_A,W
+02C2 0633           01374         xorwf   RxTemp,W
+02C3 3910           01375         andlw   RX_MASK         ; mask for only RX PIN (RA4)
+02C4 1903           01376         btfsc   STATUS,Z
+02C5 2AC8           01377         goto    _PinSampled     ; both samples are same state
+02C6                01378 _SampleAgain:
+02C6 0805           01379         movf    Port_A,W
+02C7 00B3           01380         movwf   RxTemp          ; 2 out of 3 majority sampling done
+02C8                01381 _PinSampled:
+02C8 08B5           01382         movf    BitCount,f
+02C9 1903           01383         btfsc   STATUS,Z
+02CA 2ACD           01384         goto    _RcvP_Or_S
+                    01385 
+02CB 0BB5           01386         decfsz  BitCount, F
+02CC 2AD3           01387         goto    _NextRcvBit
+                    01388 
+02CD                01389 _RcvP_Or_S:
+02CD                01390 _RcvStopBit:
+02CD 1E33           01391         btfss   RX
+02CE 16B4           01392         bsf     _FrameErr               ; may be framing Error or Glitch        
+02CF 128B           01393         bcf     INTCON,RTI_En                   ; disable further interrupts
+02D0 1134           01394         bcf     _rcvProgress
+02D1 11B4           01395         bcf     _rcvOver                ; Byte Received, Can RCV/TXMT an other Byte
+                    01396 
+02D2 2A29           01397         goto    RestoreIntStatus
+                    01398 
+02D3                01399 _NextRcvBit:
+02D3 1003           01400         bcf     STATUS,C
+02D4 1A33           01401         btfsc   RX                      ; prepare bit for shift
+02D5 1403           01402         bsf     STATUS,C        
+02D6 0CB2           01403         rrf     RxReg, F                ; shift in received data        
+02D7 2A29           01404         goto    RestoreIntStatus
+                    01405 
+                    01406                 END
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE 31
+Project 'Telephone lines state check device'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+AnalyzeLine                       00000071
+BC1                               00000213
+BC3                               0000021A
+Beep                              00000203
+BeepCycleInt                      0000020E
+BeepCycleInt0                     0000020C
+BeepLengthH                       00000042
+BeepLengthL                       00000043
+BeepTemp1                         0000003F
+BeepTemp2                         00000040
+Begin                             00000047
+BitCount                          00000035
+BitError                          0000011F
+Bit_Table1                        00000117
+Branch                            00000049
+BranchError                       00000057
+Branch_Table1                     00000059
+C                                 00000000
+Carry                             00000000
+Channel                           00000029
+ChannelIsOutOfRangeError          000000B5
+ConnectLine                       00000070
+CriticalError                     0000005F
+CriticalError1                    00000064
+CurrentLineState                  0000002B
+CurrentLineStateCounter           0000002C
+DC                                00000001
+DCarry                            00000001
+DEBUG_MODE                        00000000
+Delay100mks                       000001CA
+Delay10mks                        000001EF
+Delay1ms                          000001C5
+Delay200ms                        000001BF
+Delay250mks                       000001D5
+DelayValue                        0000003D
+DisableRelays                     000001BC
+DisplayResults                    00000072
+Dl200ms                           000001C1
+Dly_temp                          0000002E
+DoneTxmt                          0000025C
+EEI_En                            00000006
+EnableRelays                      000001B9
+ErrorCode                         00000045
+ExtraBitCount                     00000036
+F                                 00000001
+FALSE                             00000000
+FSR                               00000004
+Flag                              00000039
+Freq                              00000044
+GIE                               00000007
+GetBitMask                        0000010A
+GetButtonState                    0000012A
+GetChar                           00000276
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE 32
+Project 'Telephone lines state check device'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+GetLineStatus                     00000085
+GetLineStatus1                    00000096
+GetLineStatus2                    0000009D
+GetLineStatus3                    000000A4
+GetLineStatusRet                  000000A6
+GreenLEDoff                       000000B9
+GreenLEDon                        000000BB
+GreenLEDonRet                     000000E0
+INDF0                             00000000
+INTCON                            0000000B
+INT_En                            00000004
+INT_Flag                          00000001
+IRP                               00000007
+IfPressed                         0000012D
+InitLine                          0000006F
+InitSerialPort                    0000022F
+IntEdg                            00000006
+Interrupt                         0000021F
+LOAD_RTCC                         
+LSB                               00000000
+Label1                            000000CD
+Label1a                           000000DD
+Label1ar                          00000106
+Label1r                           000000F5
+Label2                            000000CE
+Label2a                           000000DE
+Label2ar                          00000107
+Label2r                           000000F6
+LineStateBuf                      00000012
+LineStateCountersBuff             0000001D
+MSB                               00000007
+MainCycle                         00000006
+MainCycle1                        00000009
+MainCycle1a                       0000002A
+MainCycle2                        00000014
+MainCycle2a                       0000003E
+MainCycle3                        00000020
+MainCycle4                        00000034
+Mode                              0000003C
+NO                                00000000
+OPTIONREG                         00000081
+Offset                            0000003E
+Offset1                           0000002F
+PCL                               00000002
+PCLATH                            0000000A
+PD                                00000003
+PS0                               00000000
+PS1                               00000001
+PS2                               00000002
+PSA                               00000003
+P_Down                            00000003
+Port_A                            00000005
+Port_B                            00000006
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE 33
+Project 'Telephone lines state check device'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+PowerOnInit                       00000073
+RAM_RG1                           0000000E
+RAM_RG2                           0000000F
+RAM_RG3                           00000010
+RAM_T                             00000011
+RAMportA                          0000000C
+RAMportB                          0000000D
+RAMportTemp                       0000002D
+RBI_En                            00000003
+RBI_Flag                          00000000
+RBPull                            00000007
+RP0                               00000005
+RP1                               00000006
+RS232_PutChar                     00000231
+RS232_PutChar1                    0000023B
+RTI_En                            00000005
+RTI_Flag                          00000002
+RX                                RxTemp,4
+RX_MASK                           0x10
+RX_Pin                            Port_A,4
+RedLEDoff                         000000E1
+RedLEDon                          000000E3
+RedLEDonRet                       00000109
+RestoreIntStatus                  00000229
+ResultCode                        00000046
+RtccPreLoad                       000000D0
+RtccPrescale                      00000001
+RxReg                             00000032
+RxTemp                            00000033
+SBitPrescale                      00000002
+SBitRtccLoad                      0000009C
+STATUS                            00000003
+SaveStatus                        00000038
+SaveWReg                          00000037
+SerialStatus                      00000034
+SetState                          0000005D
+Start                             00000005
+State                             0000002A
+T0CS                              00000005
+T0SE                              00000004
+TMR0                              00000001
+TO                                00000004
+TRISA                             00000085
+TRISB                             00000086
+TRUE                              00000001
+T_Out                             00000004
+TempFreq                          00000041
+ThisIsRG1                         000000C4
+ThisIsRG2                         000000D0
+ThisIsRG2a                        000000F8
+ThisIsRG3                         000000EC
+TimeCounterH                      0000003A
+TimeCounterL                      0000003B
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE 34
+Project 'Telephone lines state check device'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+TurnRelayOff                      000000B7
+TurnRelayOn                       000000AA
+TxReg                             00000031
+UpdateGreenLED                    000000BC
+UpdatePortA                       00000120
+UpdatePortB                       00000125
+UpdateRedLED                      000000E4
+UpdateRegisters                   0000012E
+UsePrescale                       00000001
+W                                 00000000
+YES                               00000001
+Z                                 00000002
+Z_bit                             00000002
+_AnalyzeLine                      00000002
+_BIT1_INIT                        00000000
+_BaudRate                         00000960
+_ButtonState                      00000002
+_ClkIn                            007A1200
+_ClkOut                           001E8480
+_ConnectLine                      00000001
+_Cycle_Offset1                    .24
+_CyclesPerBit                     00000341
+_DataBits                         00000008
+_DisplayResults                   00000003
+_EnableRelays                     00000007
+_FalseStartBit                    000002A7
+_FrameErr                         SerialStatus,5
+_Free                             00000003
+_GetLineStatusError               00000003
+_GreenLEDon                       00000001
+_Init                             00000000
+_Init_A                           00000010
+_Init_B0                          0000000C
+_IntVector                        00000004
+_LineDisconnected                 00000001
+_MX_State                         00000003
+_MaxNumberOfStates                00000004
+_NextRcvBit                       000002D3
+_NextTxmtBit                      00000251
+_ODD_PARITY                       FALSE
+_OPTION_INIT                      00000000
+_OPTION_SBIT                      00000038
+_OutOfRangeError                  00000002
+_PARITY_ENABLE                    FALSE
+_ParityErr                        SerialStatus,4
+_ParityOrStop                     0000024A
+_PinSampled                       000002C8
+_RcvNextBit                       000002AA
+_RcvP_Or_S                        000002CD
+_RcvStopBit                       000002CD
+_RedLEDon                         00000002
+_ResetVector                      00000000
+_SBitCycles                       000004E1
+MPASM 02.15.06 Intermediate  LINESCHK.ASM   10-11-1998  20:30:31         PAGE 35
+Project 'Telephone lines state check device'
+
+SYMBOL TABLE
+  LABEL                             VALUE 
+
+_SBitDetected                     00000292
+_SampleAgain                      000002C6
+_SerialPortTX                     00000006
+_Speaker                          00000001
+_StateError                       00000001
+_StopBit                          0000024E
+_StopBits                         00000001
+_TX                               00000000
+_Talk                             00000002
+_TxmtNextBit                      00000242
+_TxmtStartBit                     00000261
+__16F84                           00000001
+_parityBit                        SerialStatus,7
+_rcvOver                          SerialStatus,3
+_rcvProgress                      SerialStatus,2
+_tempCompute                      00000004
+_txmtEnable                       SerialStatus,1
+_txmtProgress                     SerialStatus,0
+f                                 00000001
+temp12                            00000030
+w                                 00000000
+
+
+MEMORY USAGE MAP ('X' = Used,  '-' = Unused)
+
+0000 : X---XXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0040 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0080 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+00C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0100 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0140 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0180 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+01C0 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0200 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0240 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+0280 : XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX XXXXXXXXXXXXXXXX
+02C0 : XXXXXXXXXXXXXXXX XXXXXXXX-------- ---------------- ----------------
+
+All other memory blocks unused.
+
+Program Memory Words Used:   725
+Program Memory Words Free:   299
+
+
+Errors   :     0
+Warnings :     0 reported,     0 suppressed
+Messages :    15 reported,     0 suppressed
+
+

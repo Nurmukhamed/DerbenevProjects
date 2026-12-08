@@ -1,0 +1,630 @@
+; Date: 29-Sep-2002 Rev. A
+;
+;----- Customized timer -----
+
+; F=32KHz
+; 1 command=.125 ms
+
+TRUE	equ	1
+FALSE	equ	0
+
+; PIC 12C508A (production version) or 16F628 (test version)
+
+#define CLOCK	D'32768'
+
+#define 	PIC16F628	0
+#define		DEBUG		0
+
+
+			TITLE	"Project"
+
+#if PIC16F628
+			LIST P=16F628
+#include <p16F628.inc>        ; processor specific variable definitions
+	__CONFIG _CP_ALL & _WDT_ON & _BODEN_OFF & _PWRTE_ON & _LP_OSC & _MCLRE_ON & _LVP_OFF
+#else
+			LIST P=12C508A
+#include <p12c508a.inc>        ; processor specific variable definitions
+			__CONFIG   _MCLRE_OFF & _CP_OFF & _WDT_ON & _LP_OSC
+#endif
+
+			INCLUDE	"ram.asm"
+			INCLUDE	"pins.asm"
+			INCLUDE "const.asm"
+
+
+			ORG	0000h
+
+			GOTO	PowerOnInit
+#if !PIC16F628
+			RETLW	'M'
+			RETLW	'S'
+			RETLW	'C'
+			RETLW	'0'
+			RETLW	'0'
+			RETLW	'1'
+			RETLW	' '
+			RETLW	'P'
+			RETLW	'r'
+			RETLW	'o'
+			RETLW	'j'
+			RETLW	'e'
+			RETLW	'c'
+			RETLW	't'
+			RETLW	' '
+#else
+
+			ORG	0005h
+#endif
+;--------------------------------------------------------------------
+Init:
+; startup sequence
+#if 0
+			CALL	Delay1s
+			CALL	EnableOut
+			CALL	Delay1s
+			CALL	DisableOut
+#endif
+
+#if 0
+; set variables
+			BCF	Flag,_OutSignalType
+
+			MOVLW	D'1'
+			MOVWF	ActiveTimeCounter
+			MOVWF	TimeCounter
+			MOVLW	D'2'
+			MOVWF	PassiveTimeCounter
+			BSF	Flag,_ActiveInterval
+			CLRF	LoopCounter
+			BSF	Flag,_OutControl	; enable output
+; change state
+			MOVLW	_SignalGenState
+			MOVWF	State
+#endif
+			MOVLW	_MaxFuncValue
+			MOVWF	TimeCounter
+Startup01:
+			CALL	SensorCheck		; 7
+			BSF	Flag,_SensorStatus	; 1
+			BTFSS	STATUS,Z		; 1
+			BCF	Flag,_SensorStatus	; 1
+
+			CALL	FuncCheck
+			DECFSZ	TimeCounter,f
+			GOTO	Startup01
+
+;--------------------------------------------------------------------
+; 50ms this cycle (400 commands @ 32768Hz OSC)
+MainProcess:
+			CLRWDT				; 1
+; check sensors
+			CALL	SensorCheck		; 7
+			BSF	Flag,_SensorStatus	; 1
+			BTFSS	STATUS,Z		; 1
+			BCF	Flag,_SensorStatus	; 1
+; _SensorStatus=1 if button pressed (to ground)
+
+; integrate button result
+			CALL	FuncCheck		; 7
+			BCF	Flag,_ButtonStatus	; 1
+			BTFSC	Flag,_FuncResult	; 1
+			BSF	Flag,_ButtonStatus	; 1
+; _ButtonStatus=1 if button pressed
+
+			CALL	BranchRoutine		;
+#if 0
+; update _OutControl according to FuncResult
+			BTFSS	Flag,_FuncResult	; 1
+			BCF	Flag,_OutControl	; 7/1
+			BTFSC	Flag,_FuncResult	; 1
+			BSF	Flag,_OutControl	; 1/7
+#endif
+; update output according to OutControl
+			BTFSS	Flag,_OutControl	; 1
+			CALL	DisableOut		; 7/1
+			BTFSC	Flag,_OutControl	; 1
+			CALL	EnableOut		; 7/1
+
+; light LED if sensor is active
+#if 0
+			BTFSS	Flag,_ButtonStatus ;_SensorStatus	; 1
+			CALL	LED_Off			; 7/1
+			BTFSC	Flag,_ButtonStatus ;_SensorStatus	; 1
+			CALL	LED_On			; 1/7
+#endif
+
+#if !DEBUG
+			CALL	Delay253
+#endif
+
+; flash the LED
+			CALL	LED_Func
+#if 1
+;	BCF	Flag,_LED_Control
+;	MOVLW	_PressedTimeCountState
+;_WaitForButtonReleaseState
+;	SUBWF	State,w
+;	BTFSC	STATUS,Z
+;	BSF	Flag,_LED_Control
+			BTFSC	Flag,_LED_Control	; 1
+			CALL	LED_On			; 7/1
+			BTFSS	Flag,_LED_Control	; 1
+			CALL	LED_Off			; 1/7
+#endif
+			GOTO	MainProcess		; 2
+
+;--------------------------------------------------------------------
+; Timing: 7 (including CALL)
+DisableOut:
+#if PIC16F628
+			BCF	RAMportB,_OutSignal
+			MOVF	RAMportB,w
+			MOVWF	PORTB
+#else
+			BCF	RAM_GPIO,_OutSignal
+			MOVF	RAM_GPIO,w
+			MOVWF	GPIO
+#endif
+			RETLW	0x00
+
+;--------------------------------------------------------------------
+; Timing: 7 (including CALL)
+EnableOut:
+#if PIC16F628
+			BSF	RAMportB,_OutSignal
+			MOVF	RAMportB,w
+			MOVWF	PORTB
+#else
+			BSF	RAM_GPIO,_OutSignal
+			MOVF	RAM_GPIO,w
+			MOVWF	GPIO
+#endif
+			RETLW	0x00
+
+;--------------------------------------------------------------------
+; Timing: 7 (including CALL)
+LED_On:
+#if PIC16F628
+			BSF	RAMportB,_LED
+			MOVF	RAMportB,w
+			MOVWF	PORTB
+#else
+			BSF	RAM_GPIO,_LED
+			MOVF	RAM_GPIO,w
+			MOVWF	GPIO
+#endif
+			RETLW	0x00
+
+;--------------------------------------------------------------------
+; Timing: 7 (including CALL)
+LED_Off:
+#if PIC16F628
+			BCF	RAMportB,_LED
+			MOVF	RAMportB,w
+			MOVWF	PORTB
+#else
+			BCF	RAM_GPIO,_LED
+			MOVF	RAM_GPIO,w
+			MOVWF	GPIO
+#endif
+			RETLW	0x00
+
+;--------------------------------------------------------------------
+CriticalError:
+	CALL	DisableOut
+	CALL	Delay641
+	CALL	LED_On
+	CALL	Delay641
+	CALL	LED_Off
+	GOTO	CriticalError
+
+;--------------------------------------------------------------------
+Delay641:
+
+Delay253:
+			MOVLW	D'24'
+			MOVWF	DelayVal01
+Delay01:
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			NOP	;CLRWDT
+			DECFSZ	DelayVal01,f
+			GOTO	Delay01		; *10
+			NOP
+
+			NOP
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			RETLW	0x00
+
+;--------------------------------------------------------------------
+; timing: 7 (incl. CALL)
+SensorCheck:
+			ANDLW	0x00
+#if PIC16F628
+			BTFSC	PORTB,_IN1
+#else
+			BTFSC	GPIO,_IN1
+#endif
+			IORLW	0x01
+			
+			RETLW	0x00
+;--------------------------------------------------------------------
+; integrate sensor result
+; timing: 30 (incl. CALL)
+FuncCheck:
+			BTFSC	Flag,_SensorStatus
+			GOTO	IncFuncValue
+			GOTO	DecFuncValue
+FuncCheck01:
+
+			RETLW	0x00
+;--------------------------------------------------------------------
+IncFuncValue:
+			NOP
+			INCF	FuncValueL,f
+			BTFSC	STATUS,Z
+			INCF	FuncValueH,f
+; compare with maximum value
+			MOVLW	HIGH _MaxFuncValue
+			SUBWF	FuncValueH,w		;
+			BTFSS	STATUS,C
+			GOTO	IncTE_Exit01		; C=0 if (-)
+			BTFSC	STATUS,Z
+			GOTO	IncCompareL
+			GOTO	IncTimeout01		;
+IncTimeout01:
+			GOTO	$+1
+			GOTO	IncTimeout
+IncTE_Exit01:
+			GOTO	$+1
+			GOTO	$+1
+			NOP
+			GOTO	IncTE_Exit
+IncCompareL:
+; Compare lower bytes
+			MOVLW	LOW _MaxFuncValue
+			SUBWF	FuncValueL,w		;
+			BTFSS	STATUS,C		; C=0 of (-)
+			GOTO	IncTE_Exit
+			NOP
+IncTimeout:
+; set function to maximum value
+			MOVLW	HIGH _MaxFuncValue
+			MOVWF	FuncValueH
+			MOVLW	LOW _MaxFuncValue
+			MOVWF	FuncValueL
+
+			BSF	Flag,_FuncResult
+			GOTO	FuncCheck01
+IncTE_Exit:
+			GOTO	$+1
+			GOTO	$+1
+			NOP	;			BCF	Flag,_FuncResult
+			GOTO	FuncCheck01
+;--------------------------------------------------------------------
+DecFuncValue:
+			DECF	FuncValueL,f
+			MOVLW	0xFF
+			SUBWF	FuncValueL,w
+			BTFSS	STATUS,Z
+			GOTO	DecFuncValue01
+			DECF	FuncValueH,f
+			MOVLW	0xFF
+			SUBWF	FuncValueH,w
+			BTFSS	STATUS,Z
+			GOTO	DecFuncValue02
+; underflow - set function to zero
+			CLRF	FuncValueH
+			CLRF	FuncValueL
+; reset result code
+			BCF	Flag,_FuncResult
+			GOTO	FuncCheck03
+DecFuncValue01:
+			NOP
+			GOTO	$+1
+			GOTO	$+1
+DecFuncValue02:
+			GOTO	FuncCheck03
+FuncCheck03:
+			NOP
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	$+1
+			GOTO	FuncCheck01
+;--------------------------------------------------------------------
+; Timing: ?? (Incl. CALL)
+LED_Func:
+			MOVF	LED_Counter,f
+			BTFSC	STATUS,Z
+			GOTO	LED_FuncOff
+; decrement LED counter
+			DECF	LED_Counter,f
+; LED_FuncOn:
+			BSF	Flag,_LED_Control
+			GOTO	LED_FuncRet
+LED_FuncOff:
+			BCF	Flag,_LED_Control
+			GOTO	LED_FuncRet
+LED_FuncRet:
+			RETLW	0x00
+;--------------------------------------------------------------------
+#if CLOCK !=D'32768'
+	ERROR	"Unsupported Clock value"
+#endif
+
+Delay1s:
+; 8000
+			MOVLW	D'10'
+			MOVWF	DelayVal01
+Delay1_01:
+		MOVLW	D'79'
+		MOVWF	DelayVal02
+Delay1_02:
+		GOTO	$+1
+		GOTO	$+1
+		GOTO	$+1
+		CLRWDT
+		DECFSZ	DelayVal02,f
+		GOTO	Delay1_02
+		NOP
+		GOTO	$+1
+		GOTO	$+1
+		GOTO	$+1
+			DECFSZ	DelayVal01,f
+			GOTO	Delay1_01
+			RETLW	0x00
+
+;--------------------------------------------------------------------
+_WaitForButtonReleaseState	EQU	0x00
+_WaitForButtonPressState	EQU	0x01
+_PressedTimeCountState		EQU	0x02
+_SignalGenState			EQU	0x03
+;--------------------------------------------------------------------
+BranchRoutine:
+			MOVLW	_WaitForButtonReleaseState
+			SUBWF	State,w
+			BTFSC	STATUS,Z
+			GOTO	WaitForButtonReleaseState
+			MOVLW	_WaitForButtonPressState
+			SUBWF	State,w
+			BTFSC	STATUS,Z
+			GOTO	WaitForButtonPressState
+			MOVLW	_PressedTimeCountState
+			SUBWF	State,w
+			BTFSC	STATUS,Z
+			GOTO	PressedTimeCountState
+			MOVLW	_SignalGenState
+			SUBWF	State,w
+			BTFSC	STATUS,Z
+			GOTO	SignalGenState
+			GOTO	CriticalError
+BranchRoutineRet:
+			RETLW	0x00
+
+;--------------------------------------------------------------------
+WaitForButtonReleaseState:
+			BTFSS	Flag,_ButtonStatus
+			GOTO	WaitForButtonReleaseState01
+; button pressed - do nothing
+			GOTO	BranchRoutineRet
+WaitForButtonReleaseState01:
+; button released
+			MOVLW	_WaitForButtonPressState
+			MOVWF	State
+
+			GOTO	BranchRoutineRet
+;--------------------------------------------------------------------
+WaitForButtonPressState:
+			BTFSC	Flag,_ButtonStatus
+			GOTO	WaitForButtonPressState01
+; button released - do nothing
+			GOTO	BranchRoutineRet
+WaitForButtonPressState01:
+; button pressed
+; flash LED during 50ms to confirm button press
+			MOVLW	D'1'	; 1*50ms=50ms LED on time
+			MOVWF	LED_Counter
+
+			MOVLW	_PressedTimeCountState
+			MOVWF	State
+; initialize variables
+			CLRF	PressedTimeCounter
+			CLRF	LoopCounter
+			CLRF	LoopCounterM
+
+			GOTO	BranchRoutineRet
+;--------------------------------------------------------------------
+_OneSecond		EQU	D'20'	; 1000ms/50ms=20
+_MaxPressedTime		EQU	D'62'+1	; in seconds
+PressedTimeCountState:
+			BTFSC	Flag,_ButtonStatus
+			GOTO	PressedTimeCountState01
+; button released
+; check results
+			MOVLW	D'2'		; if less than 2 seconds
+			SUBWF	PressedTimeCounter,w
+			BTFSC	STATUS,C
+			GOTO	PressedTimeCountState00
+; underflow
+			MOVLW	_WaitForButtonReleaseState
+			MOVWF	State
+			GOTO	BranchRoutineRet
+PressedTimeCountState00:
+			BCF	Flag,_OutSignalType	; 
+
+			RRF	PressedTimeCounter,w
+			ANDLW	0x7F
+			MOVWF	Period
+			MOVLW	D'3'		; *
+			SUBWF	Period,w			
+			BTFSS	STATUS,C
+			BSF	Flag,_OutSignalType	; 
+		
+; set variables
+			MOVLW	D'1'
+			MOVWF	ActiveTimeCounter
+			MOVWF	TimeCounter
+			DECF	Period,w
+			MOVWF	PassiveTimeCounter
+			BSF	Flag,_ActiveInterval
+			CLRF	LoopCounter
+			BSF	Flag,_OutControl	; enable output
+; if changed to Active interval then Flash LED
+			MOVLW	D'10'	; 10*50ms=500ms LED on time
+;			BTFSC	Flag,_ActiveInterval
+			MOVWF	LED_Counter
+; change state
+			MOVLW	_SignalGenState
+			MOVWF	State
+			GOTO	BranchRoutineRet
+PressedTimeCountState01:
+; button pressed
+			INCF	LoopCounter,f
+			MOVLW	_OneSecond
+			SUBWF	LoopCounter,w
+			BTFSS	STATUS,Z
+			GOTO	PressedTimeCountState02
+; one second elapsed
+			CLRF	LoopCounter
+			INCF	PressedTimeCounter,f
+			MOVLW	_MaxPressedTime
+			SUBWF	PressedTimeCounter,w
+			BTFSS	STATUS,C
+			GOTO	PressedTimeCountState03
+; overflow
+			MOVLW	_WaitForButtonReleaseState
+			MOVWF	State
+			GOTO	BranchRoutineRet
+PressedTimeCountState03:
+
+PressedTimeCountState02:
+			GOTO	BranchRoutineRet
+;--------------------------------------------------------------------
+SignalGenState:
+; check button
+			BTFSS	Flag,_ButtonStatus
+			GOTO	SignalGenState01
+; button pressed - halt process
+; flash LED during 50ms to confirm button press
+			MOVLW	D'1'	; 1*50ms=50ms LED on time
+			MOVWF	LED_Counter
+; $$$ 
+			BCF	Flag,_OutControl
+; change state
+			MOVLW	_WaitForButtonReleaseState
+			MOVWF	State
+			GOTO	BranchRoutineRet
+SignalGenState01:
+; check signal type flag
+			BTFSS	Flag,_OutSignalType	; 
+			GOTO	SignalGenState02
+; out is always on in this mode
+			BSF	Flag,_OutControl
+; delay
+; $$$
+;
+			GOTO	BranchRoutineRet
+SignalGenState02:
+			INCF	LoopCounter,f
+			MOVLW	_OneSecond
+			SUBWF	LoopCounter,w
+			BTFSS	STATUS,Z
+			GOTO	PressedTimeCountState02
+; one second elapsed
+			CLRF	LoopCounter
+; implement minutes counter here
+; $$$
+;
+			DECFSZ	TimeCounter,f
+			GOTO	SignalGenState03
+; reload TimeCounter
+; check if Active interval completed
+			MOVF	ActiveTimeCounter,w
+			BTFSC	Flag,_ActiveInterval
+			MOVF	PassiveTimeCounter,w
+			MOVWF	TimeCounter
+;
+; update output depending on current timing
+			BCF	Flag,_OutControl
+			BTFSS	Flag,_ActiveInterval
+			BSF	Flag,_OutControl
+; change between active/passive intervals
+			MOVLW	1<<_ActiveInterval
+			XORWF	Flag,f
+
+; if changed to Active interval then Flash LED
+			MOVLW	D'10'	; 10*50ms=500ms LED on time
+			BTFSC	Flag,_ActiveInterval
+			MOVWF	LED_Counter
+SignalGenState03:
+
+			GOTO	BranchRoutineRet
+
+;--------------------------------------------------------------------
+PowerOnInit:
+#if !PIC16F628
+			MOVLW	(1<<NOT_GPPU)|(1<<NOT_GPWU)|(1<<PSA)|(1<<PS2)|(1<<PS1)|(1<<PS0)
+			OPTION
+			MOVLW	_TRIS1
+			TRIS	GPIO
+#else
+; Set Bank 1 (80h -ffh)
+			BSF	STATUS,RP0
+			MOVLW	_Init_A
+			MOVWF	PORTA		; Set data direction for Port_A
+			MOVLW	_Init_B1
+			MOVWF	PORTB		; Set data direction for Port_B
+; set prescaler to WDT, set 1:128 prescaler rate
+; 
+			MOVLW	(1<<NOT_RBPU)|(1<<PSA)|(1<<PS2)|(1<<PS1)|(1<<PS0)
+			MOVWF	OPTION_REG
+			BCF	STATUS,RP0
+			CLRF	RAMportB
+
+			MOVLW	0x00		; disable all interrupts
+			MOVWF	INTCON
+#endif
+; initialize variables
+#if PIC16F628
+			CLRF	RAMportB
+			CLRF	PORTB
+			CLRF	PORTA
+#else
+			CLRF	RAM_GPIO
+			CLRF	GPIO
+#endif
+
+#if 0
+			BCF	Flag,_FuncResult
+			BCF	Flag,_OutControl
+			BCF	Flag,_OutSignalType
+#else
+			CLRF	Flag
+#endif
+
+			CLRF	LED_Counter
+
+; set initial values
+
+			CLRF	FuncValueL
+			CLRF	FuncValueH
+
+			MOVLW	_WaitForButtonReleaseState
+			MOVWF	State
+			GOTO	Init
+
+;--------------------------------------------------------------------
+#if !PIC16F628
+		ORG	0x1FF	; 
+	movlw	0x80
+;		GOTO	PowerUp
+; this address contains calibration value
+; it should never be overwritten
+#endif
+
+		END
+

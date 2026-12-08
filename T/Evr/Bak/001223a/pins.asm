@@ -1,0 +1,12 @@
+;----------------- Pins descriptions --------------
+
+; Port_A
+_Init_A		EQU	B'11100000'
+_EnableOSC	EQU	0x4
+
+; Port_B
+_Init_B		EQU	B'10000001'
+_InputSignal	EQU	0x0		; used indirectly
+; RB0 and RB7 connected together
+_Select0	EQU	0x3
+_Select1	EQU	0x6

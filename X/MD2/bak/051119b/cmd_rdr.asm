@@ -1,0 +1,335 @@
+;--------------------------------------------------------------------
+; cmd_rdr.asm
+; command string reader
+
+; Used routines:
+; serial_1.asm:
+;  PutByteToTX1_Queue
+; serial_2.asm:
+;  PutByteToTX2_Queue
+; mdm_proc.asm
+;  PutByteToMTX_Queue
+
+; Const:
+; _IncorrectOutputDeviceError (error code)
+
+; Used memory:
+; CommandStringBuffer - text buffer
+; <CR> - finishes entry, result is zero-terminated string
+; CMD_RDR_ByteCounter
+;--------------------------------------------------------------------
+CMD_ReaderInit:
+                CLRF    CMD_RDR_ByteCounter
+                LFSR    FSR1,CommandStringBuffer
+                CLRF    INDF1
+                RETURN
+
+;--------------------------------------------------------------------
+SetCMD_OutputDeviceToModem:
+                MOVLW   _MODEM_OUTPUT
+                BRA     SetCMD_OutputDevice
+;--------------------------------------------------------------------
+SetCMD_OutputDeviceToNull:
+                MOVLW   _NULL
+                BRA     SetCMD_OutputDevice
+
+;--------------------------------------------------------------------
+SetCMD_OutputDeviceToSerial1:
+                MOVLW   _SERIAL1_OUTPUT
+                BRA     SetCMD_OutputDevice
+
+SetCMD_OutputDeviceToSerial2:
+                MOVLW   _SERIAL2_OUTPUT
+                BRA     SetCMD_OutputDevice
+
+;--------------------------------------------------------------------
+; in: W: {_SERIAL1_OUTPUT, _SERIAL1_OUTPUT, _MODEM_OUTPUT}
+SetCMD_OutputDevice:
+                MOVWF   CMD_OutputDevice
+                RETURN
+
+;--------------------------------------------------------------------
+; in: CMD_OutputDevice: {_NULL, _SERIAL1_OUTPUT, _SERIAL2_OUTPUT, _MODEM_OUTPUT}
+; in: W: current char
+; used: FSR1
+; out: zero flag is set if <CR>
+; out: CMD_Flags,_CMD_Transparent set if TRANSPARENT_COM1 or TRANSPARENT_COM2 commands
+CMD_ReaderProc:
+                MOVWF   CMD_TempChar
+; reset flag
+                BCF     CMD_Flags,_CMD_Transparent
+; keep FSR1
+        MOVF    FSR1H,w
+        MOVWF   CMD_RDR_KeepFSR1H
+        MOVF    FSR1L,w
+        MOVWF   CMD_RDR_KeepFSR1L
+; check for <CR>
+                MOVLW   CR
+                SUBWF   CMD_TempChar,w
+                BTFSC   STATUS,Z
+                BRA     CMD_ReaderProcCR
+; check for <BS>
+                MOVLW   BS
+                SUBWF   CMD_TempChar,w
+                BTFSC   STATUS,Z
+                BRA     CMD_ReaderProcBS
+; check for <ESC>
+                MOVLW   ESC
+                SUBWF   CMD_TempChar,w
+                BTFSC   STATUS,Z
+                BRA     CMD_ReaderProcESC
+
+; check buffer free space
+#if (HIGH _CommandStringBufferLength)>0x00
+        ERROR "Value is too high"
+#endif
+
+; check if char is one of the allowed symbols
+                MOVF    CMD_TempChar,w
+                CALL    CheckCharValidity
+                BNZ     CMD_ReaderProcRet       ; ignore unsupported char
+
+                MOVLW   LOW     _CommandStringBufferLength
+                SUBWF   CMD_RDR_ByteCounter,w
+                BC      CMD_ReaderProcOverflow
+; free space available, place current char to buffer
+                LFSR    FSR1,CommandStringBuffer
+                MOVF    CMD_RDR_ByteCounter,w
+                ADDWF   FSR1L,f
+                MOVLW   0x00
+                ADDWFC  FSR1H,f
+
+                MOVF    CMD_TempChar,w
+                MOVWF   INDF1
+                INCF    CMD_RDR_ByteCounter,f
+; display character
+                CALL    CMD_ReaderSendChar
+
+                BRA     CMD_ReaderProcRet
+CMD_ReaderProcCR:
+                MOVLW   LOW     _CommandStringBufferLength
+                SUBWF   CMD_RDR_ByteCounter,w
+                BC      CMD_ReaderProcOverflowCR
+; free space available, terminate buffer
+                LFSR    FSR1,CommandStringBuffer
+                MOVF    CMD_RDR_ByteCounter,w
+                ADDWF   FSR1L,f
+                MOVLW   0x00
+                ADDWFC  FSR1H,f
+; zero-terminate buffer
+                CLRF    INDF1
+CMD_ReaderProcCR01:
+; display entered string
+        CALL    CMD_SendCRLF
+        CALL    CMD_ReaderShowBuffer
+#if 0
+                MOVLW   CR
+                CALL    PutByteToMTX_Queue
+                MOVLW   LF
+                CALL    PutByteToMTX_Queue
+        CALL    CMD_ReaderShowBufferM
+                MOVLW   CR
+                CALL    PutByteToMTX_Queue
+                MOVLW   LF
+                CALL    PutByteToMTX_Queue
+#endif
+        CALL    CMD_SendCRLF
+; Insert processing code here
+; $$$
+; command parser
+                CALL    CMD_POUT
+; prepare for a new command
+                CALL    CMD_ReaderInit
+                BRA     CMD_ReaderProcRetCR
+CMD_ReaderProcOverflowCR:
+; zero-terminate buffer (last position)
+                LFSR    FSR1,CommandStringBufferEnd
+                CLRF    INDF1
+                BRA     CMD_ReaderProcCR01
+CMD_ReaderProcBS:
+                MOVF    CMD_RDR_ByteCounter,w
+                BTFSS   STATUS,Z
+                DECF    CMD_RDR_ByteCounter,f
+; delete char on "terminal"
+                MOVLW   BS
+                CALL    CMD_ReaderSendChar
+                MOVLW   ' '
+                CALL    CMD_ReaderSendChar
+                MOVLW   BS
+                CALL    CMD_ReaderSendChar
+                BRA     CMD_ReaderProcRet
+CMD_ReaderProcESC:
+                CALL    CMD_SendCRLF
+; prepare for a new command
+                CALL    CMD_ReaderInit
+                BRA     CMD_ReaderProcRetCR
+CMD_ReaderProcOverflow:
+; do nothing
+CMD_ReaderProcRet:
+; restore FSR1
+        MOVF    CMD_RDR_KeepFSR1H,w
+        MOVWF   FSR1H
+        MOVF    CMD_RDR_KeepFSR1L,w
+        MOVWF   FSR1L
+; restore WREG
+                MOVF    CMD_TempChar,w
+                BCF     STATUS,Z
+                RETURN
+CMD_ReaderProcRetCR:
+; restore FSR1
+        MOVF    CMD_RDR_KeepFSR1H,w
+        MOVWF   FSR1H
+        MOVF    CMD_RDR_KeepFSR1L,w
+        MOVWF   FSR1L
+; restore WREG
+                MOVF    CMD_TempChar,w
+                BSF     STATUS,Z
+                RETURN
+
+;--------------------------------------------------------------------
+CMD_SendCRLF:
+                MOVLW   CR
+                CALL    CMD_ReaderSendChar
+                MOVLW   LF
+                CALL    CMD_ReaderSendChar
+                RETURN
+
+;--------------------------------------------------------------------
+; ('0'..'9', 'A'..'Z', '..'z, '_', ' ', '=')
+CheckCharValidity:
+                MOVWF   TempChar
+                MOVLW   ' '
+                SUBWF   TempChar,w
+                BZ      CheckCharValidityOk
+
+                MOVLW   '_'
+                SUBWF   TempChar,w
+                BZ      CheckCharValidityOk
+
+                MOVLW   '='
+                SUBWF   TempChar,w
+                BZ      CheckCharValidityOk
+
+                MOVLW   '0'
+                SUBWF   TempChar,w
+                BNC     CheckCharValidity00
+                MOVF    TempChar,w
+                SUBLW   '9'
+                BNC     CheckCharValidity00
+                BRA     CheckCharValidityOk     ; '0'..'9'
+
+CheckCharValidity00:
+                MOVLW   'A'
+                SUBWF   TempChar,w
+                BNC     CheckCharValidity01
+                MOVF    TempChar,w
+                SUBLW   'Z'
+                BNC     CheckCharValidity01
+                BRA     CheckCharValidityOk     ; 'A'..'Z'
+
+CheckCharValidity01:
+                MOVLW   'a'
+                SUBWF   TempChar,w
+                BNC     CheckCharValidity02
+                MOVF    TempChar,w
+                SUBLW   'z'
+                BNC     CheckCharValidity02
+                BRA     CheckCharValidityOk     ; 'a'..'z'
+
+CheckCharValidity02:
+                MOVLW   '0'
+                SUBWF   TempChar,w
+                BNC     CheckCharValidityErr
+                MOVF    TempChar,w
+                SUBLW   '9'
+                BNC     CheckCharValidityErr
+                BRA     CheckCharValidityOk     ; '0'..'9'
+
+CheckCharValidityOk:
+                MOVF    TempChar,w
+                BSF     STATUS,Z
+                RETURN
+CheckCharValidityErr:
+                MOVF    TempChar,w
+                BCF     STATUS,Z
+                RETURN
+
+;--------------------------------------------------------------------
+; in: WREG=char to send
+; in: CMD_OutputDevice - where to
+CMD_ReaderSendChar:
+        MOVWF   CMD_TempChar1
+                MOVLW   _NULL
+                SUBWF   CMD_OutputDevice,w
+                BZ      CMD_ReaderSendCharNull
+                MOVLW   _SERIAL1_OUTPUT
+                SUBWF   CMD_OutputDevice,w
+                BZ      CMD_ReaderSendCharSerial1
+                MOVLW   _SERIAL2_OUTPUT
+                SUBWF   CMD_OutputDevice,w
+                BZ      CMD_ReaderSendCharSerial2
+                MOVLW   _MODEM_OUTPUT
+                SUBWF   CMD_OutputDevice,w
+                BZ      CMD_ReaderSendCharModem
+; unsupported output device
+                MOVLW   _IncorrectOutputDeviceError
+                GOTO    CriticalErrorHalt
+CMD_ReaderSendCharNull:
+                BRA     CMD_ReaderSendCharRet
+CMD_ReaderSendCharSerial1:
+        MOVF    CMD_TempChar1,w
+                GOTO    PutByteToTX1_Queue
+CMD_ReaderSendCharSerial2:
+        MOVF    CMD_TempChar1,w
+                GOTO    PutByteToTX2_Queue
+CMD_ReaderSendCharModem:
+        MOVF    CMD_TempChar1,w
+                GOTO    PutByteToMTX_Queue
+CMD_ReaderSendCharRet:
+        MOVF    CMD_TempChar1,w
+                RETURN
+
+;--------------------------------------------------------------------
+CMD_ReaderShowBuffer:
+                LFSR    FSR1,CommandStringBuffer
+CMD_ReaderShowBuffer01:
+                MOVF    POSTINC1,w
+                BZ      CMD_ReaderShowBuffer02
+; $$$ insert range check
+                CALL    CMD_ReaderSendChar
+                BRA     CMD_ReaderShowBuffer01
+CMD_ReaderShowBuffer02:
+                RETURN
+
+;--------------------------------------------------------------------
+CMD_ReaderShowBufferM:
+                LFSR    FSR1,CommandStringBuffer
+CMD_ReaderShowBufferM01:
+                MOVF    POSTINC1,w
+                BZ      CMD_ReaderShowBufferM02
+; $$$ insert range check
+                CALL    PutByteToMTX_Queue
+                BRA     CMD_ReaderShowBufferM01
+CMD_ReaderShowBufferM02:
+                RETURN
+#if 0
+;--------------------------------------------------------------------
+CheckOutputDeviceValue:
+                MOVLW   _NULL
+                SUBWF   CMD_OutputDevice,w
+                BZ      CheckOutputDeviceValueOk
+                MOVLW   _SERIAL1_OUTPUT
+                SUBWF   CMD_OutputDevice,w
+                BZ      CheckOutputDeviceValueOk
+                MOVLW   _SERIAL2_OUTPUT
+                SUBWF   CMD_OutputDevice,w
+                BZ      CheckOutputDeviceValueOk
+                MOVLW   _MODEM_OUTPUT
+                SUBWF   CMD_OutputDevice,w
+                BZ      CheckOutputDeviceValueOk
+CheckOutputDeviceValueErr:
+                MOVLW   _IncorrectOutputDeviceError
+                GOTO    CriticalErrorHalt
+CheckOutputDeviceValueOk:
+                RETURN
+#endif

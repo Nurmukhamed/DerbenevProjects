@@ -1,0 +1,75 @@
+; PIC16F870
+; 20..7Fh
+; port mirror variables 
+
+BASERAM				EQU	0x20
+
+RAMportA			EQU	BASERAM+0x00	; Memory register for PortA
+RAMportAtemp			EQU	BASERAM+0x01	; temp for WREG
+RAMportB			EQU	BASERAM+0x02	; Memory register for PortB
+RAMportBtemp			EQU	BASERAM+0x03	; temp for WREG
+RAMportC			EQU	BASERAM+0x04	; Memory register for PortB
+RAMportCtemp			EQU	BASERAM+0x05	; temp for WREG
+
+Offset				EQU	BASERAM+0x06
+LED_Digit			EQU	BASERAM+0x07
+
+Digit0				EQU	BASERAM+0x08
+Digit1				EQU	BASERAM+0x09
+Digit2				EQU	BASERAM+0x0A
+Digit3				EQU	BASERAM+0x0B
+
+RefreshCounter			EQU	BASERAM+0x0C
+
+PCF_Address			EQU	BASERAM+0x0D
+PCF_Data			EQU	BASERAM+0x0E
+PCF_Command			EQU	BASERAM+0x0F
+ByteCounter			EQU	BASERAM+0x10
+
+Flag				EQU	BASERAM+0x11
+_Success			EQU	0x0
+_TimeUpdated			EQU	0x1
+_SelectButtonFlag		EQU	0x2
+_CorrectionButtonFlag		EQU	0x3
+
+temp				EQU	BASERAM+0x12
+
+State				EQU	BASERAM+0x13
+
+Months				EQU	BASERAM+0x14
+Days				EQU	BASERAM+0x15
+Hours				EQU	BASERAM+0x16
+Minutes				EQU	BASERAM+0x17
+Seconds				EQU	BASERAM+0x18
+
+; begin - do not modify the following order
+ButtonStage			EQU	BASERAM+0x19	;
+ButtonFlags			EQU	ButtonStage	;
+_ButtonPressed			EQU	4
+_ButtonCurrentlyPressed		EQU	5
+_ButtonReleased			EQU	6
+_ButtonTimeout			EQU	7
+ButtonCounterH			EQU	BASERAM+0x1A	;
+ButtonCounterL			EQU	BASERAM+0x1B	;
+
+SelectButtonStage		EQU	BASERAM+0x1C	;
+SelectButtonFlags		EQU	SelectButtonStage
+SelectButtonCounterH		EQU	BASERAM+0x1D
+SelectButtonCounterL		EQU	BASERAM+0x1E
+
+CorrectionButtonStage		EQU	BASERAM+0x1F	;
+CorrectionButtonFlags		EQU	CorrectionButtonStage
+CorrectionButtonCounterH	EQU	BASERAM+0x20
+CorrectionButtonCounterL	EQU	BASERAM+0x21
+
+ErrorCode			EQU	BASERAM+0x22
+ButtonMask			EQU	BASERAM+0x23
+CorrectionState			EQU	BASERAM+0x24
+
+DelayVal01			EQU	BASERAM+0x25
+DelayVal02			EQU	BASERAM+0x26
+
+AlarmHours			EQU	BASERAM+0x27
+AlarmMinutes			EQU	BASERAM+0x28
+AlarmSeconds			EQU	BASERAM+0x29
+

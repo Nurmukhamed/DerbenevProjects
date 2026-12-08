@@ -1,0 +1,2461 @@
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:07  PAGE  1
+
+QCW(0x00002D1A)
+
+WIN16 C51 COMPILER V6.11.4C, COMPILATION OF MODULE MAIN      
+OBJECT MODULE PLACED IN C:\FSI\PROJECTS\TA-ILJIN\main.OBJ
+COMPILER INVOKED BY: C51.EXE C:\FSI\PROJECTS\TA-ILJIN\MAIN.C OBJECT(C:\FSI\PROJE
+            -CTS\TA-ILJIN\MAIN.OBJ) PIN(C:\FSI\INC) NOAM CD SB DB OE SM PL(60) P
+            -W(80) 
+
+stmt level    source
+   1          #include<reg8252.h>
+   2          #include "ports.h"
+   3          #include "cmds.h"
+   4          
+   5          #define UARTspeed 0xFFD9
+   6          
+   7          //--определены в misc.a51--
+   8          extern char Lo(int);
+   9          extern char Hi(int);
+  10          extern char RotL(char,char);
+  11          //extern char RotR(char,char);
+  12          extern char ReadEEPROM(int Addr);
+  13          extern void WriteEEPROM(int Addr, char);
+  14          extern int readADC(void);
+  15          extern int ADC_V(void);
+  16          extern void writeDAC(int);
+  17          extern void InitDAC(void);
+  18          extern int chars_to_int(char,char);
+  19          extern void Delay(unsigned int);
+  20          
+  21          //--определены в intr.c--
+  22          extern bit cm, ExtraPWR, Ask, SecDone, TransDO;
+  23          extern unsigned char Command, Sleep, SecT, Stage;
+  24          extern unsigned int Sec;
+  25          extern int VL[3];
+  26          extern char RX(void);
+  27          extern void TX(char);
+  28          extern void SetT0_50ms(void);
+  29          extern void SetT0_1ms(void);
+  30          
+  31          sbit STIR=ET1;	//вкл/выкл вибратора
+  32          sbit RxD=P3^0;
+  33          sbit TxD=P3^1;
+  34          bit c, EnData;
+  35          unsigned char b1,b2, Cntrl, Tint=20, dTx, DLY, j;
+  36          int i, Ix, E[2], En, dE, Ep, Ebros[6];
+  37          unsigned int N, Nbros, Npt;
+  38          
+  39          char strLimit[11];
+  40          
+  41          //!!!!!!!!!!!!!!!!!!!!!!!!!
+  42          char code UniversalPassword[8]="13578642";
+  43          //code char strExpired[] = "Time Expired"
+  44          
+  45          bit LimitEnable, TimeExpired;
+  46          code char strSet[] = "Limit set";
+  47          code char strSetNew[] = "New limit set";
+  48          code char strRemove[] = "Limit removed";
+  49          code char strBad[] = "Bad identifier";
+  50          
+  51          void PutStr(char * s)
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:07  PAGE  2
+
+  52          { 
+  53   1      while(*s) 
+  54   1      	{
+  55   2      	TX(*s);
+  56   2      	s++; 
+  57   2      	}
+  58   1      TX(0x0);
+  59   1      }
+  60          
+  61          void Get3V(void)
+  62          {
+  63   1      EA=0; 
+  64   1      Ask=1; Sleep=Tint; 
+  65   1      SetT0_1ms(); 
+  66   1      MEAS=1; ET0=1; 
+  67   1      PT0=1;
+  68   1      EA=1;
+  69   1      while(Sleep);
+  70   1      }
+  71          
+  72          void SendData(char Ch)
+  73          {
+  74   1      char j;
+  75   1      TX(Ch);
+  76   1      j=0;
+  77   1      while(j<3)
+  78   1      	{
+  79   2      	TX(Lo(VL[j])); TX(Hi(VL[j]));
+  80   2      	j++;
+  81   2      	}
+  82   1      }
+  83          
+  84          void delay_ms(char ms)
+  85          {
+  86   1      Sleep=ms; ET0=1;	
+  87   1      while(Sleep) 
+  88   1      	{
+  89   2      	if(cm) break;
+  90   2      	}
+  91   1      }
+  92          
+  93          void ShakerOFF(void)
+  94          {
+  95   1      EX0 = 0; EX1 = 0; STIR = 0; StirP = 0; StirDo = 1;
+  96   1      Stage = 0;
+  97   1      }
+  98          
+  99          void	InitAll(void){
+ 100   1      	writeDAC(0);
+ 101   1      	ShakerOFF();
+ 102   1      	MEAS=0; AUX=0; SCALE=0; ANAL=0; INTGR=0;
+ 103   1      	VALVE=1;
+ 104   1      	//StirE=0;
+ 105   1      	UVI=1;  StirDo = 1;
+ 106   1      	GATE1=1; GATE2=1;GATE3=1;
+ 107   1      //	CLK=0;
+ 108   1      //	InitDAC();
+ 109   1      }
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:07  PAGE  5
+
+ 110          
+ 111          void main()
+ 112          {
+ 113   1      
+ 114   1      /*
+ 115   1      //---------------------------------------------
+ 116   1      			CEL4=1;
+ 117   1      			CEL1=0; CEL2=1; CEL3=1; VL[0]=readADC();
+ 118   1      			CEL1=1; CEL2=0; CEL3=1; VL[1]=readADC();
+ 119   1      			CEL1=1; CEL2=1; CEL3=0; VL[2]=readADC();
+ 120   1      			CEL3=1;
+ 121   1      //			MEAS=0; PT0=0;
+ 122   1      //---------------------------------------------
+ 123   1      */
+ 124   1      
+ 125   1      IE=0x0;
+ 126   1      //WR=!WR;
+ 127   1      //		Дополнения и изменения, сделанные Ильиным С.Н.
+ 128   1      //		----------------------------------------------
+ 129   1      CLK=0;
+ 130   1      InitDAC();
+ 131   1      InitAll();
+ 132   1      //		----------------------------------------------
+ 133   1      
+ 134   1      TMOD=0x11; TH0=0xFF; TH1=0xFF;	//Инициализация таймеров
+ 135   1      TR0=1; TR1=1;
+ 136   1      
+ 137   1      IT0=1;			 //INT0 по срезу
+ 138   1      IT1=0;			//INT1 по уровню
+ 139   1      PX0=1; PX1=1; PT1=1;
+ 140   1      
+ 141   1      j = ReadEEPROM(0x0); 		// Есть срок?
+ 142   1      if(j == 0x1) LimitEnable = 1;
+ 143   1      else LimitEnable = 0;
+ 144   1      if(LimitEnable) i = chars_to_int(ReadEEPROM(0xA),ReadEEPROM(0x9));
+            -
+ 145   1      else i = 0x1;
+ 146   1      if(i == 0) { TimeExpired = 1; STIR = 1;  StirDo = 0;}
+ 147   1      
+ 148   1      if(!RxD) // ТЕСТ
+ 149   1      	{ 
+ 150   2      	b1=20; b2=255;
+ 151   2      	while(b2--)
+ 152   2      		{
+ 153   3      		if(RxD) { b2=255; b1--;}
+ 154   3      		if(b1==0) break;
+ 155   3      		}
+ 156   2      	if(b1!=0)
+ 157   2      		{
+ 158   3      		ES=0; EA=1; En=0x0;
+ 159   3      		STIR=0;  StirDo = 1;
+ 160   3      		UVI=1; VALVE=1; MEAS=0; AUX=0; EQUV=0;
+ 161   3      		Cntrl=0b11110110;
+ 162   3      		EX0=1; ET0=1;
+ 163   3      		while(1)
+ 164   3      			{
+ 165   4      			if(STIR) SecT=10; else SecT=3;
+ 166   4      			while(SecT)
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:07  PAGE  6
+
+ 167   4      				{
+ 168   5      				P0=Cntrl; Cntrl=RotL(Cntrl,1);
+ 169   5      				TxD=!TxD;
+ 170   5      				MEAS=1; AUX=!AUX; EQUV=!EQUV;
+ 171   5      				writeDAC(En++);
+ 172   5      				b1=255; while(b1--); readADC();
+ 173   5      				MEAS=0;
+ 174   5      				}
+ 175   4      			STIR=!STIR;  StirDo = !STIR; UVI=!UVI; VALVE=!VALVE; SCALE=!SCA
+            -LE;
+ 176   4      			}
+ 177   3      		}
+ 178   2      	}
+ 179   1      
+ 180   1      PCON|=0x40; SCON=0x50;						// UART - 9600 бод 
+ 181   1      RCAP2H=Hi(UARTspeed); RCAP2L=Lo(UARTspeed);
+ 182   1      TH2=RCAP2L; TH2=RCAP2L;
+ 183   1      T2CON=0x30; TR2=1; TI=0; RI=0;
+ 184   1      ES=1;
+ 185   1      
+ 186   1      EA=1;
+ 187   1      
+ 188   1      /*
+ 189   1      while(1) TX(0x55);
+ 190   1      */
+ 191   1      
+ 192   1      while(1)
+ 193   1      	{
+ 194   2      	ES=1;	
+ 195   2      	if(cm)
+ 196   2      		{		// обработка команд
+ 197   3      		ES=0; cm=0;
+ 198   3      		
+ 199   3      		if(LimitEnable && TimeExpired)	// контроль ограничения
+ 200   3      			{
+ 201   4      			STIR = 1; StirDo = 0;
+ 202   4      			if( (Command != cmSetLimit) && (Command != cmCheckLimit) ) cont
+            -inue;
+ 203   4      			}
+ 204   3      
+ 205   3      		if(Command==cmReset)
+ 206   3      			{	// сброс
+ 207   4      			while(!TI);
+ 208   4      			InitAll();
+ 209   4      //			WR=0;
+ 210   4      //			asm{0x02,0x00,0x00}; // JMP 0
+ 211   4      			}
+ 212   3      
+ 213   3      		if(Command==cmControl)
+ 214   3      			{	// управление ключами
+ 215   4      			Cntrl=RX(); 
+ 216   4      			b2=Cntrl&0x3;
+ 217   4      			CEL1=1; CEL2=1; CEL3=1;
+ 218   4      			if(b2==0) CEL1=0;
+ 219   4      			if(b2==1) CEL2=0;
+ 220   4      			if(b2==2) CEL3=0;
+ 221   4      			GATE1=!(Cntrl&0x4); GATE2=GATE1; GATE3=GATE2;
+ 222   4      			SCALE=!(Cntrl&0x8);
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:07  PAGE  7
+
+ 223   4      			AUX=Cntrl&0x10;
+ 224   4      			STIR=Cntrl&0x20; StirDo = !STIR;
+ 225   4      			if(!STIR) ShakerOFF();
+ 226   4      			VALVE=!(Cntrl&0x40);
+ 227   4      			UVI=!(Cntrl&0x80);
+ 228   4      			continue;
+ 229   4      			}
+ 230   3      
+ 231   3      		if(Command==cmVout)
+ 232   3      			{	// установка потенциала
+ 233   4      			writeDAC(chars_to_int(RX(),RX()));
+ 234   4      			continue;
+ 235   4      			}		
+ 236   3      
+ 237   3      		if(Command==cmVin)
+ 238   3      			{	// измерение тока
+ 239   4      			char n=RX();
+ 240   4      			char t=RX();
+ 241   4      			SetT0_1ms();
+ 242   4      			Ask=1;
+ 243   4      			EA=0; MEAS=1;
+ 244   4      			while(--t);
+ 245   4      			CONV=0; CONV=1; MEAS=0; EA=1;
+ 246   4      			VL[n]=ADC_V();
+ 247   4      //			delay_ms(Tint);
+ 248   4      //			SetT0_50ms();
+ 249   4      //!!!!!!!!!			
+ 250   4      			i=VL[n /*Cntrl*/]; TX(Lo(i)); TX(Hi(i));
+ 251   4      			continue;
+ 252   4      			}		
+ 253   3      
+ 254   3      		if(Command==cmSetTi)
+ 255   3      			{	// установка времени интегрирования
+ 256   4      			Tint=RX();
+ 257   4      			if(LimitEnable)
+ 258   4      				{	// модификация ограничения
+ 259   5      				i = chars_to_int(ReadEEPROM(0xA),ReadEEPROM(0x9));
+ 260   5      				if(i) 
+ 261   5      					{
+ 262   6      					i--;
+ 263   6      					WriteEEPROM(0x9, Hi(i));
+ 264   6      					WriteEEPROM(0xA, Lo(i));
+ 265   6      					}
+ 266   5      				else TimeExpired = 1;
+ 267   5      				}
+ 268   4      			continue;
+ 269   4      			}
+ 270   3      
+ 271   3      		if((Command==cmVTdo)||(Command==cmV2Tdo))
+ 272   3      			{	// выполнение этапа с одним или двумя потенциалами
+ 273   4      			E[0]=chars_to_int(RX(),RX());
+ 274   4      			if(Command==cmV2Tdo) E[1]=chars_to_int(RX(),RX());
+ 275   4      			Sec=chars_to_int(RX(),RX());
+ 276   4      			writeDAC(E[0]);
+ 277   4      			c=SCALE; SCALE=0;		//грубая шкала
+ 278   4      			CEL1=1; CEL2=1; CEL3=1;
+ 279   4      			SetT0_50ms(); ET0=1;	//пускаем время
+ 280   4      			SecDone=0;
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:07  PAGE  8
+
+ 281   4      			TI=0; RI=0; TransDO=0; ES=1;	//открываем порт
+ 282   4      			b2=0;
+ 283   4      			while(1)
+ 284   4      				{
+ 285   5      				if(cm) break;
+ 286   5      				if(SecDone)
+ 287   5      					{	//маркер времени
+ 288   6      					SecDone=0;
+ 289   6      					TX(0xD2); TX(Lo(Sec)); TX(Hi(Sec));
+ 290   6      					SetT0_1ms(); 	ET0=1; //измерение токов в каналах 2ms
+ 291   6      					Ask=1; MEAS=1;
+ 292   6      					delay_ms(2);
+ 293   6      					SetT0_50ms(); ET0=1;
+ 294   6      					b1=0;
+ 295   6      					while(b1<3)
+ 296   6      						{
+ 297   7      						TX(Lo(VL[b1])); TX(Hi(VL[b1]));
+ 298   7      						b1++;
+ 299   7      						}
+ 300   6      					if(Command==cmV2Tdo) 
+ 301   6      						{	// смена потенциала для V2T
+ 302   7      						writeDAC(E[b2]); if(++b2>1) b2=0;
+ 303   7      						}
+ 304   6      					if(Sec==0) break;
+ 305   6      					}
+ 306   5      				}
+ 307   4      			ET0=0; 
+ 308   4      			ShakerOFF();	//выкл. вибратор
+ 309   4      			SCALE=c;	//вернем шкалу
+ 310   4      			continue;
+ 311   4      			}
+ 312   3      
+ 313   3      		if((Command==cmDCTdo)||(Command==cmDPNdo)||
+ 314   3      		  (Command==cmSQWdo))
+ 315   3      			{	// ступенчатая, дифф-имп. и кв-волновая развертки
+ 316   4      			En=chars_to_int(RX(),RX());
+ 317   4      			dE=chars_to_int(RX(),RX());
+ 318   4      			dTx=RX();
+ 319   4      			DLY=RX();
+ 320   4      			N=chars_to_int(RX(),RX())+1; EnData=0;
+ 321   4      			if(Command!=cmDCTdo) Ep=chars_to_int(RX(),RX());
+ 322   4      			writeDAC(En);
+ 323   4      			UVI=1; 					 //выкл. лампу
+ 324   4      			ShakerOFF();	//выкл. вибратор
+ 325   4      			SetT0_1ms();
+ 326   4      			do	
+ 327   4      				{
+ 328   5      				if(cm) break;
+ 329   5      				if(Command!=cmDCTdo)
+ 330   5      					{	// для имп. методов
+ 331   6      					Get3V(); if(EnData) SendData(0xAA);
+ 332   6      					if(Command==cmDPNdo) En=En+dE+Ep; // для DPN
+ 333   6      					else En=En-2*Ep;		//для SQW
+ 334   6      					writeDAC(En);
+ 335   6      					}
+ 336   5      				if(DLY!=0) {Ask=0; delay_ms(DLY);};	// задержка 1
+ 337   5      				Get3V(); if(EnData) SendData(0x55);
+ 338   5      				EnData=1;	//первое значение пробрасываем
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:07  PAGE  9
+
+ 339   5      				if(Command==cmDPNdo) En=En-Ep; // для DPN
+ 340   5      				if(Command==cmSQWdo) En=En+dE+Ep; // для SQW
+ 341   5      				if((dTx!=0)&&(Command!=cmSQWdo))	// "хвостик"
+ 342   5      					{ writeDAC(En); Ask=0; delay_ms(dTx);}		
+ 343   5      				if(Command==cmDCTdo)  En=En+dE; // для DCT
+ 344   5      				if(Command==cmSQWdo) En=En+Ep; // для SQW
+ 345   5      				if(Command!=cmDPNdo) writeDAC(En);
+ 346   5      				if(Command==cmSQWdo)	// задержка 2 для SQW
+ 347   5      					{
+ 348   6      					if(DLY!=0) {Ask=0; delay_ms(DLY);};
+ 349   6      					}
+ 350   5      				}
+ 351   4      			while(--N);
+ 352   4      			ET0=0; 
+ 353   4      			ShakerOFF();	//выкл. вибратор
+ 354   4      			SetT0_50ms();
+ 355   4      			continue;
+ 356   4      			}
+ 357   3      		
+ 358   3      		// вкл/выкл эквивалентов		
+ 359   3      		if(Command==cmEquvOn) { EQUV=0; continue;}
+ 360   3      		if(Command==cmEquvOff) {EQUV=1; continue;}
+ 361   3      
+ 362   3      		if(Command==cmBROSdo)
+ 363   3      			{	//  броски
+ 364   4      			Nbros=RX();				// кол-во бросков 
+ 365   4      			b1=0;
+ 366   4      			while(b1<Nbros)	// потенциалы бросков
+ 367   4      				{
+ 368   5      				Ebros[b1]=chars_to_int(RX(), RX());
+ 369   5      				b1++;
+ 370   5      				}
+ 371   4      			DLY=RX();					// задержка после броска
+ 372   4      			N=chars_to_int(RX(), RX()); //кол-во точек на бросок
+ 373   4      			UVI=1; 					 //выкл. лампу
+ 374   4      			ShakerOFF();	 //выкл. вибратор
+ 375   4      			SetT0_1ms();
+ 376   4      			b1=0;
+ 377   4      			do
+ 378   4      				{
+ 379   5      				writeDAC(Ebros[b1]);			// бросок
+ 380   5      				Npt=N;
+ 381   5      				Ask=0; delay_ms(DLY);	// задержка после броска
+ 382   5      				while(Npt)		// измерение "хвоста" после броска
+ 383   5      					{
+ 384   6      					if(cm) break;
+ 385   6      					Get3V(); SendData(0x55);
+ 386   6      					Npt--;
+ 387   6      					}
+ 388   5      				if(cm) break;
+ 389   5      				b1++;
+ 390   5      				}
+ 391   4      			while(--Nbros);
+ 392   4      			ET0=0; 
+ 393   4      			ShakerOFF();	//выкл. вибратор
+ 394   4      			SetT0_50ms();
+ 395   4      			continue;
+ 396   4      			}
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:07  PAGE 10
+
+ 397   3      
+ 398   3      		if((Command==cmELEC1)||(Command==cmELEC2)||
+ 399   3      			(Command==cmELEC3))
+ 400   3      			{	//	накопление пленки
+ 401   4      			i=chars_to_int(RX(), RX());				// ток накопления пленки
+ 402   4      			Sec=chars_to_int(RX(), RX());		// длительность накопления
+ 403   4      			if(Sec)
+ 404   4      				{
+ 405   5      				En=0; writeDAC(En);
+ 406   5      				c=SCALE; SCALE=0;						//грубая шкала
+ 407   5      				if(Command==cmELEC1) {CEL1=0; GATE1=0;}
+ 408   5      				if(Command==cmELEC2) {CEL2=0; GATE2=0;}
+ 409   5      				if(Command==cmELEC3) {CEL3=0; GATE3=0;}
+ 410   5      				SetT0_50ms(); ET0=1; SecDone=0;	//пускаем время
+ 411   5      				TI=0; RI=0; TransDO=0; ES=1;	//открываем порт
+ 412   5      				do
+ 413   5      					{
+ 414   6      					if(cm) break;
+ 415   6      					EA=0; MEAS=1;					//измерение тока
+ 416   6      					asm{0x0,0x0,0x0,0x0,0x0};	 //интегрирование
+ 417   6      					CONV=0; CONV=1;
+ 418   6      					MEAS=0; EA=1;
+ 419   6      					Ix=ADC_V();	
+ 420   6      					En = En - (i - Ix);					//регулирование
+ 421   6      					if(En<-8192)	En=-8192;
+ 422   6      					if(En>8191)  	En=8191;
+ 423   6      					writeDAC(En);
+ 424   6      					if(SecDone)
+ 425   6      						{ //маркер времени
+ 426   7      						SecDone=0;
+ 427   7      						TX(0xD2); 
+ 428   7      						TX(Lo(Sec)); TX(Hi(Sec));
+ 429   7      						TX(Lo(Ix)); TX(Hi(Ix));
+ 430   7      						}					
+ 431   6      					}
+ 432   5      				while(Sec);
+ 433   5      				ET0=0; 
+ 434   5      				ShakerOFF();	//выкл. вибратор
+ 435   5      				SCALE=c;				//вернем шкалу
+ 436   5      				CEL1=1; CEL2=1; CEL3=1; 
+ 437   5      				GATE1=1; GATE2=1; GATE3=1;
+ 438   5      				}
+ 439   4      			continue;
+ 440   4      			}
+ 441   3      		
+ 442   3      		if(Command==cmANALdo)
+ 443   3      			{	// линейная аналоговая развертка
+ 444   4      			ANAL=1; 
+ 445   4      			UVI=1; 					//выкл. лампу
+ 446   4      			ShakerOFF();	//выкл. вибратор
+ 447   4      			En=chars_to_int(RX(),RX());
+ 448   4      			writeDAC(En);
+ 449   4      			dE=chars_to_int(RX(),RX());
+ 450   4      			dTx=RX();
+ 451   4      			Tint=RX();				//Tint=DLY;
+ 452   4      			N=chars_to_int(RX(),RX());
+ 453   4      			i=(Tint+dTx);			//расчет тока для интегратора
+ 454   4      			i=-(dE*1000)/i*10;
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:07  PAGE 11
+
+ 455   4      			if(i>8191) i=8191;
+ 456   4      			if(i<-8192) i=-8192;
+ 457   4      			INTGR=1; writeDAC(i);	//запуск интегратора развертки
+ 458   4      			SetT0_1ms();
+ 459   4      			do
+ 460   4      				{
+ 461   5      				if(cm) {CEL4=1; INTGR=0; ANAL=0; break;}
+ 462   5      //				while(ACsync); while(!ACsync); // синхро с сетью
+ 463   5      				Get3V(); SendData(0x55);
+ 464   5      				En+=dE;		// ждем следующего шага
+ 465   5      				CEL4=0;
+ 466   5      				while(1)
+ 467   5      					{
+ 468   6      				   if(cm) break;
+ 469   6      					i=readADC();
+ 470   6      					if(((dE>0)&&(i>=En))||((dE<0)&&(i<=En))) break;
+ 471   6      					}
+ 472   5      				CEL4=1;
+ 473   5      				}
+ 474   4      			while(--N);
+ 475   4      			GATE1=1; GATE2=1;GATE3=1;
+ 476   4      			writeDAC(En);
+ 477   4      			ANAL=0; 	INTGR=0;
+ 478   4      			ET0=0; 
+ 479   4      			ShakerOFF();	//выкл. вибратор
+ 480   4      			SetT0_50ms();
+ 481   4      			continue;
+ 482   4      			}
+ 483   3      
+ 484   3      		if(Command==cmSetLimit)
+ 485   3      			{	// лимитировать кол-во запусков
+ 486   4      			j = 0;
+ 487   4      			while(j<10)	{ strLimit[j] = RX();  j++; }
+ 488   4      			if(!LimitEnable)
+ 489   4      				{  // установить ограничение
+ 490   5      				WriteEEPROM(0x0,0x1);
+ 491   5      				j = 0;
+ 492   5      				while(j<10) { WriteEEPROM(j+1, strLimit[j]); j++; }
+ 493   5      				LimitEnable = 1;TimeExpired = 0;
+ 494   5      				PutStr(strSet);
+ 495   5      				}
+ 496   4      			else
+ 497   4      				{	// изменить/снять ограничение
+ 498   5      				j = 0;
+ 499   5      				while(j<8)	// проверка password 
+ 500   5      					{
+ 501   6      //!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+ 502   6      					 if( (ReadEEPROM(j+1) != strLimit[j]) && (UniversalPassword[j
+            -] != strLimit[j]) ) break; 
+ 503   6      					 j++; 
+ 504   6      					 }
+ 505   5      				if(j == 8)
+ 506   5      					{	// password good
+ 507   6      					i = chars_to_int(strLimit[9],strLimit[10]);
+ 508   6      					if(i == 175) 
+ 509   6      						{	//  снять ограничение
+ 510   7      						WriteEEPROM(0x0, 0xFF);
+ 511   7      						LimitEnable = 0;
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:07  PAGE 12
+
+ 512   7      						PutStr(strRemove);
+ 513   7      						}
+ 514   6      					else
+ 515   6      						{	//  изменить ограничение
+ 516   7      						WriteEEPROM(0x9, Hi(i));
+ 517   7      						WriteEEPROM(0xA, Lo(i));
+ 518   7      						TimeExpired = 0;
+ 519   7      						PutStr(strSetNew);
+ 520   7      						}
+ 521   6      					STIR = 0;  StirDo = 1;
+ 522   6      					}				
+ 523   5      				else PutStr(strBad);
+ 524   5      				}
+ 525   4      			continue;
+ 526   4      			}
+ 527   3      //!!!!!!!!!!!!!!!!!!!!!!!
+ 528   3            if(Command==cmCheckLimit)
+ 529   3               {
+ 530   4               if (LimitEnable==0)
+ 531   4                { TX(0xFF); TX(0xFF); }
+ 532   4               else
+ 533   4                { TX(ReadEEPROM(0xA)); TX(ReadEEPROM(0x9)); }
+ 534   4               continue;
+ 535   4               }
+ 536   3      		ES=1;
+ 537   3      		}
+ 538   2      	}
+ 539   1      
+ 540   1      }
+ 541          
+ 542          
+ 543          
+ 544          
+ 545          
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 40
+
+ASSEMBLY LISTING OF GENERATED OBJECT CODE
+
+            ; FUNCTION _PutStr (BEGIN)
+                                           ; SOURCE LINE # 58 
+0000 8B00    R      MOV    s,R3
+0002 8A00    R      MOV    s+01H,R2
+0004 8900    R      MOV    s+02H,R1
+0006         ?WHILE1:
+                                           ; SOURCE LINE # 53 
+0006 AB00    R      MOV    R3,s
+0008 AA00    R      MOV    R2,s+01H
+000A A900    R      MOV    R1,s+02H
+000C 120000  R      LCALL  IPGN1?C
+000F 6011           JZ     ?NXT1
+                                           ; SOURCE LINE # 55 
+0011 120000  R      LCALL  IPGN1?C
+0014 FF             MOV    R7,A
+0015 120000  R      LCALL  _TX
+                                           ; SOURCE LINE # 56 
+0018 0500    R      INC    s+02H
+001A E500    R      MOV    A,s+02H
+001C 70E8           JNZ    ?WHILE1
+001E 0500    R      INC    s+01H
+0020 80E4           SJMP   ?WHILE1
+0022         ?NXT1:
+                                           ; SOURCE LINE # 58 
+0022 E4             CLR    A
+0023 FF             MOV    R7,A
+0024 120000  R      LCALL  _TX
+0027 22             RET    
+
+            ; FUNCTION _PutStr (END)
+
+            ; FUNCTION Get3V (BEGIN)
+                                           ; SOURCE LINE # 63 
+0000 C2AF           CLR    EA
+                                           ; SOURCE LINE # 64 
+0002 D200    R      SETB   Ask
+0004 850000  R      MOV    Sleep,Tint
+                                           ; SOURCE LINE # 65 
+0007 120000  R      LCALL  SetT0_1ms
+                                           ; SOURCE LINE # 66 
+000A D2A0           SETB   MEAS
+000C D2A9           SETB   ET0
+                                           ; SOURCE LINE # 67 
+000E D2B9           SETB   PT0
+                                           ; SOURCE LINE # 68 
+0010 D2AF           SETB   EA
+0012         ?WHILE3:
+                                           ; SOURCE LINE # 69 
+0012 E500    R      MOV    A,Sleep
+0014 70FC           JNZ    ?WHILE3
+0016 22             RET    
+
+            ; FUNCTION Get3V (END)
+
+            ; FUNCTION _SendData (BEGIN)
+                                           ; SOURCE LINE # 80 
+0000 8F00    R      MOV    Ch,R7
+                                           ; SOURCE LINE # 75 
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:07  PAGE  3
+
+0002 120000  R      LCALL  _TX
+                                           ; SOURCE LINE # 76 
+0005 E4             CLR    A
+0006 F500    R      MOV    j,A
+0008         ?WHILE5:
+                                           ; SOURCE LINE # 77 
+0008 E500    R      MOV    A,j
+000A 6480           XRL    A,#080H
+000C B48300         CJNE   A,#083H,?LAB9
+000F         ?LAB9:
+000F 502E           JNC    ?NXT5
+                                           ; SOURCE LINE # 79 
+0011 E500    R      MOV    A,j
+0013 33             RLC    A
+0014 E500    R      MOV    A,j
+0016 C3             CLR    C
+0017 33             RLC    A
+0018 2400    R      ADD    A,#VL
+001A F8             MOV    R0,A
+001B 8606           MOV    AR6,@R0
+001D 08             INC    R0
+001E 8607           MOV    AR7,@R0
+0020 120000  R      LCALL  _Lo
+0023 120000  R      LCALL  _TX
+0026 E500    R      MOV    A,j
+0028 33             RLC    A
+0029 E500    R      MOV    A,j
+002B C3             CLR    C
+002C 33             RLC    A
+002D 2400    R      ADD    A,#VL
+002F F8             MOV    R0,A
+0030 8606           MOV    AR6,@R0
+0032 08             INC    R0
+0033 8607           MOV    AR7,@R0
+0035 120000  R      LCALL  _Hi
+0038 120000  R      LCALL  _TX
+                                           ; SOURCE LINE # 80 
+003B 0500    R      INC    j
+003D 80C9           SJMP   ?WHILE5
+003F         ?NXT5:
+003F 22             RET    
+
+            ; FUNCTION _SendData (END)
+
+            ; FUNCTION _delay_ms (BEGIN)
+              ; Register R7 is assigned to parameter ms
+                                           ; SOURCE LINE # 86 
+0000 8F00    R      MOV    Sleep,R7
+0002 D2A9           SETB   ET0
+0004         ?WHILE7:
+                                           ; SOURCE LINE # 87 
+0004 E500    R      MOV    A,Sleep
+0006 6003           JZ     ?NXT8
+                                           ; SOURCE LINE # 89 
+0008 3000F9  R      JNB    cm,?WHILE7
+000B         ?NXT8:
+000B 22             RET    
+
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:07  PAGE  4
+
+            ; FUNCTION _delay_ms (END)
+
+            ; FUNCTION ShakerOFF (BEGIN)
+                                           ; SOURCE LINE # 95 
+0000 C2A8           CLR    EX0
+0002 C2AA           CLR    EX1
+0004 C2AB           CLR    STIR
+0006 C2B7           CLR    StirP
+0008 D290           SETB   StirDo
+                                           ; SOURCE LINE # 96 
+000A E4             CLR    A
+000B F500    R      MOV    Stage,A
+000D 22             RET    
+
+            ; FUNCTION ShakerOFF (END)
+
+            ; FUNCTION InitAll (BEGIN)
+                                           ; SOURCE LINE # 100 
+0000 E4             CLR    A
+0001 FE             MOV    R6,A
+0002 FF             MOV    R7,A
+0003 120000  R      LCALL  _writeDAC
+                                           ; SOURCE LINE # 101 
+0006 120000  R      LCALL  ShakerOFF
+                                           ; SOURCE LINE # 102 
+0009 C2A0           CLR    MEAS
+000B C2A1           CLR    AUX
+000D C2A2           CLR    SCALE
+000F C2A4           CLR    ANAL
+0011 C2A5           CLR    INTGR
+                                           ; SOURCE LINE # 103 
+0013 D2B5           SETB   VALVE
+                                           ; SOURCE LINE # 105 
+0015 D2B4           SETB   UVI
+0017 D290           SETB   StirDo
+                                           ; SOURCE LINE # 106 
+0019 D280           SETB   GATE1
+001B D281           SETB   GATE2
+001D D282           SETB   GATE3
+001F 22             RET    
+
+            ; FUNCTION InitAll (END)
+
+            ; FUNCTION main (BEGIN)
+                                           ; SOURCE LINE # 125 
+0000 75A800         MOV    IE,#000H
+                                           ; SOURCE LINE # 129 
+0003 C291           CLR    CLK
+                                           ; SOURCE LINE # 130 
+0005 120000  R      LCALL  InitDAC
+                                           ; SOURCE LINE # 131 
+0008 120000  R      LCALL  InitAll
+                                           ; SOURCE LINE # 134 
+000B 758911         MOV    TMOD,#011H
+000E 758CFF         MOV    TH0,#0FFH
+0011 758DFF         MOV    TH1,#0FFH
+                                           ; SOURCE LINE # 135 
+0014 D28C           SETB   TR0
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 13
+
+0016 D28E           SETB   TR1
+                                           ; SOURCE LINE # 137 
+0018 D288           SETB   IT0
+                                           ; SOURCE LINE # 138 
+001A C28A           CLR    IT1
+                                           ; SOURCE LINE # 139 
+001C D2B8           SETB   PX0
+001E D2BA           SETB   PX1
+0020 D2BB           SETB   PT1
+                                           ; SOURCE LINE # 141 
+0022 E4             CLR    A
+0023 FE             MOV    R6,A
+0024 FF             MOV    R7,A
+0025 120000  R      LCALL  _ReadEEPROM
+0028 8F00    R      MOV    j,R7
+                                           ; SOURCE LINE # 142 
+002A E500    R      MOV    A,j
+002C B40104         CJNE   A,#001H,?ELSE74
+002F D200    R      SETB   LimitEnable
+0031 8002           SJMP   ?NXT101
+0033         ?ELSE74:
+                                           ; SOURCE LINE # 143 
+0033 C200    R      CLR    LimitEnable
+0035         ?NXT101:
+                                           ; SOURCE LINE # 144 
+0035 30001D  R      JNB    LimitEnable,?ELSE75
+0038 E4             CLR    A
+0039 FE             MOV    R6,A
+003A 7F0A           MOV    R7,#00AH
+003C 120000  R      LCALL  _ReadEEPROM
+003F C007           PUSH   AR7
+0041 E4             CLR    A
+0042 FE             MOV    R6,A
+0043 7F09           MOV    R7,#009H
+0045 120000  R      LCALL  _ReadEEPROM
+0048 8F05           MOV    AR5,R7
+004A D007           POP    AR7
+004C 120000  R      LCALL  _chars_to_int
+004F 8E00    R      MOV    i,R6
+0051 8F00    R      MOV    i+01H,R7
+0053 8006           SJMP   ?NXT102
+0055         ?ELSE75:
+                                           ; SOURCE LINE # 145 
+0055 E4             CLR    A
+0056 F500    R      MOV    i,A
+0058 750001  R      MOV    i+01H,#001H
+005B         ?NXT102:
+                                           ; SOURCE LINE # 146 
+005B E500    R      MOV    A,i
+005D 4500    R      ORL    A,i+01H
+005F 7006           JNZ    ?NXT103
+0061 D200    R      SETB   TimeExpired
+0063 D2AB           SETB   STIR
+0065 C290           CLR    StirDo
+0067         ?NXT103:
+                                           ; SOURCE LINE # 148 
+0067 30B003         JNB    RxD,$ + 6
+006A 020000  R      LJMP   ?NXT104
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 14
+
+                                           ; SOURCE LINE # 150 
+006D 750014  R      MOV    b1,#014H
+0070 7500FF  R      MOV    b2,#0FFH
+0073         ?WHILE23:
+                                           ; SOURCE LINE # 151 
+0073 E500    R      MOV    A,b2
+0075 1500    R      DEC    b2
+0077 600C           JZ     ?NXT105
+                                           ; SOURCE LINE # 153 
+0079 30B005         JNB    RxD,?NXT106
+007C 7500FF  R      MOV    b2,#0FFH
+007F 1500    R      DEC    b1
+0081         ?NXT106:
+                                           ; SOURCE LINE # 154 
+0081 E500    R      MOV    A,b1
+0083 70EE           JNZ    ?WHILE23
+0085         ?NXT105:
+                                           ; SOURCE LINE # 156 
+0085 E500    R      MOV    A,b1
+0087 606F           JZ     ?NXT104
+                                           ; SOURCE LINE # 158 
+0089 C2AC           CLR    ES
+008B D2AF           SETB   EA
+008D E4             CLR    A
+008E F500    R      MOV    En,A
+0090 F500    R      MOV    En+01H,A
+                                           ; SOURCE LINE # 159 
+0092 C2AB           CLR    STIR
+0094 D290           SETB   StirDo
+                                           ; SOURCE LINE # 160 
+0096 D2B4           SETB   UVI
+0098 D2B5           SETB   VALVE
+009A C2A0           CLR    MEAS
+009C C2A1           CLR    AUX
+009E C2A3           CLR    EQUV
+                                           ; SOURCE LINE # 161 
+00A0 7500F6  R      MOV    Cntrl,#0F6H
+                                           ; SOURCE LINE # 162 
+00A3 D2A8           SETB   EX0
+00A5 D2A9           SETB   ET0
+00A7         ?WHILE24:
+                                           ; SOURCE LINE # 165 
+00A7 30AB05         JNB    STIR,?ELSE81
+00AA 75000A  R      MOV    SecT,#00AH
+00AD 8003           SJMP   ?WHILE25
+00AF         ?ELSE81:
+00AF 750003  R      MOV    SecT,#003H
+00B2         ?WHILE25:
+                                           ; SOURCE LINE # 166 
+00B2 E500    R      MOV    A,SecT
+00B4 6033           JZ     ?NXT111
+                                           ; SOURCE LINE # 168 
+00B6 850080  R      MOV    P0,Cntrl
+00B9 AF00    R      MOV    R7,Cntrl
+00BB 7D01           MOV    R5,#001H
+00BD 120000  R      LCALL  _RotL
+00C0 8F00    R      MOV    Cntrl,R7
+                                           ; SOURCE LINE # 169 
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 15
+
+00C2 B2B1           CPL    TxD
+                                           ; SOURCE LINE # 170 
+00C4 D2A0           SETB   MEAS
+00C6 B2A1           CPL    AUX
+00C8 B2A3           CPL    EQUV
+                                           ; SOURCE LINE # 171 
+00CA AE00    R      MOV    R6,En
+00CC AF00    R      MOV    R7,En+01H
+00CE 0500    R      INC    En+01H
+00D0 E500    R      MOV    A,En+01H
+00D2 7002           JNZ    ?LAB77
+00D4 0500    R      INC    En
+00D6         ?LAB77:
+00D6 120000  R      LCALL  _writeDAC
+                                           ; SOURCE LINE # 172 
+00D9 7500FF  R      MOV    b1,#0FFH
+00DC         ?WHILE26:
+00DC E500    R      MOV    A,b1
+00DE 1500    R      DEC    b1
+00E0 70FA           JNZ    ?WHILE26
+00E2 120000  R      LCALL  readADC
+                                           ; SOURCE LINE # 173 
+00E5 C2A0           CLR    MEAS
+00E7 80C9           SJMP   ?WHILE25
+00E9         ?NXT111:
+                                           ; SOURCE LINE # 175 
+00E9 B2AB           CPL    STIR
+00EB A2AB           MOV    C,STIR
+00ED B3             CPL    C
+00EE 9290           MOV    StirDo,C
+00F0 B2B4           CPL    UVI
+00F2 B2B5           CPL    VALVE
+00F4 B2A2           CPL    SCALE
+00F6 80AF           SJMP   ?WHILE24
+00F8         ?NXT104:
+                                           ; SOURCE LINE # 180 
+00F8 438740         ORL    PCON,#040H
+00FB 858787         MOV    PCON,PCON
+00FE 759850         MOV    SCON,#050H
+                                           ; SOURCE LINE # 181 
+0101 7EFF           MOV    R6,#0FFH
+0103 7FD9           MOV    R7,#0D9H
+0105 120000  R      LCALL  _Hi
+0108 8FCB           MOV    RCAP2H,R7
+010A 7EFF           MOV    R6,#0FFH
+010C 7FD9           MOV    R7,#0D9H
+010E 120000  R      LCALL  _Lo
+0111 8FCA           MOV    RCAP2L,R7
+                                           ; SOURCE LINE # 182 
+0113 85CACD         MOV    TH2,RCAP2L
+0116 85CACD         MOV    TH2,RCAP2L
+                                           ; SOURCE LINE # 183 
+0119 75C830         MOV    T2CON,#030H
+011C D2CA           SETB   TR2
+011E C299           CLR    TI
+0120 C298           CLR    RI
+                                           ; SOURCE LINE # 184 
+0122 D2AC           SETB   ES
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 16
+
+                                           ; SOURCE LINE # 186 
+0124 D2AF           SETB   EA
+0126         ?WHILE27:
+                                           ; SOURCE LINE # 194 
+0126 D2AC           SETB   ES
+                                           ; SOURCE LINE # 195 
+0128 3000FB  R      JNB    cm,?WHILE27
+                                           ; SOURCE LINE # 197 
+012B C2AC           CLR    ES
+012D C200    R      CLR    cm
+                                           ; SOURCE LINE # 199 
+012F 300015  R      JNB    LimitEnable,?NXT115
+0132 300012  R      JNB    TimeExpired,?NXT115
+                                           ; SOURCE LINE # 201 
+0135 D2AB           SETB   STIR
+0137 C290           CLR    StirDo
+                                           ; SOURCE LINE # 202 
+0139 E500    R      MOV    A,Command
+013B 6491           XRL    A,#091H
+013D 6008           JZ     ?NXT115
+013F E500    R      MOV    A,Command
+0141 6492           XRL    A,#092H
+0143 6002           JZ     ?NXT115
+0145 80DF           SJMP   ?WHILE27
+0147         ?NXT115:
+                                           ; SOURCE LINE # 205 
+0147 E500    R      MOV    A,Command
+0149 B48006         CJNE   A,#080H,?NXT117
+014C         ?WHILE28:
+                                           ; SOURCE LINE # 207 
+014C 3099FD         JNB    TI,?WHILE28
+                                           ; SOURCE LINE # 208 
+014F 120000  R      LCALL  InitAll
+0152         ?NXT117:
+                                           ; SOURCE LINE # 213 
+0152 E500    R      MOV    A,Command
+0154 B4816B         CJNE   A,#081H,?NXT119
+                                           ; SOURCE LINE # 215 
+0157 120000  R      LCALL  RX
+015A 8F00    R      MOV    Cntrl,R7
+                                           ; SOURCE LINE # 216 
+015C E500    R      MOV    A,Cntrl
+015E 5403           ANL    A,#003H
+0160 F500    R      MOV    b2,A
+                                           ; SOURCE LINE # 217 
+0162 D283           SETB   CEL1
+0164 D284           SETB   CEL2
+0166 D285           SETB   CEL3
+                                           ; SOURCE LINE # 218 
+0168 E500    R      MOV    A,b2
+016A 7002           JNZ    ?NXT120
+016C C283           CLR    CEL1
+016E         ?NXT120:
+                                           ; SOURCE LINE # 219 
+016E E500    R      MOV    A,b2
+0170 B40102         CJNE   A,#001H,?NXT121
+0173 C284           CLR    CEL2
+0175         ?NXT121:
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 17
+
+                                           ; SOURCE LINE # 220 
+0175 E500    R      MOV    A,b2
+0177 B40202         CJNE   A,#002H,?NXT122
+017A C285           CLR    CEL3
+017C         ?NXT122:
+                                           ; SOURCE LINE # 221 
+017C E500    R      MOV    A,Cntrl
+017E 5404           ANL    A,#004H
+0180 24FF           ADD    A,#0FFH
+0182 B3             CPL    C
+0183 9280           MOV    GATE1,C
+0185 9281           MOV    GATE2,C
+0187 9282           MOV    GATE3,C
+                                           ; SOURCE LINE # 222 
+0189 E500    R      MOV    A,Cntrl
+018B 5408           ANL    A,#008H
+018D 24FF           ADD    A,#0FFH
+018F B3             CPL    C
+0190 92A2           MOV    SCALE,C
+                                           ; SOURCE LINE # 223 
+0192 E500    R      MOV    A,Cntrl
+0194 5410           ANL    A,#010H
+0196 24FF           ADD    A,#0FFH
+0198 92A1           MOV    AUX,C
+                                           ; SOURCE LINE # 224 
+019A E500    R      MOV    A,Cntrl
+019C 5420           ANL    A,#020H
+019E 24FF           ADD    A,#0FFH
+01A0 92AB           MOV    STIR,C
+01A2 A2AB           MOV    C,STIR
+01A4 B3             CPL    C
+01A5 9290           MOV    StirDo,C
+                                           ; SOURCE LINE # 225 
+01A7 20AB03         JB     STIR,?NXT123
+01AA 120000  R      LCALL  ShakerOFF
+01AD         ?NXT123:
+                                           ; SOURCE LINE # 226 
+01AD E500    R      MOV    A,Cntrl
+01AF 5440           ANL    A,#040H
+01B1 24FF           ADD    A,#0FFH
+01B3 B3             CPL    C
+01B4 92B5           MOV    VALVE,C
+                                           ; SOURCE LINE # 227 
+01B6 E500    R      MOV    A,Cntrl
+01B8 5480           ANL    A,#080H
+01BA 24FF           ADD    A,#0FFH
+01BC B3             CPL    C
+01BD 92B4           MOV    UVI,C
+                                           ; SOURCE LINE # 228 
+01BF 020000  R      LJMP   ?WHILE27
+01C2         ?NXT119:
+                                           ; SOURCE LINE # 231 
+01C2 E500    R      MOV    A,Command
+01C4 B48215         CJNE   A,#082H,?NXT124
+                                           ; SOURCE LINE # 233 
+01C7 120000  R      LCALL  RX
+01CA C007           PUSH   AR7
+01CC 120000  R      LCALL  RX
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 18
+
+01CF 8F05           MOV    AR5,R7
+01D1 D007           POP    AR7
+01D3 120000  R      LCALL  _chars_to_int
+01D6 120000  R      LCALL  _writeDAC
+                                           ; SOURCE LINE # 234 
+01D9 020000  R      LJMP   ?WHILE27
+01DC         ?NXT124:
+                                           ; SOURCE LINE # 237 
+01DC E500    R      MOV    A,Command
+01DE B48350         CJNE   A,#083H,?NXT125
+                                           ; SOURCE LINE # 239 
+01E1 120000  R      LCALL  RX
+01E4 8F00    R      MOV    n,R7
+                                           ; SOURCE LINE # 240 
+01E6 120000  R      LCALL  RX
+01E9 8F00    R      MOV    t,R7
+                                           ; SOURCE LINE # 241 
+01EB 120000  R      LCALL  SetT0_1ms
+                                           ; SOURCE LINE # 242 
+01EE D200    R      SETB   Ask
+                                           ; SOURCE LINE # 243 
+01F0 C2AF           CLR    EA
+01F2 D2A0           SETB   MEAS
+01F4         ?WHILE29:
+                                           ; SOURCE LINE # 244 
+01F4 1500    R      DEC    t
+01F6 E500    R      MOV    A,t
+01F8 70FA           JNZ    ?WHILE29
+                                           ; SOURCE LINE # 245 
+01FA C296           CLR    CONV
+01FC D296           SETB   CONV
+01FE C2A0           CLR    MEAS
+0200 D2AF           SETB   EA
+                                           ; SOURCE LINE # 246 
+0202 120000  R      LCALL  ADC_V
+0205 E500    R      MOV    A,n
+0207 33             RLC    A
+0208 E500    R      MOV    A,n
+020A C3             CLR    C
+020B 33             RLC    A
+020C 2400    R      ADD    A,#VL
+020E F8             MOV    R0,A
+020F A606           MOV    @R0,AR6
+0211 08             INC    R0
+0212 A607           MOV    @R0,AR7
+                                           ; SOURCE LINE # 250 
+0214 18             DEC    R0
+0215 8600    R      MOV    i,@R0
+0217 08             INC    R0
+0218 8600    R      MOV    i+01H,@R0
+021A AE00    R      MOV    R6,i
+021C AF00    R      MOV    R7,i+01H
+021E 120000  R      LCALL  _Lo
+0221 120000  R      LCALL  _TX
+0224 AE00    R      MOV    R6,i
+0226 AF00    R      MOV    R7,i+01H
+0228 120000  R      LCALL  _Hi
+022B 120000  R      LCALL  _TX
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 19
+
+                                           ; SOURCE LINE # 251 
+022E 020000  R      LJMP   ?WHILE27
+0231         ?NXT125:
+                                           ; SOURCE LINE # 254 
+0231 E500    R      MOV    A,Command
+0233 B4846C         CJNE   A,#084H,?NXT127
+                                           ; SOURCE LINE # 256 
+0236 120000  R      LCALL  RX
+0239 8F00    R      MOV    Tint,R7
+                                           ; SOURCE LINE # 257 
+023B 200003  R      JB     LimitEnable,$ + 6
+023E 020000  R      LJMP   ?WHILE27
+                                           ; SOURCE LINE # 259 
+0241 E4             CLR    A
+0242 FE             MOV    R6,A
+0243 7F0A           MOV    R7,#00AH
+0245 120000  R      LCALL  _ReadEEPROM
+0248 C007           PUSH   AR7
+024A E4             CLR    A
+024B FE             MOV    R6,A
+024C 7F09           MOV    R7,#009H
+024E 120000  R      LCALL  _ReadEEPROM
+0251 8F05           MOV    AR5,R7
+0253 D007           POP    AR7
+0255 120000  R      LCALL  _chars_to_int
+0258 8E00    R      MOV    i,R6
+025A 8F00    R      MOV    i+01H,R7
+                                           ; SOURCE LINE # 260 
+025C E500    R      MOV    A,i
+025E 4500    R      ORL    A,i+01H
+0260 603B           JZ     ?ELSE95
+                                           ; SOURCE LINE # 262 
+0262 E500    R      MOV    A,i+01H
+0264 1500    R      DEC    i+01H
+0266 7002           JNZ    ?LAB82
+0268 1500    R      DEC    i
+026A         ?LAB82:
+                                           ; SOURCE LINE # 263 
+026A E4             CLR    A
+026B FE             MOV    R6,A
+026C 7F09           MOV    R7,#009H
+026E C006           PUSH   AR6
+0270 C007           PUSH   AR7
+0272 AE00    R      MOV    R6,i
+0274 AF00    R      MOV    R7,i+01H
+0276 120000  R      LCALL  _Hi
+0279 8F05           MOV    AR5,R7
+027B D007           POP    AR7
+027D D006           POP    AR6
+027F 120000  R      LCALL  _WriteEEPROM
+                                           ; SOURCE LINE # 264 
+0282 E4             CLR    A
+0283 FE             MOV    R6,A
+0284 7F0A           MOV    R7,#00AH
+0286 C006           PUSH   AR6
+0288 C007           PUSH   AR7
+028A AE00    R      MOV    R6,i
+028C AF00    R      MOV    R7,i+01H
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 20
+
+028E 120000  R      LCALL  _Lo
+0291 8F05           MOV    AR5,R7
+0293 D007           POP    AR7
+0295 D006           POP    AR6
+0297 120000  R      LCALL  _WriteEEPROM
+029A 020000  R      LJMP   ?WHILE27
+029D         ?ELSE95:
+                                           ; SOURCE LINE # 266 
+029D D200    R      SETB   TimeExpired
+                                           ; SOURCE LINE # 268 
+029F 020000  R      LJMP   ?WHILE27
+02A2         ?NXT127:
+                                           ; SOURCE LINE # 271 
+02A2 E500    R      MOV    A,Command
+02A4 6485           XRL    A,#085H
+02A6 600A           JZ     ?LAB83
+02A8 E500    R      MOV    A,Command
+02AA B48602         CJNE   A,#086H,$ + 5
+02AD 8003           SJMP   $ + 5
+02AF 020000  R      LJMP   ?NXT130
+02B2         ?LAB83:
+                                           ; SOURCE LINE # 273 
+02B2 120000  R      LCALL  RX
+02B5 C007           PUSH   AR7
+02B7 120000  R      LCALL  RX
+02BA 8F05           MOV    AR5,R7
+02BC D007           POP    AR7
+02BE 120000  R      LCALL  _chars_to_int
+02C1 8E00    R      MOV    E,R6
+02C3 8F00    R      MOV    E+01H,R7
+                                           ; SOURCE LINE # 274 
+02C5 E500    R      MOV    A,Command
+02C7 B48613         CJNE   A,#086H,?NXT131
+02CA 120000  R      LCALL  RX
+02CD C007           PUSH   AR7
+02CF 120000  R      LCALL  RX
+02D2 8F05           MOV    AR5,R7
+02D4 D007           POP    AR7
+02D6 120000  R      LCALL  _chars_to_int
+02D9 8E00    R      MOV    E+02H,R6
+02DB 8F00    R      MOV    E+03H,R7
+02DD         ?NXT131:
+                                           ; SOURCE LINE # 275 
+02DD 120000  R      LCALL  RX
+02E0 C007           PUSH   AR7
+02E2 120000  R      LCALL  RX
+02E5 8F05           MOV    AR5,R7
+02E7 D007           POP    AR7
+02E9 120000  R      LCALL  _chars_to_int
+02EC 8E00    R      MOV    Sec,R6
+02EE 8F00    R      MOV    Sec+01H,R7
+                                           ; SOURCE LINE # 276 
+02F0 AE00    R      MOV    R6,E
+02F2 AF00    R      MOV    R7,E+01H
+02F4 120000  R      LCALL  _writeDAC
+                                           ; SOURCE LINE # 277 
+02F7 A2A2           MOV    C,SCALE
+02F9 9200    R      MOV    c,C
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 21
+
+02FB C2A2           CLR    SCALE
+                                           ; SOURCE LINE # 278 
+02FD D283           SETB   CEL1
+02FF D284           SETB   CEL2
+0301 D285           SETB   CEL3
+                                           ; SOURCE LINE # 279 
+0303 120000  R      LCALL  SetT0_50ms
+0306 D2A9           SETB   ET0
+                                           ; SOURCE LINE # 280 
+0308 C200    R      CLR    SecDone
+                                           ; SOURCE LINE # 281 
+030A C299           CLR    TI
+030C C298           CLR    RI
+030E C200    R      CLR    TransDO
+0310 D2AC           SETB   ES
+                                           ; SOURCE LINE # 282 
+0312 E4             CLR    A
+0313 F500    R      MOV    b2,A
+0315         ?WHILE30:
+                                           ; SOURCE LINE # 285 
+0315 300003  R      JNB    cm,?NXT133
+0318 020000  R      LJMP   ?NXT132
+031B         ?NXT133:
+                                           ; SOURCE LINE # 286 
+031B 3000F7  R      JNB    SecDone,?WHILE30
+                                           ; SOURCE LINE # 288 
+031E C200    R      CLR    SecDone
+                                           ; SOURCE LINE # 289 
+0320 7FD2           MOV    R7,#0D2H
+0322 120000  R      LCALL  _TX
+0325 AE00    R      MOV    R6,Sec
+0327 AF00    R      MOV    R7,Sec+01H
+0329 120000  R      LCALL  _Lo
+032C 120000  R      LCALL  _TX
+032F AE00    R      MOV    R6,Sec
+0331 AF00    R      MOV    R7,Sec+01H
+0333 120000  R      LCALL  _Hi
+0336 120000  R      LCALL  _TX
+                                           ; SOURCE LINE # 290 
+0339 120000  R      LCALL  SetT0_1ms
+033C D2A9           SETB   ET0
+                                           ; SOURCE LINE # 291 
+033E D200    R      SETB   Ask
+0340 D2A0           SETB   MEAS
+                                           ; SOURCE LINE # 292 
+0342 7F02           MOV    R7,#002H
+0344 120000  R      LCALL  _delay_ms
+                                           ; SOURCE LINE # 293 
+0347 120000  R      LCALL  SetT0_50ms
+034A D2A9           SETB   ET0
+                                           ; SOURCE LINE # 294 
+034C E4             CLR    A
+034D F500    R      MOV    b1,A
+034F         ?WHILE31:
+                                           ; SOURCE LINE # 295 
+034F E500    R      MOV    A,b1
+0351 B40300         CJNE   A,#003H,?LAB85
+0354         ?LAB85:
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 22
+
+0354 5026           JNC    ?NXT135
+                                           ; SOURCE LINE # 297 
+0356 E500    R      MOV    A,b1
+0358 23             RL     A
+0359 2400    R      ADD    A,#VL
+035B F8             MOV    R0,A
+035C 8606           MOV    AR6,@R0
+035E 08             INC    R0
+035F 8607           MOV    AR7,@R0
+0361 120000  R      LCALL  _Lo
+0364 120000  R      LCALL  _TX
+0367 E500    R      MOV    A,b1
+0369 23             RL     A
+036A 2400    R      ADD    A,#VL
+036C F8             MOV    R0,A
+036D 8606           MOV    AR6,@R0
+036F 08             INC    R0
+0370 8607           MOV    AR7,@R0
+0372 120000  R      LCALL  _Hi
+0375 120000  R      LCALL  _TX
+                                           ; SOURCE LINE # 298 
+0378 0500    R      INC    b1
+037A 80D3           SJMP   ?WHILE31
+037C         ?NXT135:
+                                           ; SOURCE LINE # 300 
+037C E500    R      MOV    A,Command
+037E B4861B         CJNE   A,#086H,?NXT136
+                                           ; SOURCE LINE # 302 
+0381 E500    R      MOV    A,b2
+0383 23             RL     A
+0384 2400    R      ADD    A,#E
+0386 F8             MOV    R0,A
+0387 8606           MOV    AR6,@R0
+0389 08             INC    R0
+038A 8607           MOV    AR7,@R0
+038C 120000  R      LCALL  _writeDAC
+038F 0500    R      INC    b2
+0391 E500    R      MOV    A,b2
+0393 B40101         CJNE   A,#001H,?LAB87
+0396 D3             SETB   C
+0397         ?LAB87:
+0397 4003           JC     ?NXT136
+0399 E4             CLR    A
+039A F500    R      MOV    b2,A
+039C         ?NXT136:
+                                           ; SOURCE LINE # 304 
+039C E500    R      MOV    A,Sec
+039E 4500    R      ORL    A,Sec+01H
+03A0 6003           JZ     $ + 5
+03A2 020000  R      LJMP   ?WHILE30
+03A5         ?NXT132:
+                                           ; SOURCE LINE # 307 
+03A5 C2A9           CLR    ET0
+                                           ; SOURCE LINE # 308 
+03A7 120000  R      LCALL  ShakerOFF
+                                           ; SOURCE LINE # 309 
+03AA A200    R      MOV    C,c
+03AC 92A2           MOV    SCALE,C
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 23
+
+                                           ; SOURCE LINE # 310 
+03AE 020000  R      LJMP   ?WHILE27
+03B1         ?NXT130:
+                                           ; SOURCE LINE # 313 
+03B1 E500    R      MOV    A,Command
+03B3 6487           XRL    A,#087H
+03B5 6010           JZ     ?LAB89
+03B7 E500    R      MOV    A,Command
+03B9 6488           XRL    A,#088H
+03BB 600A           JZ     ?LAB89
+03BD E500    R      MOV    A,Command
+03BF B48902         CJNE   A,#089H,$ + 5
+03C2 8003           SJMP   $ + 5
+03C4 020000  R      LJMP   ?NXT139
+03C7         ?LAB89:
+                                           ; SOURCE LINE # 316 
+03C7 120000  R      LCALL  RX
+03CA C007           PUSH   AR7
+03CC 120000  R      LCALL  RX
+03CF 8F05           MOV    AR5,R7
+03D1 D007           POP    AR7
+03D3 120000  R      LCALL  _chars_to_int
+03D6 8E00    R      MOV    En,R6
+03D8 8F00    R      MOV    En+01H,R7
+                                           ; SOURCE LINE # 317 
+03DA 120000  R      LCALL  RX
+03DD C007           PUSH   AR7
+03DF 120000  R      LCALL  RX
+03E2 8F05           MOV    AR5,R7
+03E4 D007           POP    AR7
+03E6 120000  R      LCALL  _chars_to_int
+03E9 8E00    R      MOV    dE,R6
+03EB 8F00    R      MOV    dE+01H,R7
+                                           ; SOURCE LINE # 318 
+03ED 120000  R      LCALL  RX
+03F0 8F00    R      MOV    dTx,R7
+                                           ; SOURCE LINE # 319 
+03F2 120000  R      LCALL  RX
+03F5 8F00    R      MOV    DLY,R7
+                                           ; SOURCE LINE # 320 
+03F7 120000  R      LCALL  RX
+03FA C007           PUSH   AR7
+03FC 120000  R      LCALL  RX
+03FF 8F05           MOV    AR5,R7
+0401 D007           POP    AR7
+0403 120000  R      LCALL  _chars_to_int
+0406 EF             MOV    A,R7
+0407 2401           ADD    A,#001H
+0409 FF             MOV    R7,A
+040A E4             CLR    A
+040B 3E             ADDC   A,R6
+040C F500    R      MOV    N,A
+040E 8F00    R      MOV    N+01H,R7
+0410 C200    R      CLR    EnData
+                                           ; SOURCE LINE # 321 
+0412 E500    R      MOV    A,Command
+0414 6487           XRL    A,#087H
+0416 6013           JZ     ?NXT140
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 24
+
+0418 120000  R      LCALL  RX
+041B C007           PUSH   AR7
+041D 120000  R      LCALL  RX
+0420 8F05           MOV    AR5,R7
+0422 D007           POP    AR7
+0424 120000  R      LCALL  _chars_to_int
+0427 8E00    R      MOV    Ep,R6
+0429 8F00    R      MOV    Ep+01H,R7
+042B         ?NXT140:
+                                           ; SOURCE LINE # 322 
+042B AE00    R      MOV    R6,En
+042D AF00    R      MOV    R7,En+01H
+042F 120000  R      LCALL  _writeDAC
+                                           ; SOURCE LINE # 323 
+0432 D2B4           SETB   UVI
+                                           ; SOURCE LINE # 324 
+0434 120000  R      LCALL  ShakerOFF
+                                           ; SOURCE LINE # 325 
+0437 120000  R      LCALL  SetT0_1ms
+043A         ?DO4:
+                                           ; SOURCE LINE # 328 
+043A 300003  R      JNB    cm,?NXT142
+043D 020000  R      LJMP   ?NXT141
+0440         ?NXT142:
+                                           ; SOURCE LINE # 329 
+0440 E500    R      MOV    A,Command
+0442 6487           XRL    A,#087H
+0444 6043           JZ     ?NXT143
+                                           ; SOURCE LINE # 331 
+0446 120000  R      LCALL  Get3V
+0449 300005  R      JNB    EnData,?NXT144
+044C 7FAA           MOV    R7,#0AAH
+044E 120000  R      LCALL  _SendData
+0451         ?NXT144:
+                                           ; SOURCE LINE # 332 
+0451 E500    R      MOV    A,Command
+0453 B48816         CJNE   A,#088H,?ELSE108
+0456 E500    R      MOV    A,dE+01H
+0458 2500    R      ADD    A,En+01H
+045A FB             MOV    R3,A
+045B E500    R      MOV    A,dE
+045D 3500    R      ADDC   A,En
+045F FA             MOV    R2,A
+0460 EB             MOV    A,R3
+0461 2500    R      ADD    A,Ep+01H
+0463 F500    R      MOV    En+01H,A
+0465 EA             MOV    A,R2
+0466 3500    R      ADDC   A,Ep
+0468 F500    R      MOV    En,A
+046A 8016           SJMP   ?NXT145
+046C         ?ELSE108:
+                                           ; SOURCE LINE # 333 
+046C AC00    R      MOV    R4,Ep
+046E AD00    R      MOV    R5,Ep+01H
+0470 E4             CLR    A
+0471 FE             MOV    R6,A
+0472 7F02           MOV    R7,#002H
+0474 120000  R      LCALL  ?C_IMUL
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 25
+
+0477 E500    R      MOV    A,En+01H
+0479 C3             CLR    C
+047A 9F             SUBB   A,R7
+047B F500    R      MOV    En+01H,A
+047D E500    R      MOV    A,En
+047F 9E             SUBB   A,R6
+0480 F500    R      MOV    En,A
+0482         ?NXT145:
+                                           ; SOURCE LINE # 334 
+0482 AE00    R      MOV    R6,En
+0484 AF00    R      MOV    R7,En+01H
+0486 120000  R      LCALL  _writeDAC
+0489         ?NXT143:
+                                           ; SOURCE LINE # 336 
+0489 E500    R      MOV    A,DLY
+048B 6007           JZ     ?NXT146
+048D C200    R      CLR    Ask
+048F AF00    R      MOV    R7,DLY
+0491 120000  R      LCALL  _delay_ms
+0494         ?NXT146:
+                                           ; SOURCE LINE # 337 
+0494 120000  R      LCALL  Get3V
+0497 300005  R      JNB    EnData,?NXT147
+049A 7F55           MOV    R7,#055H
+049C 120000  R      LCALL  _SendData
+049F         ?NXT147:
+                                           ; SOURCE LINE # 338 
+049F D200    R      SETB   EnData
+                                           ; SOURCE LINE # 339 
+04A1 E500    R      MOV    A,Command
+04A3 B4880D         CJNE   A,#088H,?NXT148
+04A6 E500    R      MOV    A,En+01H
+04A8 C3             CLR    C
+04A9 9500    R      SUBB   A,Ep+01H
+04AB F500    R      MOV    En+01H,A
+04AD E500    R      MOV    A,En
+04AF 9500    R      SUBB   A,Ep
+04B1 F500    R      MOV    En,A
+04B3         ?NXT148:
+                                           ; SOURCE LINE # 340 
+04B3 E500    R      MOV    A,Command
+04B5 B48914         CJNE   A,#089H,?NXT149
+04B8 E500    R      MOV    A,dE+01H
+04BA 2500    R      ADD    A,En+01H
+04BC FB             MOV    R3,A
+04BD E500    R      MOV    A,dE
+04BF 3500    R      ADDC   A,En
+04C1 FA             MOV    R2,A
+04C2 EB             MOV    A,R3
+04C3 2500    R      ADD    A,Ep+01H
+04C5 F500    R      MOV    En+01H,A
+04C7 EA             MOV    A,R2
+04C8 3500    R      ADDC   A,Ep
+04CA F500    R      MOV    En,A
+04CC         ?NXT149:
+                                           ; SOURCE LINE # 341 
+04CC E500    R      MOV    A,dTx
+04CE 6014           JZ     ?NXT150
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 26
+
+04D0 E500    R      MOV    A,Command
+04D2 6489           XRL    A,#089H
+04D4 600E           JZ     ?NXT150
+                                           ; SOURCE LINE # 342 
+04D6 AE00    R      MOV    R6,En
+04D8 AF00    R      MOV    R7,En+01H
+04DA 120000  R      LCALL  _writeDAC
+04DD C200    R      CLR    Ask
+04DF AF00    R      MOV    R7,dTx
+04E1 120000  R      LCALL  _delay_ms
+04E4         ?NXT150:
+                                           ; SOURCE LINE # 343 
+04E4 E500    R      MOV    A,Command
+04E6 B4870C         CJNE   A,#087H,?NXT151
+04E9 E500    R      MOV    A,dE+01H
+04EB 2500    R      ADD    A,En+01H
+04ED F500    R      MOV    En+01H,A
+04EF E500    R      MOV    A,dE
+04F1 3500    R      ADDC   A,En
+04F3 F500    R      MOV    En,A
+04F5         ?NXT151:
+                                           ; SOURCE LINE # 344 
+04F5 E500    R      MOV    A,Command
+04F7 B4890C         CJNE   A,#089H,?NXT152
+04FA E500    R      MOV    A,Ep+01H
+04FC 2500    R      ADD    A,En+01H
+04FE F500    R      MOV    En+01H,A
+0500 E500    R      MOV    A,Ep
+0502 3500    R      ADDC   A,En
+0504 F500    R      MOV    En,A
+0506         ?NXT152:
+                                           ; SOURCE LINE # 345 
+0506 E500    R      MOV    A,Command
+0508 6488           XRL    A,#088H
+050A 6007           JZ     ?NXT153
+050C AE00    R      MOV    R6,En
+050E AF00    R      MOV    R7,En+01H
+0510 120000  R      LCALL  _writeDAC
+0513         ?NXT153:
+                                           ; SOURCE LINE # 346 
+0513 E500    R      MOV    A,Command
+0515 B4890B         CJNE   A,#089H,?TEST4
+                                           ; SOURCE LINE # 348 
+0518 E500    R      MOV    A,DLY
+051A 6007           JZ     ?TEST4
+051C C200    R      CLR    Ask
+051E AF00    R      MOV    R7,DLY
+0520 120000  R      LCALL  _delay_ms
+0523         ?TEST4:
+0523 E500    R      MOV    A,N+01H
+0525 1500    R      DEC    N+01H
+0527 7002           JNZ    ?LAB98
+0529 1500    R      DEC    N
+052B         ?LAB98:
+052B E500    R      MOV    A,N
+052D 4500    R      ORL    A,N+01H
+052F 6003           JZ     $ + 5
+0531 020000  R      LJMP   ?DO4
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 27
+
+0534         ?NXT141:
+                                           ; SOURCE LINE # 352 
+0534 C2A9           CLR    ET0
+                                           ; SOURCE LINE # 353 
+0536 120000  R      LCALL  ShakerOFF
+                                           ; SOURCE LINE # 354 
+0539 120000  R      LCALL  SetT0_50ms
+                                           ; SOURCE LINE # 355 
+053C 020000  R      LJMP   ?WHILE27
+053F         ?NXT139:
+                                           ; SOURCE LINE # 359 
+053F E500    R      MOV    A,Command
+0541 B48A05         CJNE   A,#08AH,?NXT156
+0544 C2A3           CLR    EQUV
+0546 020000  R      LJMP   ?WHILE27
+0549         ?NXT156:
+                                           ; SOURCE LINE # 360 
+0549 E500    R      MOV    A,Command
+054B B48B05         CJNE   A,#08BH,?NXT157
+054E D2A3           SETB   EQUV
+0550 020000  R      LJMP   ?WHILE27
+0553         ?NXT157:
+                                           ; SOURCE LINE # 362 
+0553 E500    R      MOV    A,Command
+0555 B48C02         CJNE   A,#08CH,$ + 5
+0558 8003           SJMP   $ + 5
+055A 020000  R      LJMP   ?NXT158
+                                           ; SOURCE LINE # 364 
+055D 120000  R      LCALL  RX
+0560 EF             MOV    A,R7
+0561 33             RLC    A
+0562 95E0           SUBB   A,ACC
+0564 F500    R      MOV    Nbros,A
+0566 8F00    R      MOV    Nbros+01H,R7
+                                           ; SOURCE LINE # 365 
+0568 E4             CLR    A
+0569 F500    R      MOV    b1,A
+056B         ?WHILE32:
+                                           ; SOURCE LINE # 366 
+056B E4             CLR    A
+056C B50005  R      CJNE   A,Nbros,?LAB99
+056F E500    R      MOV    A,b1
+0571 B50000  R      CJNE   A,Nbros+01H,?LAB99
+0574         ?LAB99:
+0574 501E           JNC    ?NXT159
+                                           ; SOURCE LINE # 368 
+0576 120000  R      LCALL  RX
+0579 C007           PUSH   AR7
+057B 120000  R      LCALL  RX
+057E 8F05           MOV    AR5,R7
+0580 D007           POP    AR7
+0582 120000  R      LCALL  _chars_to_int
+0585 E500    R      MOV    A,b1
+0587 23             RL     A
+0588 2400    R      ADD    A,#Ebros
+058A F8             MOV    R0,A
+058B A606           MOV    @R0,AR6
+058D 08             INC    R0
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 28
+
+058E A607           MOV    @R0,AR7
+                                           ; SOURCE LINE # 369 
+0590 0500    R      INC    b1
+0592 80D7           SJMP   ?WHILE32
+0594         ?NXT159:
+                                           ; SOURCE LINE # 371 
+0594 120000  R      LCALL  RX
+0597 8F00    R      MOV    DLY,R7
+                                           ; SOURCE LINE # 372 
+0599 120000  R      LCALL  RX
+059C C007           PUSH   AR7
+059E 120000  R      LCALL  RX
+05A1 8F05           MOV    AR5,R7
+05A3 D007           POP    AR7
+05A5 120000  R      LCALL  _chars_to_int
+05A8 8E00    R      MOV    N,R6
+05AA 8F00    R      MOV    N+01H,R7
+                                           ; SOURCE LINE # 373 
+05AC D2B4           SETB   UVI
+                                           ; SOURCE LINE # 374 
+05AE 120000  R      LCALL  ShakerOFF
+                                           ; SOURCE LINE # 375 
+05B1 120000  R      LCALL  SetT0_1ms
+                                           ; SOURCE LINE # 376 
+05B4 E4             CLR    A
+05B5 F500    R      MOV    b1,A
+05B7         ?DO5:
+                                           ; SOURCE LINE # 379 
+05B7 E500    R      MOV    A,b1
+05B9 23             RL     A
+05BA 2400    R      ADD    A,#Ebros
+05BC F8             MOV    R0,A
+05BD 8606           MOV    AR6,@R0
+05BF 08             INC    R0
+05C0 8607           MOV    AR7,@R0
+05C2 120000  R      LCALL  _writeDAC
+                                           ; SOURCE LINE # 380 
+05C5 850000  R      MOV    Npt,N
+05C8 850000  R      MOV    Npt+01H,N+01H
+                                           ; SOURCE LINE # 381 
+05CB C200    R      CLR    Ask
+05CD AF00    R      MOV    R7,DLY
+05CF 120000  R      LCALL  _delay_ms
+05D2         ?WHILE33:
+                                           ; SOURCE LINE # 382 
+05D2 E500    R      MOV    A,Npt
+05D4 4500    R      ORL    A,Npt+01H
+05D6 6017           JZ     ?NXT161
+                                           ; SOURCE LINE # 384 
+05D8 300002  R      JNB    cm,?NXT162
+05DB 8012           SJMP   ?NXT161
+05DD         ?NXT162:
+                                           ; SOURCE LINE # 385 
+05DD 120000  R      LCALL  Get3V
+05E0 7F55           MOV    R7,#055H
+05E2 120000  R      LCALL  _SendData
+                                           ; SOURCE LINE # 386 
+05E5 E500    R      MOV    A,Npt+01H
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 29
+
+05E7 1500    R      DEC    Npt+01H
+05E9 70E7           JNZ    ?WHILE33
+05EB 1500    R      DEC    Npt
+05ED 80E3           SJMP   ?WHILE33
+05EF         ?NXT161:
+                                           ; SOURCE LINE # 388 
+05EF 300002  R      JNB    cm,?NXT163
+05F2 8010           SJMP   ?NXT160
+05F4         ?NXT163:
+                                           ; SOURCE LINE # 389 
+05F4 0500    R      INC    b1
+05F6 E500    R      MOV    A,Nbros+01H
+05F8 1500    R      DEC    Nbros+01H
+05FA 7002           JNZ    ?LAB102
+05FC 1500    R      DEC    Nbros
+05FE         ?LAB102:
+05FE E500    R      MOV    A,Nbros
+0600 4500    R      ORL    A,Nbros+01H
+0602 70B3           JNZ    ?DO5
+0604         ?NXT160:
+                                           ; SOURCE LINE # 392 
+0604 C2A9           CLR    ET0
+                                           ; SOURCE LINE # 393 
+0606 120000  R      LCALL  ShakerOFF
+                                           ; SOURCE LINE # 394 
+0609 120000  R      LCALL  SetT0_50ms
+                                           ; SOURCE LINE # 395 
+060C 020000  R      LJMP   ?WHILE27
+060F         ?NXT158:
+                                           ; SOURCE LINE # 398 
+060F E500    R      MOV    A,Command
+0611 648D           XRL    A,#08DH
+0613 6010           JZ     ?LAB103
+0615 E500    R      MOV    A,Command
+0617 648E           XRL    A,#08EH
+0619 600A           JZ     ?LAB103
+061B E500    R      MOV    A,Command
+061D B48F02         CJNE   A,#08FH,$ + 5
+0620 8003           SJMP   $ + 5
+0622 020000  R      LJMP   ?NXT164
+0625         ?LAB103:
+                                           ; SOURCE LINE # 401 
+0625 120000  R      LCALL  RX
+0628 C007           PUSH   AR7
+062A 120000  R      LCALL  RX
+062D 8F05           MOV    AR5,R7
+062F D007           POP    AR7
+0631 120000  R      LCALL  _chars_to_int
+0634 8E00    R      MOV    i,R6
+0636 8F00    R      MOV    i+01H,R7
+                                           ; SOURCE LINE # 402 
+0638 120000  R      LCALL  RX
+063B C007           PUSH   AR7
+063D 120000  R      LCALL  RX
+0640 8F05           MOV    AR5,R7
+0642 D007           POP    AR7
+0644 120000  R      LCALL  _chars_to_int
+0647 8E00    R      MOV    Sec,R6
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 30
+
+0649 8F00    R      MOV    Sec+01H,R7
+                                           ; SOURCE LINE # 403 
+064B E500    R      MOV    A,Sec
+064D 4500    R      ORL    A,Sec+01H
+064F 7003           JNZ    $ + 5
+0651 020000  R      LJMP   ?WHILE27
+                                           ; SOURCE LINE # 405 
+0654 E4             CLR    A
+0655 F500    R      MOV    En,A
+0657 F500    R      MOV    En+01H,A
+0659 AE00    R      MOV    R6,En
+065B AF00    R      MOV    R7,En+01H
+065D 120000  R      LCALL  _writeDAC
+                                           ; SOURCE LINE # 406 
+0660 A2A2           MOV    C,SCALE
+0662 9200    R      MOV    c,C
+0664 C2A2           CLR    SCALE
+                                           ; SOURCE LINE # 407 
+0666 E500    R      MOV    A,Command
+0668 B48D04         CJNE   A,#08DH,?NXT166
+066B C283           CLR    CEL1
+066D C280           CLR    GATE1
+066F         ?NXT166:
+                                           ; SOURCE LINE # 408 
+066F E500    R      MOV    A,Command
+0671 B48E04         CJNE   A,#08EH,?NXT167
+0674 C284           CLR    CEL2
+0676 C281           CLR    GATE2
+0678         ?NXT167:
+                                           ; SOURCE LINE # 409 
+0678 E500    R      MOV    A,Command
+067A B48F04         CJNE   A,#08FH,?NXT168
+067D C285           CLR    CEL3
+067F C282           CLR    GATE3
+0681         ?NXT168:
+                                           ; SOURCE LINE # 410 
+0681 120000  R      LCALL  SetT0_50ms
+0684 D2A9           SETB   ET0
+0686 C200    R      CLR    SecDone
+                                           ; SOURCE LINE # 411 
+0688 C299           CLR    TI
+068A C298           CLR    RI
+068C C200    R      CLR    TransDO
+068E D2AC           SETB   ES
+0690         ?DO6:
+                                           ; SOURCE LINE # 414 
+0690 300003  R      JNB    cm,?NXT170
+0693 020000  R      LJMP   ?NXT169
+0696         ?NXT170:
+                                           ; SOURCE LINE # 415 
+0696 C2AF           CLR    EA
+0698 D2A0           SETB   MEAS
+069A         000000000000000 
+                                           ; SOURCE LINE # 417 
+069F C296           CLR    CONV
+06A1 D296           SETB   CONV
+                                           ; SOURCE LINE # 418 
+06A3 C2A0           CLR    MEAS
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 31
+
+06A5 D2AF           SETB   EA
+                                           ; SOURCE LINE # 419 
+06A7 120000  R      LCALL  ADC_V
+06AA 8E00    R      MOV    Ix,R6
+06AC 8F00    R      MOV    Ix+01H,R7
+                                           ; SOURCE LINE # 420 
+06AE E500    R      MOV    A,i+01H
+06B0 C3             CLR    C
+06B1 9500    R      SUBB   A,Ix+01H
+06B3 FB             MOV    R3,A
+06B4 E500    R      MOV    A,i
+06B6 9500    R      SUBB   A,Ix
+06B8 FA             MOV    R2,A
+06B9 E500    R      MOV    A,En+01H
+06BB C3             CLR    C
+06BC 9B             SUBB   A,R3
+06BD F500    R      MOV    En+01H,A
+06BF E500    R      MOV    A,En
+06C1 9A             SUBB   A,R2
+06C2 F500    R      MOV    En,A
+                                           ; SOURCE LINE # 421 
+06C4 6480           XRL    A,#080H
+06C6 B46002         CJNE   A,#060H,?LAB107
+06C9 E500    R      MOV    A,En+01H
+06CB         ?LAB107:
+06CB 5006           JNC    ?NXT171
+06CD 7500E0  R      MOV    En,#0E0H
+06D0 E4             CLR    A
+06D1 F500    R      MOV    En+01H,A
+06D3         ?NXT171:
+                                           ; SOURCE LINE # 422 
+06D3 E500    R      MOV    A,En
+06D5 6480           XRL    A,#080H
+06D7 B49F06         CJNE   A,#09FH,?LAB109
+06DA E500    R      MOV    A,En+01H
+06DC B4FF01         CJNE   A,#0FFH,?LAB109
+06DF D3             SETB   C
+06E0         ?LAB109:
+06E0 4006           JC     ?NXT172
+06E2 75001F  R      MOV    En,#01FH
+06E5 7500FF  R      MOV    En+01H,#0FFH
+06E8         ?NXT172:
+                                           ; SOURCE LINE # 423 
+06E8 AE00    R      MOV    R6,En
+06EA AF00    R      MOV    R7,En+01H
+06EC 120000  R      LCALL  _writeDAC
+                                           ; SOURCE LINE # 424 
+06EF 30002F  R      JNB    SecDone,?TEST6
+                                           ; SOURCE LINE # 426 
+06F2 C200    R      CLR    SecDone
+                                           ; SOURCE LINE # 427 
+06F4 7FD2           MOV    R7,#0D2H
+06F6 120000  R      LCALL  _TX
+                                           ; SOURCE LINE # 428 
+06F9 AE00    R      MOV    R6,Sec
+06FB AF00    R      MOV    R7,Sec+01H
+06FD 120000  R      LCALL  _Lo
+0700 120000  R      LCALL  _TX
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 32
+
+0703 AE00    R      MOV    R6,Sec
+0705 AF00    R      MOV    R7,Sec+01H
+0707 120000  R      LCALL  _Hi
+070A 120000  R      LCALL  _TX
+                                           ; SOURCE LINE # 429 
+070D AE00    R      MOV    R6,Ix
+070F AF00    R      MOV    R7,Ix+01H
+0711 120000  R      LCALL  _Lo
+0714 120000  R      LCALL  _TX
+0717 AE00    R      MOV    R6,Ix
+0719 AF00    R      MOV    R7,Ix+01H
+071B 120000  R      LCALL  _Hi
+071E 120000  R      LCALL  _TX
+0721         ?TEST6:
+0721 E500    R      MOV    A,Sec
+0723 4500    R      ORL    A,Sec+01H
+0725 6003           JZ     $ + 5
+0727 020000  R      LJMP   ?DO6
+072A         ?NXT169:
+                                           ; SOURCE LINE # 433 
+072A C2A9           CLR    ET0
+                                           ; SOURCE LINE # 434 
+072C 120000  R      LCALL  ShakerOFF
+                                           ; SOURCE LINE # 435 
+072F A200    R      MOV    C,c
+0731 92A2           MOV    SCALE,C
+                                           ; SOURCE LINE # 436 
+0733 D283           SETB   CEL1
+0735 D284           SETB   CEL2
+0737 D285           SETB   CEL3
+                                           ; SOURCE LINE # 437 
+0739 D280           SETB   GATE1
+073B D281           SETB   GATE2
+073D D282           SETB   GATE3
+                                           ; SOURCE LINE # 439 
+073F 020000  R      LJMP   ?WHILE27
+0742         ?NXT164:
+                                           ; SOURCE LINE # 442 
+0742 E500    R      MOV    A,Command
+0744 B49002         CJNE   A,#090H,$ + 5
+0747 8003           SJMP   $ + 5
+0749 020000  R      LJMP   ?NXT174
+                                           ; SOURCE LINE # 444 
+074C D2A4           SETB   ANAL
+                                           ; SOURCE LINE # 445 
+074E D2B4           SETB   UVI
+                                           ; SOURCE LINE # 446 
+0750 120000  R      LCALL  ShakerOFF
+                                           ; SOURCE LINE # 447 
+0753 120000  R      LCALL  RX
+0756 C007           PUSH   AR7
+0758 120000  R      LCALL  RX
+075B 8F05           MOV    AR5,R7
+075D D007           POP    AR7
+075F 120000  R      LCALL  _chars_to_int
+0762 8E00    R      MOV    En,R6
+0764 8F00    R      MOV    En+01H,R7
+                                           ; SOURCE LINE # 448 
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 33
+
+0766 AE00    R      MOV    R6,En
+0768 AF00    R      MOV    R7,En+01H
+076A 120000  R      LCALL  _writeDAC
+                                           ; SOURCE LINE # 449 
+076D 120000  R      LCALL  RX
+0770 C007           PUSH   AR7
+0772 120000  R      LCALL  RX
+0775 8F05           MOV    AR5,R7
+0777 D007           POP    AR7
+0779 120000  R      LCALL  _chars_to_int
+077C 8E00    R      MOV    dE,R6
+077E 8F00    R      MOV    dE+01H,R7
+                                           ; SOURCE LINE # 450 
+0780 120000  R      LCALL  RX
+0783 8F00    R      MOV    dTx,R7
+                                           ; SOURCE LINE # 451 
+0785 120000  R      LCALL  RX
+0788 8F00    R      MOV    Tint,R7
+                                           ; SOURCE LINE # 452 
+078A 120000  R      LCALL  RX
+078D C007           PUSH   AR7
+078F 120000  R      LCALL  RX
+0792 8F05           MOV    AR5,R7
+0794 D007           POP    AR7
+0796 120000  R      LCALL  _chars_to_int
+0799 8E00    R      MOV    N,R6
+079B 8F00    R      MOV    N+01H,R7
+                                           ; SOURCE LINE # 453 
+079D E500    R      MOV    A,dTx
+079F 2500    R      ADD    A,Tint
+07A1 FD             MOV    R5,A
+07A2 E4             CLR    A
+07A3 3400           ADDC   A,#000H
+07A5 F500    R      MOV    i,A
+07A7 8D00    R      MOV    i+01H,R5
+                                           ; SOURCE LINE # 454 
+07A9 AC00    R      MOV    R4,dE
+07AB AD00    R      MOV    R5,dE+01H
+07AD 7E03           MOV    R6,#003H
+07AF 7FE8           MOV    R7,#0E8H
+07B1 120000  R      LCALL  ?C_IMUL
+07B4 EF             MOV    A,R7
+07B5 F4             CPL    A
+07B6 FF             MOV    R7,A
+07B7 EE             MOV    A,R6
+07B8 F4             CPL    A
+07B9 FE             MOV    R6,A
+07BA 0F             INC    R7
+07BB EF             MOV    A,R7
+07BC 7001           JNZ    ?LAB111
+07BE 0E             INC    R6
+07BF         ?LAB111:
+07BF AC00    R      MOV    R4,i
+07C1 AD00    R      MOV    R5,i+01H
+07C3 120000  R      LCALL  ?C_SIDIV
+07C6 E4             CLR    A
+07C7 FC             MOV    R4,A
+07C8 7D0A           MOV    R5,#00AH
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 34
+
+07CA 120000  R      LCALL  ?C_IMUL
+07CD 8E00    R      MOV    i,R6
+07CF 8F00    R      MOV    i+01H,R7
+                                           ; SOURCE LINE # 455 
+07D1 E500    R      MOV    A,i
+07D3 6480           XRL    A,#080H
+07D5 B49F06         CJNE   A,#09FH,?LAB112
+07D8 E500    R      MOV    A,i+01H
+07DA B4FF01         CJNE   A,#0FFH,?LAB112
+07DD D3             SETB   C
+07DE         ?LAB112:
+07DE 4006           JC     ?NXT175
+07E0 75001F  R      MOV    i,#01FH
+07E3 7500FF  R      MOV    i+01H,#0FFH
+07E6         ?NXT175:
+                                           ; SOURCE LINE # 456 
+07E6 E500    R      MOV    A,i
+07E8 6480           XRL    A,#080H
+07EA B46002         CJNE   A,#060H,?LAB114
+07ED E500    R      MOV    A,i+01H
+07EF         ?LAB114:
+07EF 5006           JNC    ?NXT176
+07F1 7500E0  R      MOV    i,#0E0H
+07F4 E4             CLR    A
+07F5 F500    R      MOV    i+01H,A
+07F7         ?NXT176:
+                                           ; SOURCE LINE # 457 
+07F7 D2A5           SETB   INTGR
+07F9 AE00    R      MOV    R6,i
+07FB AF00    R      MOV    R7,i+01H
+07FD 120000  R      LCALL  _writeDAC
+                                           ; SOURCE LINE # 458 
+0800 120000  R      LCALL  SetT0_1ms
+0803         ?DO7:
+                                           ; SOURCE LINE # 461 
+0803 300008  R      JNB    cm,?NXT178
+0806 D286           SETB   CEL4
+0808 C2A5           CLR    INTGR
+080A C2A4           CLR    ANAL
+080C 806D           SJMP   ?NXT177
+080E         ?NXT178:
+                                           ; SOURCE LINE # 463 
+080E 120000  R      LCALL  Get3V
+0811 7F55           MOV    R7,#055H
+0813 120000  R      LCALL  _SendData
+                                           ; SOURCE LINE # 464 
+0816 E500    R      MOV    A,En+01H
+0818 2500    R      ADD    A,dE+01H
+081A F500    R      MOV    En+01H,A
+081C E500    R      MOV    A,En
+081E 3500    R      ADDC   A,dE
+0820 F500    R      MOV    En,A
+                                           ; SOURCE LINE # 465 
+0822 C286           CLR    CEL4
+0824         ?WHILE34:
+                                           ; SOURCE LINE # 468 
+0824 300002  R      JNB    cm,?NXT180
+0827 8042           SJMP   ?NXT179
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 35
+
+0829         ?NXT180:
+                                           ; SOURCE LINE # 469 
+0829 120000  R      LCALL  readADC
+082C 8E00    R      MOV    i,R6
+082E 8F00    R      MOV    i+01H,R7
+                                           ; SOURCE LINE # 470 
+0830 E500    R      MOV    A,dE
+0832 6480           XRL    A,#080H
+0834 B48006         CJNE   A,#080H,?LAB118
+0837 E500    R      MOV    A,dE+01H
+0839 B40001         CJNE   A,#000H,?LAB118
+083C D3             SETB   C
+083D         ?LAB118:
+083D 4013           JC     ?LAB117
+083F 8500F0  R      MOV    B,En
+0842 B2F7           CPL    B.7
+0844 E500    R      MOV    A,i
+0846 6480           XRL    A,#080H
+0848 B5F005         CJNE   A,B,?LAB120
+084B E500    R      MOV    A,i+01H
+084D B50000  R      CJNE   A,En+01H,?LAB120
+0850         ?LAB120:
+0850 5019           JNC    ?NXT179
+0852         ?LAB117:
+0852 E500    R      MOV    A,dE
+0854 30E7CD         JNB    ACC.7,?WHILE34
+0857 8500F0  R      MOV    B,En
+085A B2F7           CPL    B.7
+085C E500    R      MOV    A,i
+085E 6480           XRL    A,#080H
+0860 B5F006         CJNE   A,B,?LAB123
+0863 E500    R      MOV    A,i+01H
+0865 B50001  R      CJNE   A,En+01H,?LAB123
+0868 D3             SETB   C
+0869         ?LAB123:
+0869 50B9           JNC    ?WHILE34
+086B         ?NXT179:
+                                           ; SOURCE LINE # 472 
+086B D286           SETB   CEL4
+086D E500    R      MOV    A,N+01H
+086F 1500    R      DEC    N+01H
+0871 7002           JNZ    ?LAB125
+0873 1500    R      DEC    N
+0875         ?LAB125:
+0875 E500    R      MOV    A,N
+0877 4500    R      ORL    A,N+01H
+0879 7088           JNZ    ?DO7
+087B         ?NXT177:
+                                           ; SOURCE LINE # 475 
+087B D280           SETB   GATE1
+087D D281           SETB   GATE2
+087F D282           SETB   GATE3
+                                           ; SOURCE LINE # 476 
+0881 AE00    R      MOV    R6,En
+0883 AF00    R      MOV    R7,En+01H
+0885 120000  R      LCALL  _writeDAC
+                                           ; SOURCE LINE # 477 
+0888 C2A4           CLR    ANAL
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 36
+
+088A C2A5           CLR    INTGR
+                                           ; SOURCE LINE # 478 
+088C C2A9           CLR    ET0
+                                           ; SOURCE LINE # 479 
+088E 120000  R      LCALL  ShakerOFF
+                                           ; SOURCE LINE # 480 
+0891 120000  R      LCALL  SetT0_50ms
+                                           ; SOURCE LINE # 481 
+0894 020000  R      LJMP   ?WHILE27
+0897         ?NXT174:
+                                           ; SOURCE LINE # 484 
+0897 E500    R      MOV    A,Command
+0899 B49102         CJNE   A,#091H,$ + 5
+089C 8003           SJMP   $ + 5
+089E 020000  R      LJMP   ?NXT182
+                                           ; SOURCE LINE # 486 
+08A1 E4             CLR    A
+08A2 F500    R      MOV    j,A
+08A4         ?WHILE35:
+                                           ; SOURCE LINE # 487 
+08A4 E500    R      MOV    A,j
+08A6 B40A00         CJNE   A,#00AH,?LAB126
+08A9         ?LAB126:
+08A9 500E           JNC    ?NXT183
+08AB 120000  R      LCALL  RX
+08AE E500    R      MOV    A,j
+08B0 2400    R      ADD    A,#strLimit
+08B2 F8             MOV    R0,A
+08B3 A607           MOV    @R0,AR7
+08B5 0500    R      INC    j
+08B7 80EB           SJMP   ?WHILE35
+08B9         ?NXT183:
+                                           ; SOURCE LINE # 488 
+08B9 200039  R      JB     LimitEnable,?ELSE140
+                                           ; SOURCE LINE # 490 
+08BC E4             CLR    A
+08BD FE             MOV    R6,A
+08BE FF             MOV    R7,A
+08BF 7D01           MOV    R5,#001H
+08C1 120000  R      LCALL  _WriteEEPROM
+                                           ; SOURCE LINE # 491 
+08C4 E4             CLR    A
+08C5 F500    R      MOV    j,A
+08C7         ?WHILE36:
+                                           ; SOURCE LINE # 492 
+08C7 E500    R      MOV    A,j
+08C9 B40A00         CJNE   A,#00AH,?LAB128
+08CC         ?LAB128:
+08CC 5017           JNC    ?NXT185
+08CE E500    R      MOV    A,j
+08D0 2401           ADD    A,#001H
+08D2 FF             MOV    R7,A
+08D3 E4             CLR    A
+08D4 3400           ADDC   A,#000H
+08D6 FE             MOV    R6,A
+08D7 E500    R      MOV    A,j
+08D9 2400    R      ADD    A,#strLimit
+08DB F8             MOV    R0,A
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 37
+
+08DC 8605           MOV    AR5,@R0
+08DE 120000  R      LCALL  _WriteEEPROM
+08E1 0500    R      INC    j
+08E3 80E2           SJMP   ?WHILE36
+08E5         ?NXT185:
+                                           ; SOURCE LINE # 493 
+08E5 D200    R      SETB   LimitEnable
+08E7 C200    R      CLR    TimeExpired
+                                           ; SOURCE LINE # 494 
+08E9 7B05           MOV    R3,#005H
+08EB 7A00    R      MOV    R2,#HIGH (strSet)
+08ED 7900    R      MOV    R1,#LOW (strSet)
+08EF 120000  R      LCALL  _PutStr
+08F2 020000  R      LJMP   ?WHILE27
+08F5         ?ELSE140:
+                                           ; SOURCE LINE # 498 
+08F5 E4             CLR    A
+08F6 F500    R      MOV    j,A
+08F8         ?WHILE37:
+                                           ; SOURCE LINE # 499 
+08F8 E500    R      MOV    A,j
+08FA B40800         CJNE   A,#008H,?LAB130
+08FD         ?LAB130:
+08FD 502F           JNC    ?NXT186
+                                           ; SOURCE LINE # 502 
+08FF E500    R      MOV    A,j
+0901 2400    R      ADD    A,#strLimit
+0903 F8             MOV    R0,A
+0904 E6             MOV    A,@R0
+0905 C0E0           PUSH   ACC
+0907 E500    R      MOV    A,j
+0909 2401           ADD    A,#001H
+090B FF             MOV    R7,A
+090C E4             CLR    A
+090D 3400           ADDC   A,#000H
+090F FE             MOV    R6,A
+0910 120000  R      LCALL  _ReadEEPROM
+0913 EF             MOV    A,R7
+0914 D0F0           POP    B
+0916 65F0           XRL    A,B
+0918 6010           JZ     ?NXT187
+091A E500    R      MOV    A,j
+091C 2400    R      ADD    A,#strLimit
+091E F9             MOV    R1,A
+091F E500    R      MOV    A,j
+0921 900000  R      MOV    DPTR,#UniversalPassword
+0924 93             MOVC   A,@A+DPTR
+0925 67             XRL    A,@R1
+0926 6002           JZ     ?NXT187
+0928 8004           SJMP   ?NXT186
+092A         ?NXT187:
+                                           ; SOURCE LINE # 503 
+092A 0500    R      INC    j
+092C 80CA           SJMP   ?WHILE37
+092E         ?NXT186:
+                                           ; SOURCE LINE # 505 
+092E E500    R      MOV    A,j
+0930 B4086A         CJNE   A,#008H,?ELSE142
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 38
+
+                                           ; SOURCE LINE # 507 
+0933 AF00    R      MOV    R7,strLimit+09H
+0935 AD00    R      MOV    R5,strLimit+0AH
+0937 120000  R      LCALL  _chars_to_int
+093A 8E00    R      MOV    i,R6
+093C 8F00    R      MOV    i+01H,R7
+                                           ; SOURCE LINE # 508 
+093E E500    R      MOV    A,i+01H
+0940 64AF           XRL    A,#0AFH
+0942 4500    R      ORL    A,i
+0944 7015           JNZ    ?ELSE143
+                                           ; SOURCE LINE # 510 
+0946 E4             CLR    A
+0947 FE             MOV    R6,A
+0948 FF             MOV    R7,A
+0949 7DFF           MOV    R5,#0FFH
+094B 120000  R      LCALL  _WriteEEPROM
+                                           ; SOURCE LINE # 511 
+094E C200    R      CLR    LimitEnable
+                                           ; SOURCE LINE # 512 
+0950 7B05           MOV    R3,#005H
+0952 7A00    R      MOV    R2,#HIGH (strRemove)
+0954 7900    R      MOV    R1,#LOW (strRemove)
+0956 120000  R      LCALL  _PutStr
+0959 803B           SJMP   ?NXT189
+095B         ?ELSE143:
+                                           ; SOURCE LINE # 516 
+095B E4             CLR    A
+095C FE             MOV    R6,A
+095D 7F09           MOV    R7,#009H
+095F C006           PUSH   AR6
+0961 C007           PUSH   AR7
+0963 AE00    R      MOV    R6,i
+0965 AF00    R      MOV    R7,i+01H
+0967 120000  R      LCALL  _Hi
+096A 8F05           MOV    AR5,R7
+096C D007           POP    AR7
+096E D006           POP    AR6
+0970 120000  R      LCALL  _WriteEEPROM
+                                           ; SOURCE LINE # 517 
+0973 E4             CLR    A
+0974 FE             MOV    R6,A
+0975 7F0A           MOV    R7,#00AH
+0977 C006           PUSH   AR6
+0979 C007           PUSH   AR7
+097B AE00    R      MOV    R6,i
+097D AF00    R      MOV    R7,i+01H
+097F 120000  R      LCALL  _Lo
+0982 8F05           MOV    AR5,R7
+0984 D007           POP    AR7
+0986 D006           POP    AR6
+0988 120000  R      LCALL  _WriteEEPROM
+                                           ; SOURCE LINE # 518 
+098B C200    R      CLR    TimeExpired
+                                           ; SOURCE LINE # 519 
+098D 7B05           MOV    R3,#005H
+098F 7A00    R      MOV    R2,#HIGH (strSetNew)
+0991 7900    R      MOV    R1,#LOW (strSetNew)
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 39
+
+0993 120000  R      LCALL  _PutStr
+0996         ?NXT189:
+                                           ; SOURCE LINE # 521 
+0996 C2AB           CLR    STIR
+0998 D290           SETB   StirDo
+099A 020000  R      LJMP   ?WHILE27
+099D         ?ELSE142:
+                                           ; SOURCE LINE # 523 
+099D 7B05           MOV    R3,#005H
+099F 7A00    R      MOV    R2,#HIGH (strBad)
+09A1 7900    R      MOV    R1,#LOW (strBad)
+09A3 120000  R      LCALL  _PutStr
+                                           ; SOURCE LINE # 525 
+09A6 020000  R      LJMP   ?WHILE27
+09A9         ?NXT182:
+                                           ; SOURCE LINE # 528 
+09A9 E500    R      MOV    A,Command
+09AB B49227         CJNE   A,#092H,?NXT190
+                                           ; SOURCE LINE # 530 
+09AE 20000D  R      JB     LimitEnable,?ELSE145
+                                           ; SOURCE LINE # 531 
+09B1 7FFF           MOV    R7,#0FFH
+09B3 120000  R      LCALL  _TX
+09B6 7FFF           MOV    R7,#0FFH
+09B8 120000  R      LCALL  _TX
+09BB 020000  R      LJMP   ?WHILE27
+09BE         ?ELSE145:
+                                           ; SOURCE LINE # 533 
+09BE E4             CLR    A
+09BF FE             MOV    R6,A
+09C0 7F0A           MOV    R7,#00AH
+09C2 120000  R      LCALL  _ReadEEPROM
+09C5 120000  R      LCALL  _TX
+09C8 E4             CLR    A
+09C9 FE             MOV    R6,A
+09CA 7F09           MOV    R7,#009H
+09CC 120000  R      LCALL  _ReadEEPROM
+09CF 120000  R      LCALL  _TX
+                                           ; SOURCE LINE # 534 
+09D2 020000  R      LJMP   ?WHILE27
+09D5         ?NXT190:
+                                           ; SOURCE LINE # 536 
+09D5 D2AC           SETB   ES
+09D7 020000  R      LJMP   ?WHILE27
+
+            ; FUNCTION main (END)
+
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 41
+
+NAME                                    CLASS   MSPACE  TYPE    OFFSET  SIZE
+====                                    =====   ======  ====    ======  ====
+
+c. . . . . . . . . . . . . . . . . . .  PUBLIC  DATA    BIT     0000H   1    
+EnData . . . . . . . . . . . . . . . .  PUBLIC  DATA    BIT     0001H   1    
+b1 . . . . . . . . . . . . . . . . . .  PUBLIC  DATA    BASE    0000H   1    
+b2 . . . . . . . . . . . . . . . . . .  PUBLIC  DATA    BASE    0001H   1    
+Cntrl. . . . . . . . . . . . . . . . .  PUBLIC  DATA    BASE    0002H   1    
+Tint . . . . . . . . . . . . . . . . .  PUBLIC  DATA    BASE    0003H   1    
+dTx. . . . . . . . . . . . . . . . . .  PUBLIC  DATA    BASE    0004H   1    
+DLY. . . . . . . . . . . . . . . . . .  PUBLIC  DATA    BASE    0005H   1    
+j. . . . . . . . . . . . . . . . . . .  PUBLIC  DATA    BASE    0006H   1    
+i. . . . . . . . . . . . . . . . . . .  PUBLIC  DATA    INT     0007H   2    
+Ix . . . . . . . . . . . . . . . . . .  PUBLIC  DATA    INT     0009H   2    
+E. . . . . . . . . . . . . . . . . . .  PUBLIC  DATA    ARRAY   000BH   4    
+En . . . . . . . . . . . . . . . . . .  PUBLIC  DATA    INT     000FH   2    
+dE . . . . . . . . . . . . . . . . . .  PUBLIC  DATA    INT     0011H   2    
+Ep . . . . . . . . . . . . . . . . . .  PUBLIC  DATA    INT     0013H   2    
+Ebros. . . . . . . . . . . . . . . . .  PUBLIC  DATA    ARRAY   0015H   12   
+N. . . . . . . . . . . . . . . . . . .  PUBLIC  DATA    U_INT  0021H   2    
+Nbros. . . . . . . . . . . . . . . . .  PUBLIC  DATA    U_INT  0023H   2    
+Npt. . . . . . . . . . . . . . . . . .  PUBLIC  DATA    U_INT  0025H   2    
+strLimit . . . . . . . . . . . . . . .  PUBLIC  DATA    ARRAY   0027H   11   
+UniversalPassword. . . . . . . . . . .  PUBLIC  CODE    ARRAY   0000H   8    
+LimitEnable. . . . . . . . . . . . . .  PUBLIC  DATA    BIT     0002H   1    
+TimeExpired. . . . . . . . . . . . . .  PUBLIC  DATA    BIT     0003H   1    
+strSet . . . . . . . . . . . . . . . .  PUBLIC  CODE    ARRAY   0008H   10   
+strSetNew. . . . . . . . . . . . . . .  PUBLIC  CODE    ARRAY   0012H   14   
+strRemove. . . . . . . . . . . . . . .  PUBLIC  CODE    ARRAY   0020H   14   
+strBad . . . . . . . . . . . . . . . .  PUBLIC  CODE    ARRAY   002EH   15   
+PutStr . . . . . . . . . . . . . . . .  PUBLIC  CODE    PROC    -----   -----
+  s?058. . . . . . . . . . . . . . . .  PARAM   DATA    PTR     0000H   3    
+  s?058. . . . . . . . . . . . . . . .  PARAM   DATA    PTR     0000H   3    
+Get3V. . . . . . . . . . . . . . . . .  PUBLIC  CODE    PROC    -----   -----
+SendData . . . . . . . . . . . . . . .  PUBLIC  CODE    PROC    -----   -----
+  Ch?060 . . . . . . . . . . . . . . .  PARAM   DATA    CHAR    0000H   1    
+  Ch?060 . . . . . . . . . . . . . . .  PARAM   DATA    CHAR    0000H   1    
+j?061. . . . . . . . . . . . . . . . .  PUBLIC  DATA    CHAR    0001H   1    
+delay_ms . . . . . . . . . . . . . . .  PUBLIC  CODE    PROC    -----   -----
+  ms?062 . . . . . . . . . . . . . . .  PARAM   DATA    CHAR    0000H   1    
+  ms?062 . . . . . . . . . . . . . . .  PARAM   DATA    CHAR    0000H   1    
+ShakerOFF. . . . . . . . . . . . . . .  PUBLIC  CODE    PROC    -----   -----
+InitAll. . . . . . . . . . . . . . . .  PUBLIC  CODE    PROC    -----   -----
+main . . . . . . . . . . . . . . . . .  PUBLIC  CODE    PROC    -----   -----
+n?065. . . . . . . . . . . . . . . . .  PUBLIC  DATA    CHAR    0000H   1    
+t?066. . . . . . . . . . . . . . . . .  PUBLIC  DATA    CHAR    0001H   1    
+TX . . . . . . . . . . . . . . . . . .  EXTERN  CODE    PROC    -----   -----
+Ask. . . . . . . . . . . . . . . . . .  EXTERN  DATA    BIT     -----   -----
+Sleep. . . . . . . . . . . . . . . . .  EXTERN  DATA    BASE    -----   -----
+SetT0_1ms. . . . . . . . . . . . . . .  EXTERN  CODE    PROC    -----   -----
+VL . . . . . . . . . . . . . . . . . .  EXTERN  DATA    ARRAY   -----   -----
+Lo . . . . . . . . . . . . . . . . . .  EXTERN  CODE    PROC    -----   -----
+Hi . . . . . . . . . . . . . . . . . .  EXTERN  CODE    PROC    -----   -----
+cm . . . . . . . . . . . . . . . . . .  EXTERN  DATA    BIT     -----   -----
+Stage. . . . . . . . . . . . . . . . .  EXTERN  DATA    BASE    -----   -----
+writeDAC . . . . . . . . . . . . . . .  EXTERN  CODE    PROC    -----   -----
+SecT . . . . . . . . . . . . . . . . .  EXTERN  DATA    BASE    -----   -----
+Command. . . . . . . . . . . . . . . .  EXTERN  DATA    BASE    -----   -----
+Sec. . . . . . . . . . . . . . . . . .  EXTERN  DATA    U_INT  -----   -----
+SecDone. . . . . . . . . . . . . . . .  EXTERN  DATA    BIT     -----   -----
+TransDO. . . . . . . . . . . . . . . .  EXTERN  DATA    BIT     -----   -----
+InitDAC. . . . . . . . . . . . . . . .  EXTERN  CODE    PROC    -----   -----
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 42
+
+NAME                                    CLASS   MSPACE  TYPE    OFFSET  SIZE
+====                                    =====   ======  ====    ======  ====
+
+ReadEEPROM . . . . . . . . . . . . . .  EXTERN  CODE    PROC    -----   -----
+chars_to_int . . . . . . . . . . . . .  EXTERN  CODE    PROC    -----   -----
+RotL . . . . . . . . . . . . . . . . .  EXTERN  CODE    PROC    -----   -----
+readADC. . . . . . . . . . . . . . . .  EXTERN  CODE    PROC    -----   -----
+RX . . . . . . . . . . . . . . . . . .  EXTERN  CODE    PROC    -----   -----
+ADC_V. . . . . . . . . . . . . . . . .  EXTERN  CODE    PROC    -----   -----
+WriteEEPROM. . . . . . . . . . . . . .  EXTERN  CODE    PROC    -----   -----
+SetT0_50ms . . . . . . . . . . . . . .  EXTERN  CODE    PROC    -----   -----
+C51 COMPILER V6.11.4C,  MAIN                     08/27/101  15:30:08  PAGE 43
+
+
+
+MODULE INFORMATION:   STATIC OVERLAYABLE
+   CODE SIZE        =   2707    ----
+   CONSTANT SIZE    =     61    ----
+   XDATA SIZE       =   ----    ----
+   PDATA SIZE       =   ----    ----
+   DATA SIZE        =     50       3
+   IDATA SIZE       =   ----    ----
+   BIT SIZE         =      4    ----
+END OF MODULE INFORMATION.
+
+C51 COMPILATION COMPLETE.  0 WARNING,  0 ERROR
